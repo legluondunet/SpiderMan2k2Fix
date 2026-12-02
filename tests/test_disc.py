@@ -175,3 +175,50 @@ with tempfile.TemporaryDirectory() as folder:
     b.write_bytes(bad)
     execute('--list-disc',b,ok=False)
 print('8 catalog and install-plan tests passed')
+
+
+if sys.platform == 'win32':
+    import hashlib
+    with tempfile.TemporaryDirectory() as folder:
+        root=pathlib.Path(folder)
+        a=root/'a.iso'; b=root/'b.iso'; dest=root/'spiderman2002'
+        fixture=b'fixture'
+        digest=hashlib.sha256(fixture).hexdigest()
+        one={'Setup/Data/SpiderMan.exe':fixture,'Setup/Data/game.ini':b'ini',
+             'Setup/Data/binkw32.dll':b'dll','Setup/Data/texture.dat':b'tex',
+             'Setup/Data/data/COMMON.pkg':b'p'*7000,
+             'Setup/Data/data/EMPTY.txt':b''}
+        two={'SETUP/DATA/SPIDERMAN.EXE':fixture,
+             'SETUP/DATA/MOVIES/one.bik':b'f'*4444,'SETUP/DATA/ANIMATIC/two.bik':b'animation'}
+        a.write_bytes(catalog_image(one,True))
+        b.write_bytes(catalog_image(two))
+        original_a=hashlib.sha256(a.read_bytes()).digest()
+        original_b=hashlib.sha256(b.read_bytes()).digest()
+        (root/'exe.bin').write_bytes(fixture)
+        fields=execute('--identify-exe',root/'exe.bin')
+        assert 'executable_sha256='+digest+'\n' in fields and 'executable_profile=unknown\n' in fields
+        execute('--install-only',a,b,dest,ok=False)
+        assert not dest.exists()
+        execute('--research-extract',a,b,dest,'0'*64,ok=False)
+        assert not dest.exists()
+        result=execute('--research-extract',b,a,dest,digest)
+        assert 'extracted_files=8\n' in result and 'result=data_extracted_not_launched\n' in result
+        expected={k[11:].upper():v for k,v in {**one,**two}.items()}
+        actual={p.relative_to(dest).as_posix().upper():p.read_bytes() for p in dest.rglob('*') if p.is_file()}
+        assert actual==expected,(actual.keys(),expected.keys())
+        execute('--research-extract',a,b,dest,digest,ok=False)
+        assert actual=={p.relative_to(dest).as_posix().upper():p.read_bytes() for p in dest.rglob('*') if p.is_file()}
+        # Inject invalid MODE1 sync into a file sector, after valid directory parsing.
+        raw_image=bytearray(raw(catalog_image(two)))
+        # Determine movie extent from the synthetic layout: sorted directories then sorted files.
+        movie_sector=25+4+1
+        raw_image[movie_sector*2352+1]=0
+        (root/'bad.bin').write_bytes(raw_image)
+        (root/'bad.cue').write_text('FILE "bad.bin" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n')
+        failed=root/'failed'
+        execute('--research-extract',a,root/'bad.cue',failed,digest,ok=False)
+        assert not failed.exists()
+        assert not list(root.glob('.spiderman2k2fix-stage-*'))
+        assert hashlib.sha256(a.read_bytes()).digest()==original_a
+        assert hashlib.sha256(b.read_bytes()).digest()==original_b
+    print('Guarded extraction, SHA-256, read-back, no-overwrite and rollback checks passed')

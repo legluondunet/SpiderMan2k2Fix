@@ -1,4 +1,4 @@
-// Read-only optical disc diagnostic. No game assets or runtime patches.
+// Native disc diagnostics and guarded data extraction. No runtime patches.
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -12,6 +12,17 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <bcrypt.h>
+#endif
+#include <memory>
+#include <functional>
+
 
 namespace fs = std::filesystem;
 using U = std::uint64_t;
@@ -293,15 +304,21 @@ static int role(const Files& files) {
     bool two=movies && animatic;
     return exe && one!=two ? (one?1:2):0;
 }
-static void plan(const fs::path& first,const fs::path& second) {
-    Disc a(first),b(second); Catalog ca(a),cb(b);
-    auto x=setup_files(ca),y=setup_files(cb);
-    int ra=role(x),rb=role(y);
-    require((ra==1 && rb==2)||(ra==2 && rb==1),"Expected one candidate PC CD1 and one candidate PC CD2");
-    Disc* cd1=&a;Disc* cd2=&b;
-    if(ra==2) {std::swap(x,y);std::swap(cd1,cd2);}
+
+struct MergePlan {
+    Disc a,b;
+    Disc* cd1;
+    Disc* cd2;
+    Files x,y;
+    int ra,rb;
     U total=0,duplicates=0;
     std::set<std::string> names;
+    MergePlan(const fs::path& first,const fs::path& second):a(first),b(second),cd1(&a),cd2(&b) {
+        Catalog ca(a),cb(b);
+        x=setup_files(ca);y=setup_files(cb);
+        ra=role(x);rb=role(y);
+        require((ra==1 && rb==2)||(ra==2 && rb==1),"Expected one candidate PC CD1 and one candidate PC CD2");
+        if(ra==2) {std::swap(x,y);std::swap(cd1,cd2);}
     for(const auto& f:x) {names.insert(f.first);total+=f.second.length;}
     for(const auto& f:y) {
         auto it=x.find(f.first);
@@ -312,19 +329,190 @@ static void plan(const fs::path& first,const fs::path& second) {
     }
     for(const auto& name:names) for(auto p=name.find('/');p!=std::string::npos;p=name.find('/',p+1))
         require(!names.count(name.substr(0,p)),"File/directory conflict across CDs");
-    std::cout<<"candidate_cd1_argument="<<(ra==1?1:2)<<"\ncandidate_cd2_argument="<<(ra==1?2:1)
-             <<"\ncd1_files="<<x.size()<<"\ncd2_files="<<y.size()
-             <<"\nidentical_duplicates="<<duplicates<<"\nmerged_files="<<names.size()
-             <<"\nmerged_bytes="<<total<<"\n";
+
+    }
+    void report() const {
+        std::cout<<"candidate_cd1_argument="<<(ra==1?1:2)<<"\ncandidate_cd2_argument="<<(ra==1?2:1)
+                 <<"\ncd1_files="<<x.size()<<"\ncd2_files="<<y.size()
+                 <<"\nidentical_duplicates="<<duplicates<<"\nmerged_files="<<names.size()
+                 <<"\nmerged_bytes="<<total<<"\n";
+    }
+};
+static void plan(const fs::path& first,const fs::path& second) {
+    MergePlan p(first,second);p.report();
 }
+static const char* reference_sha="9bb50a9810798e3a2e83d659852ff578241dcc8e25941a7331a1290c51a60a38";
+static std::string profile(const std::string& hash) {
+    if(hash==reference_sha) return "PC-20020410-A";
+    if(hash=="5d0e4cca4d83c330dd3381eccd4f026acedcc88ef10e21c3fde7e62f2524b5cd") return "PC-20020508-B";
+    if(hash=="b5c92cf22571feb00186e966d0d0062e8d4cd8e8b1439c2a0c83404ffca1c126") return "PC-20020509-C";
+    return "unknown";
+}
+#ifdef _WIN32
+static void crypto_ok(NTSTATUS status) {require(status>=0,"Windows SHA-256 or random generator failed");}
+static std::string hex(const unsigned char* bytes,size_t size) {
+    static const char digits[]="0123456789abcdef";
+    std::string result;result.reserve(size*2);
+    for(size_t i=0;i<size;++i) {result+=digits[bytes[i]>>4];result+=digits[bytes[i]&15];}
+    return result;
+}
+class Sha256 {
+    BCRYPT_ALG_HANDLE alg=nullptr;
+    BCRYPT_HASH_HANDLE hash=nullptr;
+    std::vector<unsigned char> storage;
+    void close() {
+        if(hash) {BCryptDestroyHash(hash);hash=nullptr;}
+        if(alg) {BCryptCloseAlgorithmProvider(alg,0);alg=nullptr;}
+    }
+public:
+    Sha256() {
+        try {
+            crypto_ok(BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0));
+            DWORD n=0,got=0;
+            crypto_ok(BCryptGetProperty(alg,BCRYPT_OBJECT_LENGTH,reinterpret_cast<PUCHAR>(&n),sizeof(n),&got,0));
+            require(got==sizeof(n) && n>0 && n<1024*1024,"Unexpected SHA-256 object size");
+            storage.resize(n);
+            crypto_ok(BCryptCreateHash(alg,&hash,storage.data(),n,nullptr,0,0));
+        } catch(...) {close();throw;}
+    }
+    Sha256(const Sha256&)=delete;
+    Sha256& operator=(const Sha256&)=delete;
+    ~Sha256(){close();}
+    void add(unsigned char* b,unsigned n) {if(n) crypto_ok(BCryptHashData(hash,b,n,0));}
+    std::string finish() {
+        std::array<unsigned char,32> bytes{};
+        crypto_ok(BCryptFinishHash(hash,bytes.data(),static_cast<ULONG>(bytes.size()),0));
+        return hex(bytes.data(),bytes.size());
+    }
+};
+static std::string disc_sha(Disc& disc,const Entry& entry) {
+    Sha256 h;
+    for(U offset=0;offset<entry.length;offset+=2048) {
+        auto b=disc.read(entry.extent+offset/2048);
+        h.add(b.data(),unsigned(std::min<U>(2048,entry.length-offset)));
+    }
+    return h.finish();
+}
+static std::string file_sha(const fs::path& path) {
+    std::ifstream in(path,std::ios::binary);require(bool(in),"Cannot open extracted file for verification");
+    Sha256 h;std::array<unsigned char,65536> buf{};
+    while(in) {
+        in.read(reinterpret_cast<char*>(buf.data()),buf.size());
+        h.add(buf.data(),unsigned(in.gcount()));
+    }
+    require(in.eof() && !in.bad(),"Error reading extracted file");
+    return h.finish();
+}
+static bool occupied(const fs::path& path) {
+    auto attr=GetFileAttributesW(path.c_str());
+    if(attr!=INVALID_FILE_ATTRIBUTES) return true;
+    auto err=GetLastError();
+    require(err==ERROR_FILE_NOT_FOUND || err==ERROR_PATH_NOT_FOUND,"Cannot check destination path");
+    return false;
+}
+class Stage {
+    fs::path path_;
+    bool committed=false;
+public:
+    explicit Stage(const fs::path& parent) {
+        for(int i=0;i<16;++i) {
+            std::array<unsigned char,16> random{};
+            crypto_ok(BCryptGenRandom(nullptr,random.data(),static_cast<ULONG>(random.size()),BCRYPT_USE_SYSTEM_PREFERRED_RNG));
+            auto candidate=parent/fs::u8path(".spiderman2k2fix-stage-"+hex(random.data(),random.size()));
+            if(fs::create_directory(candidate)) {path_=candidate;return;}
+        }
+        throw std::runtime_error("Cannot create unique staging directory");
+    }
+    Stage(const Stage&)=delete;
+    Stage& operator=(const Stage&)=delete;
+    ~Stage() {
+        if(!committed) {
+            std::error_code ec;fs::remove_all(path_,ec);
+            if(ec) std::cerr<<"Warning: could not remove temporary extraction directory\n";
+        }
+    }
+    const fs::path& path() const {return path_;}
+    void publish(const fs::path& dest) {
+        // No REPLACE_EXISTING: an existing destination always fails.
+        require(MoveFileExW(path_.c_str(),dest.c_str(),MOVEFILE_WRITE_THROUGH)!=0,
+                "Cannot publish extraction; destination may already exist");
+        committed=true;
+    }
+};
+static std::string copy_entry(Disc& disc,const Entry& entry,const fs::path& root) {
+    auto dest=root/fs::u8path(entry.path);
+    fs::create_directories(dest.parent_path());
+    require(!occupied(dest),"Unexpected duplicate during extraction");
+    std::ofstream out(dest,std::ios::binary|std::ios::trunc);
+    require(bool(out),"Cannot create extracted file");
+    Sha256 h;
+    for(U offset=0;offset<entry.length;offset+=2048) {
+        auto b=disc.read(entry.extent+offset/2048);
+        auto n=unsigned(std::min<U>(2048,entry.length-offset));
+        out.write(reinterpret_cast<const char*>(b.data()),n);
+        require(bool(out),"Error writing extracted file");
+        h.add(b.data(),n);
+    }
+    out.close();require(bool(out),"Error closing extracted file");
+    auto digest=h.finish();
+    require(fs::file_size(dest)==entry.length && file_sha(dest)==digest,"Extracted file failed read-back verification");
+    return digest;
+}
+static void extract(const fs::path& first,const fs::path& second,const fs::path& requested,
+                    const std::string& expected,bool research) {
+    require(expected.size()==64 && std::all_of(expected.begin(),expected.end(),[](char c){
+        return (c>='0'&&c<='9')||(c>='a'&&c<='f');}),"Expected lowercase SHA-256");
+    MergePlan p(first,second);
+    const auto& exe=p.x.at("SPIDERMAN.EXE");
+    const auto digest=disc_sha(*p.cd1,exe);
+    std::cout<<"executable_sha256="<<digest<<"\nexecutable_profile="<<profile(digest)<<"\n";
+    require(digest==expected,"Executable SHA-256 does not match expected reference");
+    if(!research) require(profile(digest)=="PC-20020410-A","Executable is not supported");
+    // All output must be placed beneath an existing parent, not over an installation.
+    auto absolute=fs::absolute(requested).lexically_normal();
+    require(!absolute.filename().empty() && absolute.filename()!="." && absolute.filename()!="..",
+            "Destination must be a new directory");
+    auto parent=fs::canonical(absolute.parent_path());
+    require(fs::is_directory(parent),"Destination parent is not a directory");
+    auto dest=parent/absolute.filename();
+    require(!occupied(dest),"Destination already exists; no files changed");
+    require(fs::space(parent).available>=p.total,"Insufficient free space for extraction");
+    Stage stage(parent);
+    U done=0;
+    auto copy=[&](Disc& disc,const Entry& e,bool executable) {
+        auto copied=copy_entry(disc,e,stage.path());
+        if(executable) require(copied==expected,"Executable changed after source verification");
+        ++done;
+        if(done%100==0 || done==p.names.size()) {
+            std::cout<<"extracted="<<done<<"/"<<p.names.size()<<"\n";
+        }
+    };
+    for(const auto& f:p.x) copy(*p.cd1,f.second,f.first=="SPIDERMAN.EXE");
+    for(const auto& f:p.y) if(!p.x.count(f.first)) copy(*p.cd2,f.second,false);
+    require(done==p.names.size(),"Incomplete extraction");
+    stage.publish(dest);
+    std::cout<<"extracted_files="<<done<<"\nextracted_bytes="<<p.total<<"\n";
+    std::cout<<"result=data_extracted_not_launched\n";
+}
+static void identify(const fs::path& path) {
+    auto hash=file_sha(path);
+    std::cout<<"executable_sha256="<<hash<<"\nexecutable_profile="<<profile(hash)<<"\n";
+}
+#endif
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-disc <image>\n--list-disc <image>\n--plan-install <image1> <image2>\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-disc <image>\n--list-disc <image>\n--plan-install <image1> <image2>\n--identify-exe <file>\n--install-only <image1> <image2> <new-directory>\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
         else if(args.size()==4 && args[1]=="--plan-install") plan(args[2],args[3]);
+#ifdef _WIN32
+        else if(args.size()==3 && args[1]=="--identify-exe") identify(args[2]);
+        else if(args.size()==5 && args[1]=="--install-only") extract(args[2],args[3],args[4],reference_sha,false);
+        // Explicit research-only extraction with a caller-provided digest. Never patches or launches.
+        else if(args.size()==6 && args[1]=="--research-extract") extract(args[2],args[3],args[4],args[5].u8string(),true);
+#endif
         else throw std::runtime_error("Invalid arguments; use --help");
         return 0;
     } catch (const std::exception& e) {std::cerr<<"SpiderMan2k2Fix: "<<e.what()<<"\n";return 1;}
