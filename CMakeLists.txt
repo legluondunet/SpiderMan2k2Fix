@@ -90,3 +90,8 @@ add_executable(movie_fix_test tests/movie_fix_test.cpp)
 target_compile_features(movie_fix_test PRIVATE cxx_std_17)
 target_include_directories(movie_fix_test PRIVATE src)
 add_test(NAME movie_fix COMMAND movie_fix_test)
+
+add_executable(movie_layout_test tests/movie_layout_test.cpp)
+target_compile_features(movie_layout_test PRIVATE cxx_std_17)
+target_include_directories(movie_layout_test PRIVATE src)
+add_test(NAME movie_layout COMMAND movie_layout_test)
