@@ -1,0 +1,9 @@
+# Automatic portable data installation
+
+Place exactly one candidate CD1 and one candidate CD2 beside SpiderMan2k2Fix.exe (ISO or CUE and associated raw files). Run `--plan-install` without arguments to inspect the proposed pair without writing anything, or `--install-only` without arguments to extract the reference A data into the standard portable layout.
+
+Automatic discovery is nonrecursive and independent of current working directory. Unknown structurally valid images are ignored; unreadable images or duplicate candidate roles fail closed. Keep editions in separate directories. Matching role and executable identity do not prove full media pairing: the automatic installation also requires the observed A-specific counts, sizes and one identical duplicate. Exact disc/media allowlists remain pending the real scans.
+
+Portable output: spiderman2002/, sibling spiderman2k2fix/state/installation.tsv and docs/installation.txt, and SpiderMan2k2Fix.ini with initial [Debug] Log=0. Receipt records each extracted file's byte count and SHA-256. No installed game is launched or modified. INI is an initial placeholder; no runtime consumes it yet. Existing destination game, support folder or INI causes refusal. Game files and metadata are staged first, published without replacement, and ordinary publication failures attempt rollback. Multi-path publication is not crash-atomic; after interruption, inspect any residual directories before retrying. No registry writes or CDDA extraction. Explicit old three-argument --install-only remains available for targeted data extraction only. Tests exercise automatic discovery and portable staging using synthetic media and the explicit research-only extraction path; no production reference data is included in CI.
+
+No-argument launch is not implemented. Next: verify real A disc scans and portable installation on the personal test system, add installer log, and investigate native startup requirements.

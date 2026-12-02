@@ -463,7 +463,7 @@ static std::string copy_entry(Disc& disc,const Entry& entry,const fs::path& root
     return digest;
 }
 static void extract(const fs::path& first,const fs::path& second,const fs::path& requested,
-                    const std::string& expected,bool research) {
+                    const std::string& expected,bool research,bool portable=false) {
     require(expected.size()==64 && std::all_of(expected.begin(),expected.end(),[](char c){
         return (c>='0'&&c<='9')||(c>='a'&&c<='f');}),"Expected lowercase SHA-256");
     MergePlan p(first,second);
@@ -486,11 +486,40 @@ static void extract(const fs::path& first,const fs::path& second,const fs::path&
     auto dest=parent/absolute.filename();
     require(!occupied(dest),"Destination already exists; no files changed");
     require(fs::space(parent).available>=p.total,"Insufficient free space for extraction");
+    fs::path fix=parent/L"spiderman2k2fix", ini=parent/L"SpiderMan2k2Fix.ini";
+    if(portable) {
+        require(upper(dest.filename().u8string())=="SPIDERMAN2002","Portable game directory must be spiderman2002");
+        require(!occupied(fix) && !occupied(ini),"Portable fix directory or INI already exists; no files changed");
+        if(!research) require(p.x.size()==3108 && p.y.size()==37 && p.names.size()==3144 &&
+            p.total==1200496522ULL && p.duplicates==1,
+            "Reference A inventory differs from observed baseline; run --inspect-cd first");
+    }
     Stage stage(parent);
+    std::unique_ptr<Stage> metadata;
+    std::ofstream receipt;
+    if(portable) {
+        metadata=std::make_unique<Stage>(parent);
+        auto support=metadata->path()/L"spiderman2k2fix";
+        fs::create_directories(support/L"state");
+        fs::create_directories(support/L"docs");
+        receipt.open(support/L"state"/L"installation.tsv",std::ios::binary);
+        require(bool(receipt),"Cannot create installation receipt");
+        receipt<<"schema=1\nstatus=data_extracted_not_launched\nprofile="<<profile(digest)
+               <<"\nexecutable_sha256="<<digest<<"\nfiles="<<p.names.size()
+               <<"\nbytes="<<p.total<<"\npath\tbytes\tsha256\n";
+        std::ofstream config(metadata->path()/L"SpiderMan2k2Fix.ini",std::ios::binary);
+        config<<"[Debug]\r\nLog=0\r\n";
+        config.close();require(bool(config),"Cannot create initial configuration");
+        std::ofstream readme(support/L"docs"/L"installation.txt",std::ios::binary);
+        readme<<"Data extraction only. No runtime patch, launch or CDDA extraction yet.\r\n"
+              <<"The installation receipt records extracted data, not a fully authenticated disc edition.\r\n";
+        readme.close();require(bool(readme),"Cannot create installation notes");
+    }
     U done=0;
     auto copy=[&](Disc& disc,const Entry& e,bool executable) {
         auto copied=copy_entry(disc,e,stage.path());
         if(executable) require(copied==expected,"Executable changed after source verification");
+        if(portable) {receipt<<e.path<<"\t"<<e.length<<"\t"<<copied<<"\n";require(bool(receipt),"Cannot write installation receipt");}
         ++done;
         if(done%100==0 || done==p.names.size()) {
             std::cout<<"extracted="<<done<<"/"<<p.names.size()<<"\n";
@@ -499,7 +528,27 @@ static void extract(const fs::path& first,const fs::path& second,const fs::path&
     for(const auto& f:p.x) copy(*p.cd1,f.second,f.first=="SPIDERMAN.EXE");
     for(const auto& f:p.y) if(!p.x.count(f.first)) copy(*p.cd2,f.second,false);
     require(done==p.names.size(),"Incomplete extraction");
-    stage.publish(dest);
+    if(portable) {
+        receipt.close();require(bool(receipt),"Cannot close installation receipt");
+        const auto staged_fix=metadata->path()/L"spiderman2k2fix";
+        const auto staged_ini=metadata->path()/L"SpiderMan2k2Fix.ini";
+        bool fix_published=false,ini_published=false;
+        try {
+            require(MoveFileExW(staged_fix.c_str(),fix.c_str(),MOVEFILE_WRITE_THROUGH)!=0,
+                    "Cannot publish fix directory");
+            fix_published=true;
+            require(MoveFileExW(staged_ini.c_str(),ini.c_str(),MOVEFILE_WRITE_THROUGH)!=0,
+                    "Cannot publish INI");
+            ini_published=true;
+            stage.publish(dest);
+        } catch(...) {
+            if(ini_published && !MoveFileExW(ini.c_str(),staged_ini.c_str(),MOVEFILE_WRITE_THROUGH))
+                std::cerr<<"Warning: INI rollback failed; inspect destination before retrying\n";
+            if(fix_published && !MoveFileExW(fix.c_str(),staged_fix.c_str(),MOVEFILE_WRITE_THROUGH))
+                std::cerr<<"Warning: fix directory rollback failed; inspect destination before retrying\n";
+            throw;
+        }
+    } else stage.publish(dest);
     std::cout<<"extracted_files="<<done<<"\nextracted_bytes="<<p.total<<"\n";
     std::cout<<"result=data_extracted_not_launched\n";
 }
@@ -528,6 +577,42 @@ static void add_images(const fs::path& path,std::set<fs::path>& images) {
         images.insert(fs::canonical(path));
     }
 }
+
+static std::pair<fs::path,fs::path> discover_pair(const fs::path& dir) {
+    std::set<fs::path> images;
+    add_images(dir,images);
+    std::vector<fs::path> one,two;
+    for(const auto& image:images) {
+        // Fail closed on unreadable images rather than silently choose another edition.
+        int cd=0;
+        try {
+            Disc disc(image); Catalog catalog(disc); cd=role(setup_files(catalog));
+        } catch(const std::exception&) {
+            std::cerr<<"Unreadable image: "<<field(image.filename().u8string())<<"\n";
+            throw std::runtime_error("Cannot safely identify all images; use --inspect-cd");
+        }
+        if(cd==1) one.push_back(image);
+        else if(cd==2) two.push_back(image);
+        else std::cout<<"Ignored non-candidate image: "<<field(image.filename().u8string())<<"\n";
+    }
+    require(one.size()==1 && two.size()==1,
+            "Expected exactly one candidate CD1 and one candidate CD2 beside the executable; separate editions");
+    std::cout<<"cd1="<<field(one.front().filename().u8string())<<"\ncd2="<<field(two.front().filename().u8string())<<"\n";
+    return {one.front(),two.front()};
+}
+static void automatic_plan() {
+    auto p=discover_pair(executable_dir());
+    plan(p.first,p.second);
+}
+static void automatic_install() {
+    auto dir=executable_dir();
+    require(!occupied(dir/L"spiderman2002") && !occupied(dir/L"spiderman2k2fix") &&
+            !occupied(dir/L"SpiderMan2k2Fix.ini"),
+            "Existing or incomplete installation; no files changed");
+    auto p=discover_pair(dir);
+    extract(p.first,p.second,dir/L"spiderman2002",reference_sha,false,true);
+}
+
 static bool report_image(const fs::path& path,std::ostream& out) {
     out<<"\n[CD]\nimage="<<field(path.filename().u8string())<<"\n";
     try {
@@ -614,17 +699,19 @@ static void identify(const fs::path& path) {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install <image1> <image2>\n--identify-exe <file>\n--install-only <image1> <image2> <new-directory>\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--install-only [image1 image2 new-directory]\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
         else if(args.size()==4 && args[1]=="--plan-install") plan(args[2],args[3]);
 #ifdef _WIN32
+        else if(args.size()==2 && args[1]=="--plan-install") automatic_plan();
+        else if(args.size()==2 && args[1]=="--install-only") automatic_install();
         else if(args.size()>=2 && args[1]=="--inspect-cd") return inspect_cd(args);
         else if(args.size()==3 && args[1]=="--identify-exe") identify(args[2]);
         else if(args.size()==5 && args[1]=="--install-only") extract(args[2],args[3],args[4],reference_sha,false);
         // Explicit research-only extraction with a caller-provided digest. Never patches or launches.
-        else if(args.size()==6 && args[1]=="--research-extract") extract(args[2],args[3],args[4],args[5].u8string(),true);
+        else if((args.size()==6 || (args.size()==7 && args[6]=="--portable")) && args[1]=="--research-extract") extract(args[2],args[3],args[4],args[5].u8string(),true,args.size()==7);
 #endif
         else throw std::runtime_error("Invalid arguments; use --help");
         return 0;

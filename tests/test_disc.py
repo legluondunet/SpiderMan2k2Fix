@@ -293,3 +293,48 @@ with tempfile.TemporaryDirectory() as folder:
     a.write_bytes(catalog_image({**one,**two},True))
     execute('--plan-install',a,b,ok=False)
 print('Single-digit CUE and alternate disc-role regression checks passed')
+
+
+if sys.platform=='win32':
+    import shutil
+    with tempfile.TemporaryDirectory() as folder:
+        root=pathlib.Path(folder)
+        launcher=root/'launcher';launcher.mkdir()
+        local=launcher/'SpiderMan2k2Fix.exe';shutil.copyfile(exe,local)
+        a=launcher/'random-name.iso';b=launcher/'other.iso'
+        fixture=b'fixture';digest=hashlib.sha256(fixture).hexdigest()
+        one={'Setup/Data/SpiderMan.exe':fixture,'Setup/Data/game.ini':b'ini',
+             'Setup/Data/binkw32.dll':b'dll','Setup/Data/texture.dat':b'tex',
+             'Setup/Data/data/COMMON.pkg':b'p'*4000}
+        two={'Setup/Data/SpiderMan.exe':fixture,'Setup/Data/movies/one.bik':b'film',
+             'Setup/Data/animatic/two.bik':b'anim'}
+        a.write_bytes(catalog_image(one,True));b.write_bytes(catalog_image(two,True))
+        def local_run(*args,ok=True):
+            p=subprocess.run([str(local),*map(str,args)],cwd=root,capture_output=True,timeout=30)
+            assert (p.returncode==0)==ok,(args,p.returncode,p.stdout,p.stderr)
+            return p.stdout.decode('utf-8').replace('\r\n','\n')
+        s=local_run('--plan-install')
+        assert 'cd1=random-name.iso\n' in s and 'cd2=other.iso\n' in s and 'merged_files=7\n' in s
+        shutil.copyfile(a,launcher/'duplicate.iso')
+        local_run('--plan-install',ok=False)
+        (launcher/'duplicate.iso').unlink()
+        (launcher/'broken.iso').write_bytes(b'bad')
+        local_run('--plan-install',ok=False)
+        (launcher/'broken.iso').unlink()
+        local_run('--install-only',ok=False)
+        dest=launcher/'spiderman2002';fix=launcher/'spiderman2k2fix';ini=launcher/'SpiderMan2k2Fix.ini'
+        assert not dest.exists() and not fix.exists() and not ini.exists()
+        ini.write_text('preserve me')
+        local_run('--research-extract',a,b,dest,digest,'--portable',ok=False)
+        assert ini.read_text()=='preserve me' and not dest.exists() and not fix.exists()
+        ini.unlink()
+        local_run('--research-extract',b,a,dest,digest,'--portable')
+        assert (dest/'SpiderMan.exe').read_bytes()==fixture
+        assert ini.read_text()=='[Debug]\nLog=0\n'
+        receipt=(fix/'state'/'installation.tsv').read_text()
+        assert 'files=7\n' in receipt and 'SpiderMan.exe\t7\t'+digest in receipt
+        assert (fix/'docs'/'installation.txt').is_file()
+        assert not list(launcher.glob('.spiderman2k2fix-stage-*'))
+        local_run('--install-only',ok=False)
+        assert (dest/'SpiderMan.exe').read_bytes()==fixture
+    print('Automatic source discovery and portable layout regression checks passed')
