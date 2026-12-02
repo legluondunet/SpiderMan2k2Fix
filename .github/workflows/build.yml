@@ -1,0 +1,35 @@
+name: Windows x86 diagnostic
+
+on:
+  push:
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: diagnostic-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure x86
+        run: cmake -S . -B build -A Win32
+      - name: Build
+        run: cmake --build build --config Release
+      - name: Synthetic disc diagnostics
+        run: python tests/test_disc.py build/Release/SpiderMan2k2Fix.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpiderMan2k2Fix-win32
+          path: build/Release/SpiderMan2k2Fix.exe
+          if-no-files-found: error
+          retention-days: 1
