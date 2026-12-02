@@ -6,7 +6,7 @@ Modern compatibility, enhanced graphics and optional restoration of Xbox-exclusi
 
 ## Target game version
 
-Future runtime compatibility targets the official PC patch **1.3**. The current installer still extracts and verifies the known unpatched PC-20020410-A baseline; applying patch 1.3 and verifying the patched receipt are not implemented yet. Do not mix patched files into an existing verified receipt and expect verification to succeed. See [migration research](docs/research/official-patch-1.3.md).
+Future runtime compatibility uses the official PC patch **1.3** as a behavioral reference. Apply the official updater only to verified compatible editions; independently port confirmed fixes for other regional editions, preserving original localization. The current installer still extracts and verifies the unpatched PC-20020410-A baseline. Update application and regional fix ports are not implemented yet. Do not mix patched files into an existing verified receipt and expect verification to succeed. See [migration research](docs/research/official-patch-1.3.md).
 
 ## First investigation
 
