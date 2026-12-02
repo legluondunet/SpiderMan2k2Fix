@@ -26,4 +26,8 @@ All DLLs distributed and managed by SpiderMan2k2Fix are installed directly in `g
 
 `--diagnose-launch` writes an installer diagnostic log, reports Windows/Wine and the count of optical volumes with the expected CD2 label, and validates the reference installation without launching the game or deploying a DLL. A matching label is informational, not authentication. Ordinary launch records the same environment information, elapsed game-process time and raw game exit code; the game's original media checks are unchanged. The in-game runtime and its log remain pending.
 
+### Static executable analysis
+
+`--inspect-imports [file]` reads a PE32 x86 executable without loading or running it. By default it inspects `game/SpiderMan.exe`. The installer log records its SHA-256, known profile, static imported modules, named and ordinal imports, and Direct3D8 factory import status. Delay imports are flagged but not decoded; dynamically resolved APIs and the active renderer require separate evidence.
+
 See [roadmap](docs/ROADMAP.md).

@@ -1240,6 +1240,123 @@ static int native_launch() {
     return exit_code==0?0:1;
 }
 
+// Static PE32 import report. Never maps, loads or executes the inspected image.
+class PeImports {
+    std::vector<unsigned char> data;
+    struct Section {U va,virtual_size,raw,size;};
+    std::vector<Section> sections;
+    U headers=0, directory=0, directory_size=0, delay_directory=0;
+    void bounds(U off,U count) const {
+        require(off<=data.size() && count<=data.size()-off,"PE field outside file");
+    }
+    U u16(U off) const {bounds(off,2);return number16le(data.data()+off);}
+    U u32(U off) const {bounds(off,4);return number32le(data.data()+off);}
+    U raw(U rva,U count) const {
+        require(rva<=0xffffffffULL && count<=0x100000000ULL-rva,"PE RVA overflow");
+        if(rva<headers && count<=headers-rva){bounds(rva,count);return rva;}
+        std::optional<U> offset;
+        for(const auto& section:sections) {
+            if(rva<section.va)continue;
+            U delta=rva-section.va;
+            if(delta>=std::max(section.virtual_size,section.size))continue;
+            require(delta<=section.size && count<=section.size-delta,"PE RVA not backed by file data");
+            require(!offset.has_value(),"Ambiguous PE RVA");
+            offset=section.raw+delta;
+        }
+        require(offset.has_value(),"Unmapped PE RVA");
+        bounds(*offset,count);return *offset;
+    }
+    std::string name(U rva) const {
+        std::string result;
+        for(U i=0;i<512;++i) {
+            unsigned char c=data[raw(rva+i,1)];
+            if(!c){require(!result.empty(),"Empty PE import name");return result;}
+            require(c>=32 && c<127,"Invalid PE import name");
+            result+=static_cast<char>(c);
+        }
+        throw std::runtime_error("Unterminated PE import name");
+    }
+public:
+    explicit PeImports(const fs::path& path) {
+        require(regular_file(path),"PE input must be a regular file");
+        const auto size=fs::file_size(path);
+        require(size>=64 && size<=64*1024*1024,"Unsupported PE file size");
+        data.resize(static_cast<size_t>(size));
+        std::ifstream in(path,std::ios::binary);
+        in.read(reinterpret_cast<char*>(data.data()),static_cast<std::streamsize>(size));
+        require(bool(in),"Cannot read PE file");
+        require(u16(0)==0x5a4d,"Missing MZ signature");
+        U pe=u32(60);
+        require(pe>=64 && u32(pe)==0x4550 && u16(pe+4)==0x14c,"Expected x86 PE image");
+        U count=u16(pe+6), optsize=u16(pe+20), opt=pe+24;
+        require(count>0 && count<=96 && optsize>=112,"Invalid PE header dimensions");
+        bounds(opt,optsize);
+        require(u16(opt)==0x10b,"Expected PE32 optional header");
+        headers=u32(opt+60);
+        require(headers>=opt+optsize+count*40 && headers<=data.size(),"Invalid PE header size");
+        U directories=u32(opt+92);
+        require(directories<= (optsize-96)/8,"Truncated PE data directory");
+        if(directories>1){directory=u32(opt+104);directory_size=u32(opt+108);}
+        if(directories>13)delay_directory=u32(opt+96+13*8);
+        for(U i=0;i<count;++i) {
+            U off=opt+optsize+i*40;
+            Section s{u32(off+12),u32(off+8),u32(off+20),u32(off+16)};
+            if(s.size)bounds(s.raw,s.size);
+            require(s.va+std::max(s.size,s.virtual_size)<=0x100000000ULL,"PE section RVA overflow");
+            sections.push_back(s);
+        }
+    }
+    void report(std::ostream& out) const {
+        out<<"pe_import_report_schema=1\nstatic_imports_only=1\ndelay_import_directory_present="<<(delay_directory!=0)<<"\n";
+        U modules=0,symbols=0;
+        bool d3d8=false,d3dcreate=false;
+        if(directory || directory_size) {
+            require(directory && directory_size>=20 && directory_size<=20*4096,"Invalid PE import directory");
+            bool terminated=false;
+            for(U pos=0;pos+20<=directory_size;pos+=20) {
+                U off=raw(directory+pos,20);
+                U lookup=u32(off),stamp=u32(off+4),forwarder=u32(off+8),dll=u32(off+12),iat=u32(off+16);
+                if(!(lookup|stamp|forwarder|dll|iat)){terminated=true;break;}
+                require(dll && iat,"Invalid PE import descriptor");
+                auto module=name(dll);++modules;
+                const bool graphics=upper(module)=="D3D8.DLL";
+                d3d8=d3d8||graphics;
+                out<<"module="<<module<<"\n";
+                U table=lookup?lookup:iat;
+                bool end=false;
+                for(U i=0;i<65536;++i) {
+                    U item=u32(raw(table+i*4,4));
+                    if(!item){end=true;break;}
+                    require(symbols<65536,"Too many PE import symbols");++symbols;
+                    if(item&0x80000000ULL) {
+                        require((item&0x7fff0000ULL)==0,"Invalid ordinal import");
+                        out<<"  ordinal="<<(item&0xffff)<<"\n";
+                    } else {
+                        raw(item,2);
+                        auto symbol=name(item+2);
+                        d3dcreate=d3dcreate||(graphics&&symbol=="Direct3DCreate8");
+                        out<<"  name="<<symbol<<"\n";
+                    }
+                }
+                require(end,"Unterminated PE import table");
+            }
+            require(terminated,"Unterminated PE import descriptors");
+        }
+        out<<"import_modules="<<modules<<"\nimport_symbols="<<symbols
+           <<"\nd3d8_static_import="<<d3d8<<"\ndirect3dcreate8_static_import="<<d3dcreate
+           <<"\nresult=pe_import_report_ok\n";
+    }
+};
+static int inspect_imports(const fs::path& path) {
+    require(regular_file(path),"PE input must be a regular file");
+    require(fs::file_size(path)<=64*1024*1024,"PE input too large");
+    const auto hash=file_sha(path);
+    PeImports pe(path);
+    require(file_sha(path)==hash,"PE input changed during inspection");
+    std::cout<<"executable_sha256="<<hash<<"\nexecutable_profile="<<profile(hash)<<"\n";
+    pe.report(std::cout);
+    return 0;
+}
 static void identify(const fs::path& path) {
     auto hash=file_sha(path);
     std::cout<<"executable_sha256="<<hash<<"\nexecutable_profile="<<profile(hash)<<"\n";
@@ -1248,13 +1365,14 @@ static void identify(const fs::path& path) {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--runtime-check\n(no arguments: install if absent, verify, start original game)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--runtime-check\n(no arguments: install if absent, verify, start original game)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
         else if(args.size()==4 && args[1]=="--plan-install") plan(args[2],args[3]);
 #ifdef _WIN32
         else if(args.size()==1) return logged_action("native-launch",[]{return native_launch();});
+        else if((args.size()==2 || args.size()==3) && args[1]=="--inspect-imports") return logged_action("inspect-imports",[&]{return inspect_imports(args.size()==3?args[2]:executable_dir()/L"game"/L"SpiderMan.exe");});
         else if(args.size()==2 && args[1]=="--diagnose-launch") return logged_action("diagnose-launch",[]{return diagnose_launch();});
         else if(args.size()==2 && args[1]=="--runtime-check") return logged_action("runtime-check",[]{return runtime_check();});
         else if(args.size()==2 && args[1]=="--plan-install") automatic_plan();

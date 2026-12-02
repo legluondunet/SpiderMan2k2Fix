@@ -705,3 +705,43 @@ if sys.platform=='win32':
         runtime_run('--runtime-check',ok=False)
         assert target.is_dir()
     print('Embedded runtime ABI, no-backup replacement and unsupported launch guards passed')
+
+
+if sys.platform=='win32':
+    import shutil, struct
+    with tempfile.TemporaryDirectory() as folder:
+        root=pathlib.Path(folder)
+        local=root/'SpiderMan2k2Fix.exe';shutil.copyfile(exe,local)
+        # Minimal PE32 data fixture, never executable. File-backed import names,
+        # lookup table, IAT, ordinal and descriptor terminator.
+        pe=bytearray(0x600)
+        def w16(off,v):struct.pack_into('<H',pe,off,v)
+        def w32(off,v):struct.pack_into('<I',pe,off,v)
+        pe[:2]=b'MZ';w32(60,0x80)
+        pe[0x80:0x84]=b'PE\0\0';w16(0x84,0x14c);w16(0x86,1);w16(0x94,224)
+        opt=0x98;w16(opt,0x10b);w32(opt+60,0x200);w32(opt+92,16)
+        w32(opt+104,0x1000);w32(opt+108,40)
+        section=opt+224;pe[section:section+6]=b'.idata'
+        w32(section+8,0x400);w32(section+12,0x1000);w32(section+16,0x400);w32(section+20,0x200)
+        w32(0x200,0x1040);w32(0x20c,0x1080);w32(0x210,0x1060)
+        for off in (0x240,0x260):
+            w32(off,0x10a0);w32(off+4,0x80000007)
+        pe[0x280:0x289]=b'd3d8.dll\0'
+        symbol=b'Direct3DCreate8\0';pe[0x2a2:0x2a2+len(symbol)]=symbol
+        fixture=root/'fixture.exe';fixture.write_bytes(pe)
+        def inspect_pe(ok):
+            p=subprocess.run([str(local),'--inspect-imports',str(fixture)],capture_output=True,timeout=30)
+            assert (p.returncode==0)==ok,(p.stdout,p.stderr)
+            return p.stdout.decode('utf-8').replace('\r\n','\n')
+        s=inspect_pe(True)
+        assert 'module=d3d8.dll\n' in s and 'name=Direct3DCreate8\n' in s
+        assert 'ordinal=7\n' in s and 'import_symbols=2\n' in s
+        assert 'direct3dcreate8_static_import=1\n' in s
+        assert fixture.read_bytes()==pe
+        w32(0x20c,0x5000);fixture.write_bytes(pe)
+        inspect_pe(False)
+        w32(0x20c,0x1080);w32(opt+108,20);fixture.write_bytes(pe)
+        inspect_pe(False)
+        w32(opt+108,40);w32(0x240,0x1400);fixture.write_bytes(pe)
+        inspect_pe(False)
+    print('Read-only PE import report, named/ordinal imports and malformed bounds checks passed')
