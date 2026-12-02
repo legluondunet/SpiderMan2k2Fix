@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <optional>
+#include <map>
 #include <regex>
 #include <set>
 #include <stdexcept>
@@ -151,8 +152,10 @@ static unsigned dual16(const unsigned char* b) {
     require(le==be, "ISO block size mismatch");
     return le;
 }
-static void inspect(const fs::path& path) {
-    Disc disc(path);
+
+struct Entry { std::string path; U extent,length; bool directory; };
+struct Volume { U blocks,extent,length; bool joliet; };
+static Volume volume(Disc& disc) {
     std::optional<Sector> primary,joliet;
     bool ended=false;
     for (U i=16;i<disc.l.count && i<256;++i) {
@@ -168,21 +171,162 @@ static void inspect(const fs::path& path) {
     require(blocks>16 && blocks<=disc.l.count, "ISO volume exceeds data track");
     require(dual16(b.data()+128)==2048, "Unsupported ISO logical block size");
     const auto* root=b.data()+156;
-    require(root[0]>=34 && root[1]==0 && (root[25]&2)!=0, "Invalid root directory record");
+    require(root[0]>=34 && root[1]==0 && (root[25]&2)!=0 && !(root[25]&128) &&
+            root[26]==0 && root[27]==0, "Invalid root directory record");
     U extent=dual32(root+2), length=dual32(root+10);
     require(length>0 && extent<blocks && (length+2047)/2048<=blocks-extent, "Root directory outside volume");
+    return {blocks,extent,length,bool(joliet)};
+}
+static void inspect(const fs::path& path) {
+    Disc disc(path);
+    auto v=volume(disc);
     std::cout<<"sector_size="<<disc.l.stride<<"\ndata_start="<<disc.l.start
              <<"\ndata_sectors="<<disc.l.count<<"\naudio_tracks="<<disc.l.audio
-             <<"\nfilesystem="<<(joliet?"Joliet":"ISO9660")
-             <<"\nvolume_blocks="<<blocks<<"\nroot_extent="<<extent<<"\nroot_bytes="<<length<<"\n";
+             <<"\nfilesystem="<<(v.joliet?"Joliet":"ISO9660")
+             <<"\nvolume_blocks="<<v.blocks<<"\nroot_extent="<<v.extent<<"\nroot_bytes="<<v.length<<"\n";
+}
+static void utf8(std::string& s,unsigned c) {
+    require(c>0 && !(c>=0xd800 && c<=0xdfff), "Invalid Joliet UCS-2");
+    if (c<128) s+=char(c);
+    else if(c<2048) {s+=char(0xc0|(c>>6));s+=char(0x80|(c&63));}
+    else {s+=char(0xe0|(c>>12));s+=char(0x80|((c>>6)&63));s+=char(0x80|(c&63));}
+}
+static std::string filename(const unsigned char* p,unsigned n,bool joliet,bool dir) {
+    std::string name;
+    if(joliet) {
+        require(n%2==0,"Odd Joliet identifier length");
+        for(unsigned i=0;i<n;i+=2) utf8(name,unsigned(p[i])*256+p[i+1]);
+    } else {
+        for(unsigned i=0;i<n;++i) {require(p[i]>=32 && p[i]<127,"Invalid ISO identifier");name+=char(p[i]);}
+    }
+    if(!dir) {
+        auto sem=name.rfind(';');
+        if(sem!=std::string::npos && sem+1<name.size() &&
+           std::all_of(name.begin()+sem+1,name.end(),[](char c){return c>='0'&&c<='9';})) {
+            name.resize(sem);
+            if(!name.empty() && name.back()=='.') name.pop_back();
+        }
+    }
+    require(!name.empty() && name!="." && name!=".." && name.find_first_of("/\\:<>\"|?*")==std::string::npos &&
+            name.back()!='.' && name.back()!=' ', "Unsafe file identifier");
+    for(unsigned char c:name) require(c>=32 && c!=127,"Control character in file identifier");
+    auto stem=upper(name.substr(0,name.find('.')));
+    while(!stem.empty() && stem.back()==' ') stem.pop_back();
+    require(stem!="CON" && stem!="PRN" && stem!="AUX" && stem!="NUL" &&
+        !(stem.size()==4 && (stem.substr(0,3)=="COM" || stem.substr(0,3)=="LPT") &&
+          stem[3]>='0' && stem[3]<='9'),"Reserved Windows name");
+    return name;
+}
+class Catalog {
+    Disc& disc;
+    Volume v;
+    std::set<U> dirs;
+    std::set<std::string> paths;
+    U visited_bytes=0;
+    void walk(U extent,U length,const std::string& prefix,unsigned depth) {
+        require(depth<=32 && length>0 && length<=64*1024*1024 &&
+            visited_bytes+length<=128*1024*1024, "Directory traversal limit exceeded");
+        visited_bytes+=length;
+        require(dirs.insert(extent).second,"Repeated directory extent");
+        for(U offset=0;offset<length;offset+=2048) {
+            auto b=disc.read(extent+offset/2048);
+            unsigned limit=unsigned(std::min<U>(2048,length-offset));
+            for(unsigned pos=0;pos<limit;) {
+                unsigned size=b[pos];
+                if(!size) break;
+                require(size>=34 && size<=limit-pos,"Invalid directory record length");
+                const auto* p=b.data()+pos;
+                unsigned n=p[32], flags=p[25]; bool dir=(flags&2)!=0;
+                require(n>0 && 33+n+(n%2==0?1:0)<=size,"Invalid identifier length");
+                pos+=size;
+                require(!p[1] && !p[26] && !p[27] && !(flags&128) && dual16(p+28)==1,
+                        "Unsupported extended, interleaved or multi-extent file");
+                U e=dual32(p+2),l=dual32(p+10);
+                require(e<=v.blocks && (l+2047)/2048<=v.blocks-e,"File extent outside volume");
+                if(n==1 && (p[33]==0 || p[33]==1)) {require(dir,"Invalid special directory entry");continue;}
+                auto path=prefix+filename(p+33,n,v.joliet,dir);
+                require(path.size()<=4096 && entries.size()<100000,"Catalog limit exceeded");
+                require(paths.insert(upper(path)).second,"Duplicate case-insensitive path");
+                entries.push_back({path,e,l,dir});
+                if(dir) walk(e,l,path+"/",depth+1);
+            }
+        }
+    }
+public:
+    std::vector<Entry> entries;
+    explicit Catalog(Disc& d):disc(d),v(volume(d)) {walk(v.extent,v.length,"",0);}
+};
+static void list_disc(const fs::path& path) {
+    Disc disc(path); Catalog c(disc);
+    for(const auto& e:c.entries) if(!e.directory) std::cout<<e.path<<"\t"<<e.length<<"\n";
+}
+using Files=std::map<std::string,Entry>;
+static Files setup_files(const Catalog& c) {
+    Files result;
+    for(const auto& e:c.entries) {
+        auto key=upper(e.path);
+        if(e.directory || key.compare(0,11,"SETUP/DATA/")!=0) continue;
+        auto name=e.path.substr(11);
+        // Initial installer plan supports only ASCII paths for deterministic Windows case folding.
+        for(unsigned char ch:name) require(ch<128,"Non-ASCII game path needs additional validation");
+        result.emplace(key.substr(11),Entry{name,e.extent,e.length,false});
+    }
+    return result;
+}
+static bool same_contents(Disc& a,const Entry& x,Disc& b,const Entry& y) {
+    if(x.length!=y.length) return false;
+    for(U offset=0;offset<x.length;offset+=2048) {
+        auto s=a.read(x.extent+offset/2048),t=b.read(y.extent+offset/2048);
+        auto n=std::min<U>(2048,x.length-offset);
+        if(!std::equal(s.begin(),s.begin()+n,t.begin())) return false;
+    }
+    return true;
+}
+static int role(const Files& files) {
+    bool exe=files.count("SPIDERMAN.EXE")!=0;
+    bool one=files.count("GAME.INI") && files.count("BINKW32.DLL") && files.count("TEXTURE.DAT") && files.count("DATA/COMMON.PKG");
+    bool movies=false,animatic=false;
+    for(const auto& f:files) {
+        if(f.first.compare(0,7,"MOVIES/")==0 && f.first.size()>11 && f.first.substr(f.first.size()-4)==".BIK") movies=true;
+        if(f.first.compare(0,9,"ANIMATIC/")==0 && f.first.size()>13 && f.first.substr(f.first.size()-4)==".BIK") animatic=true;
+    }
+    bool two=movies && animatic;
+    return exe && one!=two ? (one?1:2):0;
+}
+static void plan(const fs::path& first,const fs::path& second) {
+    Disc a(first),b(second); Catalog ca(a),cb(b);
+    auto x=setup_files(ca),y=setup_files(cb);
+    int ra=role(x),rb=role(y);
+    require((ra==1 && rb==2)||(ra==2 && rb==1),"Expected one candidate PC CD1 and one candidate PC CD2");
+    Disc* cd1=&a;Disc* cd2=&b;
+    if(ra==2) {std::swap(x,y);std::swap(cd1,cd2);}
+    U total=0,duplicates=0;
+    std::set<std::string> names;
+    for(const auto& f:x) {names.insert(f.first);total+=f.second.length;}
+    for(const auto& f:y) {
+        auto it=x.find(f.first);
+        if(it!=x.end()) {
+            require(same_contents(*cd1,it->second,*cd2,f.second),"Conflicting duplicate file across CDs");
+            ++duplicates;
+        } else {names.insert(f.first);total+=f.second.length;}
+    }
+    for(const auto& name:names) for(auto p=name.find('/');p!=std::string::npos;p=name.find('/',p+1))
+        require(!names.count(name.substr(0,p)),"File/directory conflict across CDs");
+    std::cout<<"candidate_cd1_argument="<<(ra==1?1:2)<<"\ncandidate_cd2_argument="<<(ra==1?2:1)
+             <<"\ncd1_files="<<x.size()<<"\ncd2_files="<<y.size()
+             <<"\nidentical_duplicates="<<duplicates<<"\nmerged_files="<<names.size()
+             <<"\nmerged_bytes="<<total<<"\n";
 }
 static int run(const std::vector<fs::path>& args) {
     try {
-        if (args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-disc <image.iso|image.cue>\n";return 0;
+        if(args.size()==2 && args[1]=="--help") {
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-disc <image>\n--list-disc <image>\n--plan-install <image1> <image2>\n";return 0;
         }
-        require(args.size()==3 && args[1]=="--inspect-disc", "Usage: SpiderMan2k2Fix --inspect-disc <image.iso|image.cue>");
-        inspect(args[2]);return 0;
+        if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
+        else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
+        else if(args.size()==4 && args[1]=="--plan-install") plan(args[2],args[3]);
+        else throw std::runtime_error("Invalid arguments; use --help");
+        return 0;
     } catch (const std::exception& e) {std::cerr<<"SpiderMan2k2Fix: "<<e.what()<<"\n";return 1;}
 }
 #ifdef _WIN32

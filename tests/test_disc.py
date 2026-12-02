@@ -88,3 +88,90 @@ with tempfile.TemporaryDirectory(prefix='disc test ') as folder:
     (root/'disc (Track 2).bin').write_bytes(b'x')
     check(cue, False)
 print('11 synthetic disc diagnostics passed')
+
+
+def catalog_image(tree, joliet=False):
+    """Single descriptor namespace with directories and short fixture files."""
+    data=bytearray(iso(joliet))
+    dirs={'':24}
+    next_sector=25
+    for name in sorted(tree):
+        parts=name.split('/')[:-1]
+        for i in range(1,len(parts)+1):
+            d='/'.join(parts[:i])
+            if d not in dirs:
+                dirs[d]=next_sector
+                next_sector+=1
+    extents={}
+    for name,value in sorted(tree.items()):
+        extents[name]=next_sector
+        next_sector+=max(1,(len(value)+2047)//2048)
+    blocks=max(32,next_sector)
+    data.extend(bytes((blocks-32)*2048))
+    for index in ([16,17] if joliet else [16]):
+        pos=index*2048
+        data[pos+80:pos+88]=dual(blocks,4)
+    def rec(name,extent,length,isd):
+        ident=name if isinstance(name,bytes) else name.encode('utf-16-be' if joliet else 'ascii')
+        n=33+len(ident)+(len(ident)%2==0)
+        r=bytearray(n)
+        r[0]=n
+        r[2:10]=dual(extent,4)
+        r[10:18]=dual(length,4)
+        r[25]=2 if isd else 0
+        r[28:32]=dual(1,2)
+        r[32]=len(ident)
+        r[33:33+len(ident)]=ident
+        return r
+    for path,sector in dirs.items():
+        parent=path.rpartition('/')[0]
+        records=[rec(b'\0',sector,2048,True),rec(b'\1',dirs[parent],2048,True)]
+        prefix=path+'/' if path else ''
+        for name,e in dirs.items():
+            if name and name.startswith(prefix) and '/' not in name[len(prefix):] and name!=path:
+                records.append(rec(name[len(prefix):],e,2048,True))
+        for name,value in tree.items():
+            if name.startswith(prefix) and '/' not in name[len(prefix):]:
+                records.append(rec(name[len(prefix):]+';1',extents[name],len(value),False))
+        r=b''.join(records)
+        assert len(r)<=2048
+        data[sector*2048:sector*2048+len(r)]=r
+    for name,value in tree.items():
+        pos=extents[name]*2048
+        data[pos:pos+len(value)]=value
+    return bytes(data)
+
+def execute(*args, ok=True):
+    p=subprocess.run([str(exe),*map(str,args)],capture_output=True,timeout=10)
+    assert (p.returncode==0)==ok,(args,p.returncode,p.stdout,p.stderr)
+    return p.stdout.decode('utf-8')
+
+with tempfile.TemporaryDirectory() as folder:
+    root=pathlib.Path(folder)
+    a=root/'a.iso'; b=root/'b.iso'
+    one={'Setup/Data/SpiderMan.exe':b'fixture','Setup/Data/game.ini':b'ini',
+         'Setup/Data/binkw32.dll':b'dll','Setup/Data/texture.dat':b'tex',
+         'Setup/Data/data/COMMON.pkg':b'pkg'}
+    two={'SETUP/DATA/SPIDERMAN.EXE':b'fixture','SETUP/DATA/MOVIES/one.bik':b'film',
+         'SETUP/DATA/ANIMATIC/two.bik':b'animation'}
+    a.write_bytes(catalog_image(one,True))
+    b.write_bytes(catalog_image(two))
+    assert 'Setup/Data/SpiderMan.exe\t7' in execute('--list-disc',a)
+    plan=execute('--plan-install',b,a)
+    assert 'candidate_cd1_argument=2\n' in plan and 'merged_files=7\n' in plan and 'identical_duplicates=1\n' in plan
+    execute('--plan-install',a,a,ok=False)
+    two['SETUP/DATA/SPIDERMAN.EXE']=b'changed'
+    b.write_bytes(catalog_image(two))
+    execute('--plan-install',a,b,ok=False)
+    b.write_bytes(catalog_image({'bad/CON':b'bad'}))
+    execute('--list-disc',b,ok=False)
+    b.write_bytes(catalog_image({'bad/FILE':b'x','bad/file':b'y'}))
+    execute('--list-disc',b,ok=False)
+    b.write_bytes(catalog_image({'caf\u00e9.txt':b'utf8'},True))
+    assert 'caf\u00e9.txt\t4' in execute('--list-disc',b)
+    bad=bytearray(catalog_image({'file':b'x'}))
+    pos=24*2048+68
+    bad[pos+2:pos+10]=dual(999,4)
+    b.write_bytes(bad)
+    execute('--list-disc',b,ok=False)
+print('8 catalog and install-plan tests passed')
