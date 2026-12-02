@@ -1,4 +1,5 @@
 #include "movie_layout.h"
+#include "movie_quad.h"
 #include <stdexcept>
 int main() {
     auto a=movie_layout::fit(1920,1080,640,427);
@@ -12,5 +13,9 @@ int main() {
     if(e.canvas.w!=1080||e.canvas.h!=810||e.content.w!=540||e.content.h!=405)return 5;
     try{movie_layout::fit(1920,1080,1024,512);return 6;}catch(const std::runtime_error&){}
     try{movie_layout::fit(1920,1080,0,427);return 7;}catch(const std::runtime_error&){}
+    auto q=movie_quad::make(a.content,640,427,1024,512);
+    if(q[0].x!=239.5f||q[0].y!=58.5f||q[3].x!=1679.5f||q[3].y!=1019.5f)return 8;
+    if(q[0].u!=1.f/1024||q[3].u!=641.f/1024||q[3].v!=428.f/512)return 9;
+    try{movie_quad::make(a.content,640,427,640,427);return 10;}catch(const std::runtime_error&){}
     return 0;
 }

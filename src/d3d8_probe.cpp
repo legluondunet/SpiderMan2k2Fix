@@ -4,6 +4,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include "d3d8_probe.h"
+#include "movie_quad.h"
 #include "presentation_lifecycle.h"
 #include "d3d8_presentation.h"
 #include <chrono>
@@ -336,5 +337,115 @@ int run_d3d8_movie_copy_probe() {
         }
     }
     std::cout<<"movie_copy_probe_result=completed\n";
+    return 0;
+}
+
+
+// Standalone GPU scaling validation. Uses a fresh device, not the game's
+// device; no original assets, window modifications, or runtime hooks.
+int run_d3d8_movie_scale_probe() {
+    struct Locked {INT pitch;void* bits;};
+    using GetBackBuffer=HRESULT (WINAPI*)(void*,UINT,UINT,void**);
+    using CreateTexture=HRESULT (WINAPI*)(void*,UINT,UINT,UINT,DWORD,UINT,UINT,void**);
+    using GetSurface=HRESULT (WINAPI*)(void*,UINT,void**);
+    using Lock=HRESULT (WINAPI*)(void*,Locked*,const RECT*,DWORD);
+    using Unlock=HRESULT (WINAPI*)(void*);
+    using UpdateTexture=HRESULT (WINAPI*)(void*,void*,void*);
+    using State=HRESULT (WINAPI*)(void*,DWORD,DWORD);
+    using Texture=HRESULT (WINAPI*)(void*,DWORD,void*);
+    using StageState=HRESULT (WINAPI*)(void*,DWORD,DWORD,DWORD);
+    using Shader=HRESULT (WINAPI*)(void*,DWORD);
+    using Scene=HRESULT (WINAPI*)(void*);
+    using Draw=HRESULT (WINAPI*)(void*,UINT,UINT,const void*,UINT);
+    constexpr UINT X8R8G8B8=22, SystemMem=2, DefaultPool=0;
+    constexpr int mw=640,mh=427,tw=1024,th=512;
+    constexpr DWORD red=0x00d06020,blue=0x002050d0;
+    Module dll;dll.value=LoadLibraryExW(L"d3d8.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if(!dll.value)throw std::runtime_error("System Direct3D8 unavailable");
+    auto factory=reinterpret_cast<Factory>(GetProcAddress(dll.value,"Direct3DCreate8"));
+    if(!factory)throw std::runtime_error("Direct3DCreate8 unavailable");
+    Com api;api.value=factory(Sdk8);
+    if(!api.value)throw std::runtime_error("Direct3DCreate8 failed");
+    WNDCLASSW cls{};cls.lpfnWndProc=wndproc;cls.hInstance=GetModuleHandleW(nullptr);
+    cls.lpszClassName=L"SpiderMan2k2FixMovieScaleProbe";
+    if(!RegisterClassW(&cls))throw std::runtime_error("Cannot register movie scale probe");
+    Window window;window.value=CreateWindowExW(0,cls.lpszClassName,L"D3D8 movie scaling test",
+        WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,960,600,nullptr,nullptr,cls.hInstance,nullptr);
+    if(!window.value)throw std::runtime_error("Cannot create movie scale window");
+    ShowWindow(window.value,SW_SHOW);
+    std::cout<<"movie_scale_probe=synthetic_gpu_quad\ngame_process_started=0\n";
+    for(unsigned width:{640u,1280u,1920u}) {
+        unsigned height=width==640?480:width==1280?720:1080;
+        Present8 pp{};pp.width=width;pp.height=height;pp.format=X8R8G8B8;
+        pp.count=1;pp.swap=1;pp.window=window.value;pp.windowed=TRUE;pp.flags=1;
+        Com device;hr_check(method<CreateDevice>(api.value,15)(api.value,0,Hal,window.value,
+            SoftwareVertex,&pp,&device.value),"scale_create_device");
+        Com backbuffer,source,gpu,surface;
+        hr_check(method<GetBackBuffer>(device.value,16)(device.value,0,0,&backbuffer.value),"scale_get_backbuffer");
+        hr_check(method<CreateTexture>(device.value,20)(device.value,tw,th,1,0,X8R8G8B8,SystemMem,&source.value),"scale_create_source");
+        hr_check(method<CreateTexture>(device.value,20)(device.value,tw,th,1,0,X8R8G8B8,DefaultPool,&gpu.value),"scale_create_gpu");
+        hr_check(method<GetSurface>(source.value,15)(source.value,0,&surface.value),"scale_get_surface");
+        Locked lr{};
+        hr_check(method<Lock>(surface.value,9)(surface.value,&lr,nullptr,0),"scale_lock");
+        if(!lr.bits||lr.pitch<tw*4){method<Unlock>(surface.value,10)(surface.value);throw std::runtime_error("Invalid source pitch");}
+        for(int y=0;y<th;++y) {
+            auto* row=reinterpret_cast<DWORD*>(static_cast<unsigned char*>(lr.bits)+size_t(y)*lr.pitch);
+            for(int x=0;x<tw;++x) {
+                // One-pixel replicated border prevents bilinear sampling of padding.
+                row[x]=(x<=mw+1 && y<=mh+1)?(x<=mw/2?red:blue):0x0000ff00;
+            }
+        }
+        hr_check(method<Unlock>(surface.value,10)(surface.value),"scale_unlock");
+        hr_check(method<UpdateTexture>(device.value,29)(device.value,source.value,gpu.value),"scale_upload");
+        auto layout=movie_layout::fit(width,height,mw,mh);
+        auto r=layout.content;auto v=movie_quad::make(r,mw,mh,tw,th);
+        std::cout<<"movie_scale_backbuffer="<<width<<"x"<<height<<"\n"
+                 <<"movie_scale_content="<<r.x<<","<<r.y<<","<<r.w<<","<<r.h<<"\n";
+        // Fresh fixed-function device. XYZRHW|TEX1; disable depth, alpha,
+        // fog and culling. Stage 0 selects texture color, stage 1 disabled.
+        for(auto pair:std::array<std::array<DWORD,2>,5>{{{7,0},{14,0},{22,1},{27,0},{28,0}}})
+            hr_check(method<State>(device.value,50)(device.value,pair[0],pair[1]),"scale_render_state");
+        hr_check(method<Shader>(device.value,76)(device.value,0x104),"scale_fvf");
+        hr_check(method<Shader>(device.value,88)(device.value,0),"scale_pixel_shader");
+        hr_check(method<Texture>(device.value,61)(device.value,0,gpu.value),"scale_texture");
+        for(auto pair:std::array<std::array<DWORD,2>,8>{{{1,2},{2,2},{4,2},{5,2},{13,3},{14,3},{16,2},{17,2}}})
+            hr_check(method<StageState>(device.value,63)(device.value,0,pair[0],pair[1]),"scale_texture_state");
+        hr_check(method<StageState>(device.value,63)(device.value,1,1,1),"scale_disable_stage1");
+        hr_check(method<Clear>(device.value,36)(device.value,0,nullptr,ClearTarget,0xff000000,1.f,0),"scale_clear");
+        hr_check(method<Scene>(device.value,34)(device.value),"scale_begin");
+        auto draw=method<Draw>(device.value,72)(device.value,5,2,v.data(),sizeof(movie_quad::Vertex));
+        auto end=method<Scene>(device.value,35)(device.value);
+        hr_check(draw,"scale_draw");hr_check(end,"scale_end");
+        Locked read{};
+        hr_check(method<Lock>(backbuffer.value,9)(backbuffer.value,&read,nullptr,0x10),"scale_readback");
+        if(!read.bits||read.pitch<int(width*4)){method<Unlock>(backbuffer.value,10)(backbuffer.value);throw std::runtime_error("Invalid readback pitch");}
+        unsigned inside=0,outside=0,padding=0,blended=0;
+        for(unsigned y=0;y<height;++y) {
+            auto* row=reinterpret_cast<const DWORD*>(static_cast<const unsigned char*>(read.bits)+size_t(y)*read.pitch);
+            for(unsigned x=0;x<width;++x) {
+                auto color=row[x]&0xffffff;
+                bool in=int(x)>=r.x&&int(x)<r.x+r.w&&int(y)>=r.y&&int(y)<r.y+r.h;
+                if(in&&color)++inside;
+                if(!in&&color)++outside;
+                if(color==0x0000ff00)++padding;
+                if(in&&color&&color!=red&&color!=blue)++blended;
+            }
+        }
+        hr_check(method<Unlock>(backbuffer.value,10)(backbuffer.value),"scale_readback_unlock");
+        std::cout<<"movie_scale_inside_pixels="<<inside<<"\nmovie_scale_expected_pixels="<<r.w*r.h
+                 <<"\nmovie_scale_outside_pixels="<<outside<<"\nmovie_scale_padding_pixels="<<padding
+                 <<"\nmovie_scale_interpolated_pixels="<<blended<<"\n";
+        if(inside!=unsigned(r.w*r.h)||outside||padding||(width>640&&!blended))
+            throw std::runtime_error("Movie scale pixel verification failed");
+        hr_check(method<Present>(device.value,15)(device.value,nullptr,nullptr,nullptr,nullptr),"scale_present");
+        if(!messages())break;
+        const auto until=GetTickCount64()+2000;
+        while(GetTickCount64()<until) {
+            if(!messages()){std::cout<<"movie_scale_cancelled=1\n";return 1;}
+            wait_messages(20);
+        }
+        hr_check(method<Texture>(device.value,61)(device.value,0,nullptr),"scale_unbind");
+    }
+    std::cout<<"movie_scale_probe_result=pass\n";
     return 0;
 }
