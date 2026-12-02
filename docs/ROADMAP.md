@@ -25,3 +25,7 @@ Managed runtime DLL updates: identical DLLs remain untouched; changed DLLs suppl
 ## Graphics target
 
 Always use a desktop-sized borderless window (planned). AspectRatio=auto uses desktop aspect; AspectRatio=4:3 centers a pillarboxed/letterboxed 4:3 scene. Preserve 4:3 HUD/menu geometry separately and avoid stretching 3D; camera projection and actual Direct3D device behavior remain to implement and validate. Existing INIs without Graphics settings use auto and 60 without being rewritten. FPSLimit valid range 1–240 is a provisional configuration bound, not a promise of supported rates. The current build computes and reports the requested geometry and timing only; no in-game graphics changes yet.
+
+## Regional support decision gate
+
+Prefer one verified US 1.3 engine with imported original regional localization, provided language and corrected gameplay can be preserved. Otherwise independently port fixes to regional engine profiles. Before selecting either approach, complete the US installation and updater manifest, compare actual before/after files, and investigate 11 level packages absent from the current Setup/Data inventories. No new rendering work until the patched baseline is playable.
