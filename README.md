@@ -64,3 +64,7 @@ See [roadmap](docs/ROADMAP.md).
 ### Updated US extraction baseline
 
 The original CD1 root Setup.exe supplies eleven additional level packages, verified and extracted without executing it. New installations contain 3155 files (3154 immutable plus game.ini). Earlier 3144-file installations are incomplete relative to this baseline and are not accepted for launch; install in a new directory. The official 1.3 delta application is not implemented yet.
+
+### Official US 1.3 automatic installation (experimental)
+
+Place the two original US CD images and the verified original `stm_patch_v1.3.exe` next to `SpiderMan2k2Fix.exe`. Use a fresh directory. The launcher extracts all original resources, independently applies all 52 Wise differential updates and seven full files, and checks all 59 outputs against the official SHA-256 reference before publishing. The new receipt identifies `PC-US-1.3` (3161 files, 3160 immutable). No registry writes or external updater execution. Old unpatched installations are not accepted for launch. Test `--launch-windowed` if the display cannot safely switch to native fullscreen. End-to-end validation pending.

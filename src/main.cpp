@@ -25,6 +25,7 @@
 #include "window_observations.h"
 #include "d3d8_probe.h"
 #include "wise_levels.h"
+#include "patch13.h"
 #endif
 #include <memory>
 #include <functional>
@@ -454,6 +455,9 @@ static void plan(const fs::path& first,const fs::path& second) {
 static const char* reference_sha="9bb50a9810798e3a2e83d659852ff578241dcc8e25941a7331a1290c51a60a38";
 static std::string profile(const std::string& hash) {
     if(hash==reference_sha) return "PC-20020410-A";
+#ifdef _WIN32
+    if(hash==patch13::exe_sha) return "PC-US-1.3";
+#endif
     if(hash=="5d0e4cca4d83c330dd3381eccd4f026acedcc88ef10e21c3fde7e62f2524b5cd") return "PC-20020508-B";
     if(hash=="b5c92cf22571feb00186e966d0d0062e8d4cd8e8b1439c2a0c83404ffca1c126") return "PC-20020509-C";
     return "unknown";
@@ -568,6 +572,21 @@ static std::string copy_entry(Disc& disc,const Entry& entry,const fs::path& root
     require(fs::file_size(dest)==entry.length && file_sha(dest)==digest,"Extracted file failed read-back verification");
     return digest;
 }
+static fs::path executable_dir();
+static std::vector<unsigned char> read_exact(const fs::path& path,unsigned size) {
+    auto attr=GetFileAttributesW(path.c_str());
+    require(attr!=INVALID_FILE_ATTRIBUTES && !(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)),
+            "Missing or unsafe required file");
+    require(fs::file_size(path)==size,"Required file size mismatch");
+    std::vector<unsigned char> data(size);
+    std::ifstream in(path,std::ios::binary);
+    in.read(reinterpret_cast<char*>(data.data()),size);
+    require(bool(in) && in.peek()==std::char_traits<char>::eof() && !in.bad(),"Required file read failed");
+    return data;
+}
+static std::string bytes_sha(std::vector<unsigned char>& data) {
+    Sha256 hash;hash.add(data.data(),static_cast<unsigned>(data.size()));return hash.finish();
+}
 static void extract(const fs::path& first,const fs::path& second,const fs::path& requested,
                     const std::string& expected,bool research,bool portable=false) {
     require(expected.size()==64 && std::all_of(expected.begin(),expected.end(),[](char c){
@@ -612,7 +631,33 @@ static void extract(const fs::path& first,const fs::path& second,const fs::path&
     require(fs::is_directory(parent),"Destination parent is not a directory");
     auto dest=parent/absolute.filename();
     require(!occupied(dest),"Destination already exists; no files changed");
-    require(fs::space(parent).available>=p.total,"Insufficient free space for extraction");
+    std::vector<unsigned char> patch;
+    std::map<std::string,std::string> patch_paths;
+    if(!research) {
+        patch=read_exact(executable_dir()/L"stm_patch_v1.3.exe",patch13::installer_size);
+        require(bytes_sha(patch)==patch13::installer_sha,"Official US patch 1.3 SHA-256 mismatch");
+        std::map<std::string,std::string> original_paths;
+        for(const auto& f:p.x) original_paths.emplace(f.first,f.second.path);
+        for(const auto& f:p.y) original_paths.emplace(f.first,f.second.path);
+        for(const auto& level:wise::levels) original_paths.emplace(upper(level.path),level.path);
+        for(const auto& t:patch13::targets) {
+            auto key=upper(t.path);
+            auto it=original_paths.find(key);
+            if(t.old_size) {
+                require(it!=original_paths.end(),"Missing original patch target");
+                patch_paths.emplace(key,it->second);
+                p.total-=t.old_size;
+            } else {
+                require(p.names.insert(key).second,"Unexpected preexisting new patch file");
+                patch_paths.emplace(key,t.path);
+            }
+            p.total+=t.size;
+        }
+        require(p.names.size()==patch13::installed_files && p.total==patch13::installed_bytes,"Patched inventory mismatch");
+        std::cout<<"patch13_sha256="<<patch13::installer_sha<<"\npatch13_targets="<<patch13::targets.size()<<"\n";
+    }
+    require(fs::space(parent).available>=std::max<U>(p.total,research?p.total:wise::installed_bytes)+1024*1024,
+            "Insufficient free space for extraction");
     fs::path state=parent/L"state", docs=parent/L"docs", ini=parent/L"SpiderMan2k2Fix.ini";
     if(portable) {
         require(upper(dest.filename().u8string())=="GAME","Portable game directory must be game");
@@ -630,14 +675,16 @@ static void extract(const fs::path& first,const fs::path& second,const fs::path&
         fs::create_directories(support/L"docs");
         receipt.open(support/L"state"/L"installation.tsv",std::ios::binary);
         require(bool(receipt),"Cannot create installation receipt");
-        receipt<<"schema=1\nstatus=data_extracted_not_launched\nprofile="<<profile(digest)
-               <<"\nexecutable_sha256="<<digest<<"\nfiles="<<p.names.size()
+        const std::string installed_hash=research?digest:patch13::exe_sha;
+        receipt<<"schema=1\nstatus=data_extracted_not_launched\nprofile="<<profile(installed_hash)
+               <<"\nexecutable_sha256="<<installed_hash<<"\nfiles="<<p.names.size()
                <<"\nbytes="<<p.total<<"\npath\tbytes\tsha256\n";
         std::ofstream config(metadata->path()/L"SpiderMan2k2Fix.ini",std::ios::binary);
         config<<graphics::default_ini;
         config.close();require(bool(config),"Cannot create initial configuration");
         std::ofstream readme(support/L"docs"/L"installation.txt",std::ios::binary);
-        readme<<"Data extraction only. No runtime patch, launch or CDDA extraction yet.\r\n"
+        readme<<(research?"Research data extraction only.\r\n":"Official US 1.3 update applied and verified.\r\n")
+              <<"No runtime patch applied in game, launch or CDDA extraction yet.\r\n"
               <<"The installation receipt records extracted data, not a fully authenticated disc edition.\r\n";
         readme.close();require(bool(readme),"Cannot create installation notes");
     }
@@ -645,7 +692,7 @@ static void extract(const fs::path& first,const fs::path& second,const fs::path&
     auto copy=[&](Disc& disc,const Entry& e,bool executable) {
         auto copied=copy_entry(disc,e,stage.path());
         if(executable) require(copied==expected,"Executable changed after source verification");
-        if(portable) {receipt<<e.path<<"\t"<<e.length<<"\t"<<copied<<"\n";require(bool(receipt),"Cannot write installation receipt");}
+        if(portable && !patch_paths.count(upper(e.path))) {receipt<<e.path<<"\t"<<e.length<<"\t"<<copied<<"\n";require(bool(receipt),"Cannot write installation receipt");}
         ++done;
         if(done%100==0 || done==p.names.size()) {
             std::cout<<"extracted="<<done<<"/"<<p.names.size()<<"\n";
@@ -666,12 +713,49 @@ static void extract(const fs::path& first,const fs::path& second,const fs::path&
         out.write(reinterpret_cast<const char*>(data.data()),level.size);
         out.close();require(bool(out),"Cannot write embedded level");
         require(fs::file_size(target)==level.size && file_sha(target)==level.sha,"Embedded level read-back failed");
-        if(portable) {
-            receipt<<level.path<<"\t"<<level.size<<"\t"<<level.sha<<"\n";
-            require(bool(receipt),"Cannot write embedded level receipt");
-        }
+        // All eleven embedded levels are patch destinations; receipt records their final bytes below.
         ++done;
         std::cout<<"wise_extracted="<<level.path<<"\n";
+    }
+    if(!research) {
+        require(done==wise::installed_files,"Incomplete original extraction");
+        setup_bytes.clear();setup_bytes.shrink_to_fit();
+        unsigned patched=0;
+        for(const auto& t:patch13::targets) {
+            require(t.start<t.end && t.end<=patch.size(),"Patch stream bounds invalid");
+            auto payload=wise::decode(patch.data()+t.start,t.end-t.start,t.payload_size,t.payload_crc);
+            const auto& relative=patch_paths.at(upper(t.path));
+            auto target=stage.path()/fs::u8path(relative);
+            std::vector<unsigned char> data;
+            if(t.old_size) {
+                auto old=read_exact(target,t.old_size);
+                require(crc32(0,old.data(),t.old_size)==t.old_crc,"Original patch target CRC mismatch");
+                if(t.differential) data=patch13::reconstruct(payload,old,t.size,t.crc);
+                else {
+                    require(bytes_sha(old)==reference_sha,"Original executable SHA-256 mismatch");
+                    data=std::move(payload);
+                }
+            } else {
+                require(!occupied(target),"Unexpected new patch target");
+                data=std::move(payload);++done;
+            }
+            require(data.size()==t.size && crc32(0,data.data(),t.size)==t.crc &&
+                    bytes_sha(data)==t.sha,"Patched file differs from official output reference");
+            fs::create_directories(target.parent_path());
+            std::ofstream out(target,std::ios::binary|std::ios::trunc);
+            require(bool(out),"Cannot create staged patched file");
+            out.write(reinterpret_cast<const char*>(data.data()),t.size);
+            out.close();require(bool(out),"Cannot write staged patched file");
+            require(fs::file_size(target)==t.size && file_sha(target)==t.sha,"Patched file read-back failed");
+            if(portable) {
+                receipt<<relative<<"\t"<<t.size<<"\t"<<t.sha<<"\n";
+                require(bool(receipt),"Cannot write patched receipt");
+            }
+            ++patched;
+            std::cout<<"patch13_verified="<<relative<<"\n";
+        }
+        require(patched==patch13::targets.size(),"Incomplete official update");
+        std::cout<<"patch13_verified_files="<<patched<<"\npatch13_result=official_output_match\n";
     }
     require(done==p.names.size(),"Incomplete extraction");
     if(portable) {
@@ -844,12 +928,12 @@ static int verify_installation(const fs::path& dir,bool require_reference=false,
         require(!entries.count(item.first.substr(0,p)),"Receipt file/directory conflict");
     auto exe=entries.find("SPIDERMAN.EXE");
     require(exe!=entries.end() && exe->second.digest==exe_hash,"Executable missing or inconsistent in receipt");
-    bool supported=exe_hash==reference_sha && count==wise::installed_files && total==wise::installed_bytes &&
-        exe->second.bytes==5660672 && entries.count("GAME.INI") && entries.count("BINKW32.DLL") &&
+    bool supported=exe_hash==patch13::exe_sha && count==patch13::installed_files && total==patch13::installed_bytes &&
+        exe->second.bytes==5652480 && entries.count("GAME.INI") && entries.count("BINKW32.DLL") &&
         entries.count("TEXTURE.DAT") && entries.count("DATA/COMMON.PKG");
-    for(const auto& level:wise::levels) {
-        auto it=entries.find(upper(level.path));
-        if(it==entries.end() || it->second.bytes!=level.size || it->second.digest!=level.sha) supported=false;
+    for(const auto& target:patch13::targets) {
+        auto it=entries.find(upper(target.path));
+        if(it==entries.end() || it->second.bytes!=target.size || it->second.digest!=target.sha) supported=false;
     }
     if(require_reference) require(supported,"Unsupported or incomplete installation reference; fresh extraction required for native launch");
     if(for_runtime) require(!entries.count("FIX.DLL"),"Original file conflicts with managed runtime DLL");
@@ -1482,7 +1566,7 @@ static int native_launch(NativeMode mode=NativeMode::baseline) {
     report_graphics_plan(read_graphics_settings(root));
     deploy_runtime(game);
     const auto exe=game/L"SpiderMan.exe";
-    require(regular_file(exe) && file_sha(exe)==reference_sha,"Original game executable changed; launch refused");
+    require(regular_file(exe) && file_sha(exe)==patch13::exe_sha,"US 1.3 game executable changed; launch refused");
     STARTUPINFOW startup{};startup.cb=sizeof(startup);
     PROCESS_INFORMATION process{};
     std::wstring command=L"\""+exe.wstring()+L"\"";
