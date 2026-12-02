@@ -4,6 +4,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include "movie_quad.h"
+#include "movie_scene.h"
 #include <algorithm>
 #include <cstring>
 #include <fstream>
@@ -61,7 +62,20 @@ struct Block {
 };
 struct SceneScope {
     void* d;bool active=false;
-    explicit SceneScope(void* device):d(device){check(method<Scene>(d,34)(d),"begin_scene");active=true;}
+    movie_scene::Ownership ownership=movie_scene::Ownership::unavailable;
+    explicit SceneScope(void* device):d(device){
+        const auto begin=method<Scene>(d,34)(d);
+        // INVALIDCALL is consistent with a nested BeginScene; do not assume
+        // this for a lost device or other error. Leave the engine's scene
+        // untouched and let the checked DrawPrimitiveUP decide if usable.
+        const auto cooperative=static_cast<std::uint32_t>(begin)==movie_scene::invalid_call
+            ?method<Scene>(d,3)(d):S_OK;
+        ownership=movie_scene::classify(static_cast<std::uint32_t>(begin),
+                                       static_cast<std::uint32_t>(cooperative));
+        if(ownership==movie_scene::Ownership::unavailable)
+            throw Failure{"begin_scene",begin};
+        active=ownership==movie_scene::Ownership::owned;
+    }
     void close(){if(active){active=false;check(method<Scene>(d,35)(d),"end_scene");}}
     ~SceneScope(){if(active)method<Scene>(d,35)(d);}
 };
@@ -79,7 +93,7 @@ void note(const char* operation,HRESULT hr,const Desc& src,const Desc& dst,int w
     }catch(...){}
     first=false;previous=operation;lastw=dst.width;lasth=dst.height;lastmw=w;lastmh=h;lastHr=hr;
 }
-void draw_scaled(void* d,void* src,void* dst,const Desc& s,const Desc& b,int w,int h,int y) {
+movie_scene::Ownership draw_scaled(void* d,void* src,void* dst,const Desc& s,const Desc& b,int w,int h,int y) {
     // Only the format already observed in Wine is enabled for this first
     // game test. Other formats retain the previously validated bounded copy.
     if(s.format!=22||b.format!=22||s.pool!=2||b.width>2048||b.height>2048||
@@ -132,6 +146,7 @@ void draw_scaled(void* d,void* src,void* dst,const Desc& s,const Desc& b,int w,i
     check(method<Clear>(d,36)(d,0,nullptr,1,0xff000000,1.f,0),"clear_video_canvas");
     check(method<Draw>(d,72)(d,5,2,vertices.data(),sizeof(movie_quad::Vertex)),"draw_movie");
     scene.close();saved.close();
+    return scene.ownership;
 }
 }
 extern "C" HRESULT __cdecl SpiderMan2k2FixDrawMovie(void* d,void* src,void* dst,int w,int h,int y) {
@@ -140,8 +155,8 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawMovie(void* d,void* src,void* dst,
     if(FAILED(method<DescFn>(src,8)(src,&s))||FAILED(method<DescFn>(dst,8)(dst,&b)))return E_FAIL;
     if(b.width!=640||b.height!=480) {
         try {
-            draw_scaled(d,src,dst,s,b,w,h,y);
-            note("scaled",S_OK,s,b,w,h,y);return S_OK;
+            const auto ownership=draw_scaled(d,src,dst,s,b,w,h,y);
+            note(ownership==movie_scene::Ownership::owned?"scaled_owned_scene":"scaled_existing_scene",S_OK,s,b,w,h,y);return S_OK;
         }catch(const Failure& e){note(e.operation,e.result,s,b,w,h,y);}
         catch(...){note("scale_exception",E_FAIL,s,b,w,h,y);}
     }

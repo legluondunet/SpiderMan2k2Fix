@@ -1,7 +1,14 @@
 #include "movie_layout.h"
 #include "movie_quad.h"
+#include "movie_scene.h"
 #include <stdexcept>
 int main() {
+    using movie_scene::Ownership;
+    static_assert(movie_scene::classify(0,0)==Ownership::owned);
+    static_assert(movie_scene::classify(movie_scene::invalid_call,0)==Ownership::existing_candidate);
+    static_assert(movie_scene::classify(movie_scene::invalid_call,0x88760868u)==Ownership::unavailable);
+    static_assert(movie_scene::classify(0x88760868u,0)==Ownership::unavailable);
+    static_assert(movie_scene::classify(0x80004005u,0)==Ownership::unavailable);
     auto a=movie_layout::fit(1920,1080,640,427);
     if(a.canvas.x!=240||a.canvas.y!=0||a.canvas.w!=1440||a.canvas.h!=1080)return 1;
     if(a.content.x!=240||a.content.y!=59||a.content.w!=1440||a.content.h!=961)return 2;
