@@ -85,3 +85,8 @@ find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
   add_test(NAME disc_reader COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_disc.py" "$<TARGET_FILE:SpiderMan2k2Fix>")
 endif()
+
+add_executable(movie_fix_test tests/movie_fix_test.cpp)
+target_compile_features(movie_fix_test PRIVATE cxx_std_17)
+target_include_directories(movie_fix_test PRIVATE src)
+add_test(NAME movie_fix COMMAND movie_fix_test)

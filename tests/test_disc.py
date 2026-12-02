@@ -688,7 +688,7 @@ if sys.platform=='win32':
         assert {str(p.relative_to(game)):p.read_bytes() for p in game.rglob('*') if p.is_file()}==before
         assert not target.exists()
         runtime_run(ok=False)
-        for option in ('--launch-windowed','--launch-borderless'):
+        for option in ('--launch-windowed','--launch-borderless','--launch-movie-fix'):
             report=runtime_run(option,ok=False)
             assert 'game_process_started=1' not in report
             assert 'game_window_experiment=' not in report
