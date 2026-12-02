@@ -1,0 +1,3 @@
+LIBRARY fix
+EXPORTS
+    SpiderMan2k2FixRuntimeAbi

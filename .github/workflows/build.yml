@@ -5,6 +5,7 @@ on:
     paths:
       - 'src/**'
       - 'tests/**'
+      - 'tools/embed_runtime.py'
       - 'CMakeLists.txt'
       - '.github/workflows/build.yml'
   workflow_dispatch:

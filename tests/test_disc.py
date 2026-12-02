@@ -658,3 +658,43 @@ if sys.platform=='win32':
         assert p.returncode==0,(p.stdout,p.stderr)
         assert 'raw_scan_status=not_applicable_cooked_data' in (root/'SpiderMan2k2Fix_inspect-cd.log').read_text()
     print('Independent descriptor reporting, raw EDC checks and audio boundary tests passed')
+
+
+if sys.platform=='win32':
+    import shutil
+    with tempfile.TemporaryDirectory() as folder:
+        root=pathlib.Path(folder)
+        local=root/'SpiderMan2k2Fix.exe';shutil.copyfile(exe,local)
+        a=root/'a.iso';b=root/'b.iso';game=root/'game'
+        fixture=b'fixture';digest=hashlib.sha256(fixture).hexdigest()
+        one={'Setup/Data/SpiderMan.exe':fixture,'Setup/Data/game.ini':b'ini',
+             'Setup/Data/binkw32.dll':b'dll','Setup/Data/texture.dat':b'tex',
+             'Setup/Data/data/COMMON.pkg':b'pkg'}
+        two={'Setup/Data/SpiderMan.exe':fixture,'Setup/Data/movies/one.bik':b'film',
+             'Setup/Data/animatic/two.bik':b'anim'}
+        a.write_bytes(catalog_image(one,True));b.write_bytes(catalog_image(two,True))
+        def runtime_run(*args,ok=True):
+            p=subprocess.run([str(local),*map(str,args)],capture_output=True,timeout=30)
+            assert (p.returncode==0)==ok,(args,p.stdout,p.stderr)
+            return p.stdout.decode('utf-8').replace('\r\n','\n')
+        runtime_run('--research-extract',a,b,game,digest,'--portable')
+        a.unlink();b.unlink()
+        target=game/'fix.dll'
+        runtime_run(ok=False)
+        assert not target.exists() # Unsupported fixture never starts.
+        s=runtime_run('--runtime-check')
+        assert 'runtime_abi=1\n' in s and 'runtime_loaded_in_game=0\n' in s
+        payload=target.read_bytes();assert payload[:2]==b'MZ'
+        stamp=target.stat().st_mtime_ns
+        assert 'runtime_dll=unchanged\n' in runtime_run('--runtime-check')
+        assert target.stat().st_mtime_ns==stamp
+        target.write_bytes(b'old DLL')
+        assert 'runtime_dll=installed_or_updated\n' in runtime_run('--runtime-check')
+        assert target.read_bytes()==payload
+        assert not list(game.glob('fix.dll.*')) and not list(game.glob('.spiderman2k2fix-stage-*'))
+        assert (game/'SpiderMan.exe').read_bytes()==fixture
+        runtime_run('--verify')
+        target.unlink();target.mkdir()
+        runtime_run('--runtime-check',ok=False)
+        assert target.is_dir()
+    print('Embedded runtime ABI, no-backup replacement and unsupported launch guards passed')

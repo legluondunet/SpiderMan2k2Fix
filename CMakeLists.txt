@@ -1,8 +1,31 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.20)
 project(SpiderMan2k2Fix LANGUAGES CXX)
 add_executable(SpiderMan2k2Fix src/main.cpp)
 target_compile_features(SpiderMan2k2Fix PRIVATE cxx_std_17)
 if(WIN32)
+  if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
+    message(FATAL_ERROR "SpiderMan2k2Fix requires a Windows x86 build")
+  endif()
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  add_library(fix SHARED src/runtime.cpp src/runtime.def)
+  target_compile_features(fix PRIVATE cxx_std_17)
+  set_target_properties(fix PROPERTIES PREFIX "" OUTPUT_NAME "fix")
+  if(MSVC)
+    target_compile_options(fix PRIVATE /W4 /utf-8)
+    set_property(TARGET fix PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  elseif(MINGW)
+    target_link_options(fix PRIVATE -static)
+  endif()
+  set(payload_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/$<CONFIG>")
+  add_custom_command(
+    OUTPUT "${payload_dir}/runtime_payload.cpp"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${payload_dir}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_runtime.py"
+      "$<TARGET_FILE:fix>" "${payload_dir}/runtime_payload.cpp"
+    DEPENDS fix "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_runtime.py"
+    VERBATIM)
+  target_sources(SpiderMan2k2Fix PRIVATE "${payload_dir}/runtime_payload.cpp")
+  target_include_directories(SpiderMan2k2Fix PRIVATE src)
   target_link_libraries(SpiderMan2k2Fix PRIVATE bcrypt)
 endif()
 if(MSVC)

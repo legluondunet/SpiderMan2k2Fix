@@ -19,6 +19,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <bcrypt.h>
+#include "runtime_payload.h"
 #endif
 #include <memory>
 #include <functional>
@@ -756,7 +757,7 @@ static fs::path receipt_path(const std::string& name) {
     return result;
 }
 struct ReceiptEntry {std::string name,digest;U bytes;fs::path path;};
-static int verify_installation(const fs::path& dir) {
+static int verify_installation(const fs::path& dir,bool require_reference=false,bool for_runtime=false) {
     auto game=dir/L"game", state=dir/L"state";
     safe_directory(game);safe_directory(state);
     auto receipt=state/L"installation.tsv";
@@ -799,6 +800,8 @@ static int verify_installation(const fs::path& dir) {
     bool supported=exe_hash==reference_sha && count==3144 && total==1200496522ULL &&
         exe->second.bytes==5660672 && entries.count("GAME.INI") && entries.count("BINKW32.DLL") &&
         entries.count("TEXTURE.DAT") && entries.count("DATA/COMMON.PKG");
+    if(require_reference) require(supported,"Unsupported installation reference; native launch refused");
+    if(for_runtime) require(!entries.count("FIX.DLL"),"Original file conflicts with managed runtime DLL");
     std::cout<<"executable_profile="<<declared_profile<<"\nreference_inventory_match="<<(supported?1:0)<<"\n";
     U verified=0,mutable_count=0,errors=0;
     for(const auto& item:entries) {
@@ -1113,6 +1116,78 @@ static int inspect_cd(const std::vector<fs::path>& args) {
     return failures?1:0;
 }
 
+
+static void runtime_abi_check(const fs::path& dll) {
+    // Only the bundled, hash-validated DLL is loaded into the launcher.
+    HMODULE module=LoadLibraryExW(dll.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
+    require_detail(module!=nullptr,"Cannot load bundled fix.dll; win32_error="+std::to_string(GetLastError()));
+    using Abi=unsigned (__cdecl*)();
+    auto abi=reinterpret_cast<Abi>(GetProcAddress(module,"SpiderMan2k2FixRuntimeAbi"));
+    const bool valid=abi && abi()==1;
+    FreeLibrary(module);
+    require(valid,"Unexpected bundled runtime ABI");
+}
+static void deploy_runtime(const fs::path& game) {
+    safe_directory(game);
+    require(runtime_payload_size>0 && runtime_payload_size<16*1024*1024,"Invalid bundled runtime size");
+    Sha256 sha;
+    // BCrypt accepts a non-const pointer but does not mutate hash input.
+    sha.add(const_cast<unsigned char*>(runtime_payload),static_cast<unsigned>(runtime_payload_size));
+    auto expected=sha.finish();
+    auto target=game/L"fix.dll";
+    if(occupied(target)) {
+        require(regular_file(target),"Unsafe managed DLL path");
+        if(fs::file_size(target)==runtime_payload_size && file_sha(target)==expected) {
+            runtime_abi_check(target);
+            std::cout<<"runtime_dll=unchanged\nruntime_abi=1\nruntime_sha256="<<expected<<"\n";
+            return;
+        }
+    }
+    Stage stage(game);
+    auto staged=stage.path()/L"fix.dll";
+    std::ofstream out(staged,std::ios::binary|std::ios::trunc);
+    require(bool(out),"Cannot stage bundled fix.dll");
+    out.write(reinterpret_cast<const char*>(runtime_payload),static_cast<std::streamsize>(runtime_payload_size));
+    out.close();
+    require(bool(out)&&fs::file_size(staged)==runtime_payload_size && file_sha(staged)==expected,"Bundled fix.dll failed read-back");
+    runtime_abi_check(staged);
+    // Replace only this managed file. No .bak, .old or persistent backup.
+    require(MoveFileExW(staged.c_str(),target.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0,
+            "Cannot publish bundled fix.dll; launch refused");
+    require(regular_file(target) && file_sha(target)==expected,"Published fix.dll failed verification");
+    std::cout<<"runtime_dll=installed_or_updated\nruntime_abi=1\nruntime_sha256="<<expected<<"\n";
+}
+static int runtime_check() {
+    auto root=executable_dir();
+    if(verify_installation(root,false,true)!=0)return 1;
+    deploy_runtime(root/L"game");
+    std::cout<<"runtime_check=launcher_abi_ok\nruntime_loaded_in_game=0\n";
+    return 0;
+}
+static int native_launch() {
+    const auto root=executable_dir(), game=root/L"game";
+    if(!occupied(game)) automatic_install();
+    if(verify_installation(root,true,true)!=0)return 1;
+    deploy_runtime(game);
+    const auto exe=game/L"SpiderMan.exe";
+    require(regular_file(exe) && file_sha(exe)==reference_sha,"Original game executable changed; launch refused");
+    STARTUPINFOW startup{};startup.cb=sizeof(startup);
+    PROCESS_INFORMATION process{};
+    std::wstring command=L"\""+exe.wstring()+L"\"";
+    std::cout<<"launch_mode=native_baseline\nruntime_loaded_in_game=0\n"<<std::flush;
+    require_detail(CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,game.c_str(),
+                                  &startup,&process)!=0,
+                   "Cannot start original game; win32_error="+std::to_string(GetLastError()));
+    CloseHandle(process.hThread);
+    std::cout<<"game_process_started=1\n"<<std::flush;
+    DWORD wait=WaitForSingleObject(process.hProcess,INFINITE), exit_code=0;
+    const bool ok=wait==WAIT_OBJECT_0 && GetExitCodeProcess(process.hProcess,&exit_code);
+    CloseHandle(process.hProcess);
+    require(ok,"Cannot read original game exit status");
+    std::cout<<"game_exit_code="<<exit_code<<"\n";
+    return exit_code==0?0:1;
+}
+
 static void identify(const fs::path& path) {
     auto hash=file_sha(path);
     std::cout<<"executable_sha256="<<hash<<"\nexecutable_profile="<<profile(hash)<<"\n";
@@ -1121,12 +1196,14 @@ static void identify(const fs::path& path) {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--install-only [image1 image2 new-directory]\n--verify\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--install-only [image1 image2 new-directory]\n--verify\n--runtime-check\n(no arguments: install if absent, verify, start original game)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
         else if(args.size()==4 && args[1]=="--plan-install") plan(args[2],args[3]);
 #ifdef _WIN32
+        else if(args.size()==1) return logged_action("native-launch",[]{return native_launch();});
+        else if(args.size()==2 && args[1]=="--runtime-check") return logged_action("runtime-check",[]{return runtime_check();});
         else if(args.size()==2 && args[1]=="--plan-install") automatic_plan();
         else if(args.size()==2 && args[1]=="--install-only") return logged_action("install-only",[]{automatic_install();return 0;});
         else if(args.size()==2 && args[1]=="--verify") return logged_action("verify",[]{return verify_installation(executable_dir());});
