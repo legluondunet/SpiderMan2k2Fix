@@ -27,6 +27,7 @@
 #include "wise_levels.h"
 #include "patch13.h"
 #include "movie_fix.h"
+#include "hd_test.h"
 #endif
 #include <memory>
 #include <functional>
@@ -1567,45 +1568,60 @@ static DWORD observe_game_lifetime(HANDLE process,DWORD pid) {
 // derived file is opt-in and never replaces an existing path.
 class MovieTestImage {
     fs::path path_;
+    std::string digest_;
+    bool hd_=false;
 public:
     MovieTestImage()=default;
     MovieTestImage(const MovieTestImage&)=delete;
     MovieTestImage& operator=(const MovieTestImage&)=delete;
-    void prepare(const fs::path& original) {
+    void prepare(const fs::path& original,std::optional<hd_test::Size> hd={}) {
         auto image=read_exact(original,static_cast<unsigned>(movie_fix::image_size));
         require(bytes_sha(image)==patch13::exe_sha,"Movie test requires exact official US 1.3");
         movie_fix::apply(image);
         require(bytes_sha(image)==movie_fix::output_sha,"Movie test output SHA-256 mismatch");
-        auto target=original.parent_path()/L"SpiderMan.movie-test.exe";
+        hd_=hd.has_value();
+        if(hd)hd_test::apply(image,*hd);
+        digest_=bytes_sha(image);
+        auto target=original.parent_path()/(hd_?L"SpiderMan.hd-test.exe":L"SpiderMan.movie-test.exe");
         require(!occupied(target),"Movie test file already exists; no files replaced");
         Stage stage(original.parent_path());
         auto staged=stage.path()/L"movie-test.exe";
         std::ofstream out(staged,std::ios::binary);
         out.write(reinterpret_cast<const char*>(image.data()),static_cast<std::streamsize>(image.size()));
         out.close();require(bool(out),"Cannot write movie test executable");
-        require(file_sha(staged)==movie_fix::output_sha,"Movie test read-back mismatch");
+        require(file_sha(staged)==digest_,"Derived test read-back mismatch");
         require(MoveFileExW(staged.c_str(),target.c_str(),MOVEFILE_WRITE_THROUGH)!=0,
                 "Cannot publish movie test executable");
         path_=std::move(target);
-        std::cout<<"movie_test_sha256="<<movie_fix::output_sha<<"\nmovie_test_original_unchanged=1\n";
+        std::cout<<"movie_test_sha256="<<digest_<<"\nmovie_test_original_unchanged=1\n";
     }
     const fs::path& path() const {return path_;}
     ~MovieTestImage() {
         if(path_.empty())return;
         try {
-            if(regular_file(path_)&&file_sha(path_)==movie_fix::output_sha&&DeleteFileW(path_.c_str())) {
+            if(regular_file(path_)&&file_sha(path_)==digest_&&DeleteFileW(path_.c_str())) {
                 std::cout<<"movie_test_cleanup=removed\n";return;
             }
         } catch(...) {}
-        std::cerr<<"movie_test_cleanup=not_removed; inspect SpiderMan.movie-test.exe before retry\n";
+        std::cerr<<"movie_test_cleanup=not_removed; inspect "<<(hd_?"SpiderMan.hd-test.exe":"SpiderMan.movie-test.exe")<<" before retry\n";
     }
 };
 static int native_launch(NativeMode mode=NativeMode::borderless,
-                         movie_fix::Policy policy=movie_fix::Policy::automatic) {
+                         movie_fix::Policy policy=movie_fix::Policy::automatic,bool hd=false) {
     const auto root=executable_dir(), game=root/L"game";
     if(!occupied(game)) automatic_install();
     if(verify_installation(root,true,true)!=0)return 1;
-    report_graphics_plan(read_graphics_settings(root));
+    const auto settings=read_graphics_settings(root);
+    report_graphics_plan(settings);
+    std::optional<hd_test::Size> target;
+    if(hd) {
+        require(running_under_wine(),"HD experiment currently validated for Wine testing only");
+        DEVMODEW display{};display.dmSize=sizeof(display);
+        require(EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&display)!=0,"Cannot read primary display mode");
+        target=hd_test::Size{display.dmPelsWidth,display.dmPelsHeight};
+        require(hd_test::supported(*target),"HD experiment requires a primary display within 640x480..2048x2048");
+        std::cout<<"hd_experiment=1\nhd_backbuffer_requested="<<target->width<<"x"<<target->height<<"\nhd_backbuffer_verified=0\n";
+    }
     deploy_runtime(game);
     auto exe=game/L"SpiderMan.exe";
     require(regular_file(exe) && file_sha(exe)==patch13::exe_sha,"US 1.3 game executable changed; launch refused");
@@ -1613,7 +1629,7 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
     const bool corrected=movie_fix::enabled(policy,running_under_wine());
     std::cout<<"movie_fix_policy="<<movie_fix::policy_name(policy)<<"\nmovie_fix_applied="<<corrected<<"\n";
     if(corrected) {
-        movie_test.prepare(exe);exe=movie_test.path();
+        movie_test.prepare(exe,target);exe=movie_test.path();
     }
     STARTUPINFOW startup{};startup.cb=sizeof(startup);
     PROCESS_INFORMATION process{};
@@ -1849,7 +1865,7 @@ static void identify(const fs::path& path) {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
@@ -1863,6 +1879,7 @@ static int run(const std::vector<fs::path>& args) {
         else if(args.size()==2 && args[1]=="--diagnose-graphics") return logged_action("diagnose-graphics",[]{return diagnose_graphics();});
         else if(args.size()==2 && args[1]=="--launch-windowed") return logged_action("launch-windowed",[]{return native_launch(NativeMode::windowed);});
         else if(args.size()==2 && args[1]=="--launch-movie-fix") return logged_action("launch-movie-fix",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::forced);});
+        else if(args.size()==2 && args[1]=="--launch-hd") return logged_action("launch-hd",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true);});
         else if(args.size()==2 && args[1]=="--launch-original") return logged_action("launch-original",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::disabled);});
         else if(args.size()==2 && args[1]=="--launch-borderless") return logged_action("launch-borderless",[]{return native_launch(NativeMode::borderless);});
         else if(args.size()==2 && args[1]=="--diagnose-launch") return logged_action("diagnose-launch",[]{return diagnose_launch();});
