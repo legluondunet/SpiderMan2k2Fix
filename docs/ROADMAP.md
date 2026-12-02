@@ -1,5 +1,7 @@
 # Development roadmap
 
+**Target revision (2026-12-02): official PC patch 1.3 is required for future game runtime development.** The current reference PC-20020410-A is an unpatched extraction baseline only. Keep its known checks and the existing installer until the official update's inputs, output files, edition compatibility and hashes are verified. No unpatched graphics changes or speculative version-dependent addresses. First validate first-level gameplay on the official patched game, then resume fullscreen borderless, aspect and FPS work. See [official patch migration](research/official-patch-1.3.md).
+
 1. Inventory original PC discs and clean installation. Identify editions, executable hashes, installer format, graphics/audio/input imports and official patch provenance. Establish an untouched baseline on Windows and Wine.
 2. Implement deterministic installation and receipts for verified editions; reject unknown executables before applying version-dependent hooks. No bundled game files. Single Windows x86 release executable, one build artifact per test, short CI artifact retention.
 3. Fix reproducible compatibility problems. Establish display and input behavior before modification. Borderless fullscreen, desktop resolution, DPI awareness, Alt+Tab, correct 3D aspect and 4:3 UI, SDL3 gamepad support and keyboard fallback.
