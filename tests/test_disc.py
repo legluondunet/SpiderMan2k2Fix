@@ -452,3 +452,39 @@ with tempfile.TemporaryDirectory() as folder:
     image.write_bytes(clean)
     assert 'test.bin\t1' in execute('--list-disc',image)
 print('Specific ISO directory-record rejection diagnostics passed')
+
+
+with tempfile.TemporaryDirectory() as folder:
+    root=pathlib.Path(folder)
+    image=root/'stm.iso'
+    clean=bytearray(catalog_image({'test.bin':b'x'},True))
+    dot=24*2048
+    for pos in (dot,dot+34):
+        clean[pos+28:pos+32]=bytes(4)
+    image.write_bytes(clean)
+    p=subprocess.run([str(exe),'--list-disc',str(image)],capture_output=True,timeout=10)
+    assert p.returncode==0 and b'test.bin\t1' in p.stdout and b'zero_volume_sequence_records=2' in p.stderr,(p.stdout,p.stderr)
+    ordinary=bytearray(clean)
+    ordinary[dot+68+28:dot+68+32]=bytes(4)
+    image.write_bytes(ordinary)
+    execute('--list-disc',image,ok=False)
+    for sector in (16,17):
+        ordinary[sector*2048+120:sector*2048+128]=dual(1,2)+dual(1,2)
+    image.write_bytes(ordinary)
+    p=subprocess.run([str(exe),'--list-disc',str(image)],capture_output=True,timeout=10)
+    assert p.returncode==0 and b'zero_volume_sequence_records=3' in p.stderr,(p.stdout,p.stderr)
+    (root/'stm.bin').write_bytes(raw(ordinary))
+    (root/'stm.cue').write_text('FILE "stm.bin" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n')
+    assert 'test.bin\t1' in execute('--list-disc',root/'stm.cue')
+    ordinary[17*2048+120:17*2048+124]=dual(2,2)
+    image.write_bytes(ordinary)
+    execute('--list-disc',image,ok=False)
+    malformed=bytearray(clean)
+    malformed[dot+30:dot+32]=b'\0\1'
+    image.write_bytes(malformed)
+    execute('--list-disc',image,ok=False)
+    malformed=bytearray(clean)
+    malformed[dot+1]=1
+    image.write_bytes(malformed)
+    execute('--list-disc',image,ok=False)
+print('Joliet zero volume sequence compatibility checks passed')

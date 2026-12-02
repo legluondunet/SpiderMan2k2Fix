@@ -178,7 +178,7 @@ static unsigned dual16(const unsigned char* b) {
 }
 
 struct Entry { std::string path; U extent,length; bool directory; };
-struct Volume { U blocks,extent,length; bool joliet; std::string label; };
+struct Volume { U blocks,extent,length; bool joliet; std::string label; bool single_volume; };
 static Volume volume(Disc& disc) {
     std::optional<Sector> primary,joliet;
     bool ended=false;
@@ -202,7 +202,11 @@ static Volume volume(Disc& disc) {
     std::string label(reinterpret_cast<const char*>(primary->data()+40),32);
     while(!label.empty() && (label.back()==' ' || label.back()=='\0')) label.pop_back();
     for(auto& c:label) if(static_cast<unsigned char>(c)<32 || static_cast<unsigned char>(c)>=127) c='?';
-    return {blocks,extent,length,bool(joliet),label};
+    auto single=[](const Sector& d) {
+        return d[120]==1 && d[121]==0 && d[122]==0 && d[123]==1 &&
+               d[124]==1 && d[125]==0 && d[126]==0 && d[127]==1;
+    };
+    return {blocks,extent,length,bool(joliet),label,single(*primary)&&single(b)};
 }
 static void inspect(const fs::path& path) {
     Disc disc(path);
@@ -269,8 +273,13 @@ class Catalog {
                 pos+=size;
                 const unsigned seq_le=unsigned(p[28])|(unsigned(p[29])<<8);
                 const unsigned seq_be=(unsigned(p[30])<<8)|unsigned(p[31]);
-                if(p[1] || p[26] || p[27] || (flags&128) || seq_le!=1 || seq_be!=1) {
-                    const bool special=n==1 && (p[33]==0 || p[33]==1);
+                const bool special=n==1 && (p[33]==0 || p[33]==1);
+                // Dot records do not supply file contents. Ordinary zero
+                // sequences require an explicitly single-volume descriptor set.
+                const bool zero_compatible=v.joliet && seq_le==0 && seq_be==0 &&
+                    ((special && dir) || v.single_volume);
+                const bool valid_sequence=(seq_le==1 && seq_be==1) || zero_compatible;
+                if(p[1] || p[26] || p[27] || (flags&128) || !valid_sequence) {
                     std::string name;
                     if(special) name=p[33]==0?".":"..";
                     else {
@@ -282,7 +291,7 @@ class Catalog {
                     if(p[26] || p[27]) reason+=" interleaved";
                     if(flags&128) reason+=" multi_extent";
                     if(seq_le!=seq_be) reason+=" volume_sequence_endian_mismatch";
-                    else if(seq_le!=1) reason+=" unsupported_volume_sequence";
+                    else if(!valid_sequence) reason+=" unsupported_volume_sequence";
                     throw std::runtime_error("Unsupported ISO directory record: "+prefix+name+
                         "; reason="+reason+
                         "; directory_lba="+std::to_string(extent+offset/2048)+
@@ -294,8 +303,9 @@ class Catalog {
                         "; volume_sequence_le="+std::to_string(seq_le)+
                         "; volume_sequence_be="+std::to_string(seq_be));
                 }
+                if(zero_compatible) ++zero_sequence_records;
                 U e=dual32(p+2),l=dual32(p+10);
-                if(n==1 && (p[33]==0 || p[33]==1)) {
+                if(special) {
                     require(dir,"Invalid special directory entry");
                     require(e<=v.blocks && (l+2047)/2048<=v.blocks-e,"Special directory extent outside volume");
                     continue;
@@ -312,10 +322,12 @@ class Catalog {
     }
 public:
     std::vector<Entry> entries;
+    U zero_sequence_records=0;
     explicit Catalog(Disc& d):disc(d),v(volume(d)) {walk(v.extent,v.length,"",0);}
 };
 static void list_disc(const fs::path& path) {
     Disc disc(path); Catalog c(disc);
+    if(c.zero_sequence_records) std::cerr<<"Joliet compatibility: zero_volume_sequence_records="<<c.zero_sequence_records<<"\n";
     for(const auto& e:c.entries) if(!e.directory) std::cout<<e.path<<"\t"<<e.length<<"\n";
 }
 using Files=std::map<std::string,Entry>;
@@ -362,6 +374,8 @@ struct MergePlan {
     std::set<std::string> names;
     MergePlan(const fs::path& first,const fs::path& second):a(first),b(second),cd1(&a),cd2(&b) {
         Catalog ca(a),cb(b);
+        if(ca.zero_sequence_records || cb.zero_sequence_records)
+            std::cout<<"zero_volume_sequence_records="<<ca.zero_sequence_records+cb.zero_sequence_records<<"\n";
         x=setup_files(ca);y=setup_files(cb);
         ra=role(x);rb=role(y);
         require((ra==1 && rb==2)||(ra==2 && rb==1),"Expected one candidate PC CD1 and one candidate PC CD2");
@@ -843,6 +857,7 @@ static bool report_image(const fs::path& path,std::ostream& out) {
         out<<"volume_label="<<field(v.label)<<"\nfilesystem="<<(v.joliet?"Joliet":"ISO9660")
            <<"\nvolume_blocks="<<v.blocks<<"\n";
         Catalog catalog(disc);
+        out<<"zero_volume_sequence_records="<<catalog.zero_sequence_records<<"\n";
         auto setup=setup_files(catalog);
         int cd=role(setup);
         out<<"candidate_cd="<<(cd?std::to_string(cd):"unknown")<<"\n";
