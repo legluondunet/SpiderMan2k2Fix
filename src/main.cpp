@@ -613,6 +613,168 @@ static void automatic_install() {
     extract(p.first,p.second,dir/L"spiderman2002",reference_sha,false,true);
 }
 
+
+static bool valid_digest(const std::string& s) {
+    return s.size()==64 && std::all_of(s.begin(),s.end(),[](char c){
+        return (c>='0'&&c<='9')||(c>='a'&&c<='f');});
+}
+static U decimal(const std::string& s) {
+    require(!s.empty() && s.size()<=16 && std::all_of(s.begin(),s.end(),[](char c){return c>='0'&&c<='9';}),
+            "Invalid receipt number");
+    return std::stoull(s);
+}
+static void safe_directory(const fs::path& p) {
+    auto attr=GetFileAttributesW(p.c_str());
+    require(attr!=INVALID_FILE_ATTRIBUTES && (attr&FILE_ATTRIBUTE_DIRECTORY) &&
+        !(attr&FILE_ATTRIBUTE_REPARSE_POINT),"Missing or unsafe installation directory");
+}
+static bool regular_file(const fs::path& p) {
+    auto attr=GetFileAttributesW(p.c_str());
+    return attr!=INVALID_FILE_ATTRIBUTES && !(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DEVICE));
+}
+static fs::path receipt_path(const std::string& name) {
+    require(!name.empty() && name.size()<=4096,"Invalid receipt path");
+    fs::path result;
+    size_t start=0;
+    for(;;) {
+        auto end=name.find('/',start);
+        auto part=name.substr(start,end==std::string::npos?end:end-start);
+        require(!part.empty() && part.size()<=255,"Invalid receipt path component");
+        for(unsigned char c:part) require(c>=32 && c<127,"Invalid receipt path character");
+        filename(reinterpret_cast<const unsigned char*>(part.data()),unsigned(part.size()),false,true);
+        result/=fs::u8path(part);
+        if(end==std::string::npos) break;
+        start=end+1;
+    }
+    require(!result.has_root_path(),"Receipt path must be relative");
+    return result;
+}
+struct ReceiptEntry {std::string name,digest;U bytes;fs::path path;};
+static int verify_installation(const fs::path& dir) {
+    auto game=dir/L"spiderman2002", fix=dir/L"spiderman2k2fix";
+    safe_directory(game);safe_directory(fix);safe_directory(fix/L"state");
+    auto receipt=fix/L"state"/L"installation.tsv";
+    require(regular_file(receipt) && fs::file_size(receipt)<=32*1024*1024,"Missing or invalid installation receipt");
+    require(regular_file(dir/L"SpiderMan2k2Fix.ini"),"Missing or unsafe launcher configuration");
+    std::ifstream in(receipt,std::ios::binary);
+    require(bool(in),"Cannot read installation receipt");
+    auto line=[&](){
+        std::string s;require(bool(std::getline(in,s)),"Truncated installation receipt");
+        require(s.size()<=8192,"Receipt line exceeds limit");
+        if(!s.empty() && s.back()=='\r')s.pop_back();
+        return s;
+    };
+    auto value=[&](const std::string& key){
+        auto s=line();require(s.compare(0,key.size(),key)==0,"Invalid receipt header");
+        return s.substr(key.size());
+    };
+    require(line()=="schema=1" && line()=="status=data_extracted_not_launched","Unsupported receipt schema or status");
+    auto declared_profile=value("profile="), exe_hash=value("executable_sha256=");
+    require(valid_digest(exe_hash) && declared_profile==profile(exe_hash),"Inconsistent executable identity in receipt");
+    U count=decimal(value("files=")), total=decimal(value("bytes="));
+    require(count>0 && count<=100000,"Invalid receipt file count");
+    require(line()=="path\tbytes\tsha256","Invalid receipt columns");
+    std::map<std::string,ReceiptEntry> entries;
+    U sum=0;
+    for(U i=0;i<count;++i) {
+        auto row=line();auto a=row.find('\t'),b=a==std::string::npos?a:row.find('\t',a+1);
+        require(a!=std::string::npos && b!=std::string::npos && row.find('\t',b+1)==std::string::npos,"Invalid receipt row");
+        auto name=row.substr(0,a),hash=row.substr(b+1);auto bytes=decimal(row.substr(a+1,b-a-1));
+        require(valid_digest(hash) && bytes<=0xffffffffULL,"Invalid receipt file metadata");
+        auto path=receipt_path(name);
+        require(entries.emplace(upper(name),ReceiptEntry{name,hash,bytes,path}).second,"Duplicate receipt path");
+        sum+=bytes;
+    }
+    require(in.peek()==std::char_traits<char>::eof() && !in.bad() && sum==total,"Receipt counts or size mismatch");
+    for(const auto& item:entries) for(auto p=item.first.find('/');p!=std::string::npos;p=item.first.find('/',p+1))
+        require(!entries.count(item.first.substr(0,p)),"Receipt file/directory conflict");
+    auto exe=entries.find("SPIDERMAN.EXE");
+    require(exe!=entries.end() && exe->second.digest==exe_hash,"Executable missing or inconsistent in receipt");
+    bool supported=exe_hash==reference_sha && count==3144 && total==1200496522ULL &&
+        exe->second.bytes==5660672 && entries.count("GAME.INI") && entries.count("BINKW32.DLL") &&
+        entries.count("TEXTURE.DAT") && entries.count("DATA/COMMON.PKG");
+    std::cout<<"executable_profile="<<declared_profile<<"\nreference_inventory_match="<<(supported?1:0)<<"\n";
+    U verified=0,mutable_count=0,errors=0;
+    for(const auto& item:entries) {
+        const auto& e=item.second;
+        try {
+            auto current=game;
+            for(const auto& component:e.path.parent_path()) {current/=component;safe_directory(current);}
+            auto target=game/e.path;
+            require(regular_file(target),"Missing or unsafe file");
+            if(item.first=="GAME.INI") {
+                // The original game can rewrite its settings. Keep it; report presence only.
+                ++mutable_count;
+                continue;
+            }
+            require(fs::file_size(target)==e.bytes,"File size mismatch");
+            require(file_sha(target)==e.digest,"SHA-256 mismatch");
+            ++verified;
+        } catch(const std::exception& ex) {
+            ++errors;
+            std::cerr<<"verify_error="<<field(e.name)<<"\t"
+                     <<(dynamic_cast<const fs::filesystem_error*>(&ex)?"filesystem operation failed":field(ex.what()))<<"\n";
+        }
+    }
+    std::cout<<"verified_files="<<verified<<"\nmutable_presence_only="<<mutable_count<<"\nverification_errors="<<errors
+             <<"\nresult="<<(errors?"verification_failed":(supported?"receipt_integrity_ok":"receipt_integrity_ok_reference_not_confirmed"))<<"\n";
+    return errors?1:0;
+}
+class TeeBuffer:public std::streambuf {
+    std::streambuf *a,*b;
+protected:
+    int_type overflow(int_type c) override {
+        if(traits_type::eq_int_type(c,traits_type::eof())) return traits_type::not_eof(c);
+        auto x=a->sputc(traits_type::to_char_type(c)),y=b->sputc(traits_type::to_char_type(c));
+        return traits_type::eq_int_type(x,traits_type::eof())||traits_type::eq_int_type(y,traits_type::eof())?traits_type::eof():c;
+    }
+    std::streamsize xsputn(const char* s,std::streamsize n) override {
+        auto x=a->sputn(s,n),y=b->sputn(s,n);return std::min(x,y);
+    }
+    int sync() override {int x=a->pubsync(),y=b->pubsync();return x||y?-1:0;}
+public:
+    TeeBuffer(std::streambuf* x,std::streambuf* y):a(x),b(y){}
+};
+class RedirectLog {
+    std::streambuf *oldout,*olderr;
+    TeeBuffer out,err;
+public:
+    explicit RedirectLog(std::ostream& log):oldout(std::cout.rdbuf()),olderr(std::cerr.rdbuf()),
+        out(oldout,log.rdbuf()),err(olderr,log.rdbuf()) {
+        std::cout.rdbuf(&out);std::cerr.rdbuf(&err);
+    }
+    ~RedirectLog() {
+        std::cout.flush();std::cerr.flush();
+        std::cout.rdbuf(oldout);std::cerr.rdbuf(olderr);
+    }
+};
+static int logged_action(const char* action,const std::function<int()>& fn) {
+    auto dir=executable_dir(), final=dir/L"SpiderMan2k2Fix_installer.log";
+    auto attrs=GetFileAttributesW(final.c_str());
+    require(attrs==INVALID_FILE_ATTRIBUTES || !(attrs&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)),
+        "Unsafe installer log path");
+    Stage stage(dir);
+    auto temporary=stage.path()/L"installer.log";
+    std::ofstream log(temporary,std::ios::binary);
+    require(bool(log),"Cannot create installer log");
+    int status=1;
+    {
+        RedirectLog redirect(log);
+        SYSTEMTIME now{};GetSystemTime(&now);
+        std::cout<<"SpiderMan2k2Fix installer log schema=1\nutc="<<now.wYear<<"-"<<now.wMonth<<"-"<<now.wDay
+                 <<"T"<<now.wHour<<":"<<now.wMinute<<":"<<now.wSecond<<"Z\naction="<<action<<"\n";
+        try {status=fn();}
+        catch(const std::exception& ex) {
+            std::cerr<<"SpiderMan2k2Fix: "<<(dynamic_cast<const fs::filesystem_error*>(&ex)?"filesystem operation failed":ex.what())<<"\n";
+        }
+        std::cout<<"exit_code="<<status<<"\n";
+    }
+    log.close();
+    if(!log || !MoveFileExW(temporary.c_str(),final.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
+        std::cerr<<"Warning: could not publish installer log; action exit code remains "<<status<<"\n";
+    return status;
+}
+
 static bool report_image(const fs::path& path,std::ostream& out) {
     out<<"\n[CD]\nimage="<<field(path.filename().u8string())<<"\n";
     try {
@@ -699,17 +861,18 @@ static void identify(const fs::path& path) {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--install-only [image1 image2 new-directory]\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--install-only [image1 image2 new-directory]\n--verify\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
         else if(args.size()==4 && args[1]=="--plan-install") plan(args[2],args[3]);
 #ifdef _WIN32
         else if(args.size()==2 && args[1]=="--plan-install") automatic_plan();
-        else if(args.size()==2 && args[1]=="--install-only") automatic_install();
+        else if(args.size()==2 && args[1]=="--install-only") return logged_action("install-only",[]{automatic_install();return 0;});
+        else if(args.size()==2 && args[1]=="--verify") return logged_action("verify",[]{return verify_installation(executable_dir());});
         else if(args.size()>=2 && args[1]=="--inspect-cd") return inspect_cd(args);
         else if(args.size()==3 && args[1]=="--identify-exe") identify(args[2]);
-        else if(args.size()==5 && args[1]=="--install-only") extract(args[2],args[3],args[4],reference_sha,false);
+        else if(args.size()==5 && args[1]=="--install-only") return logged_action("install-only-explicit",[&]{extract(args[2],args[3],args[4],reference_sha,false);return 0;});
         // Explicit research-only extraction with a caller-provided digest. Never patches or launches.
         else if((args.size()==6 || (args.size()==7 && args[6]=="--portable")) && args[1]=="--research-extract") extract(args[2],args[3],args[4],args[5].u8string(),true,args.size()==7);
 #endif

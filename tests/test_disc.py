@@ -338,3 +338,55 @@ if sys.platform=='win32':
         local_run('--install-only',ok=False)
         assert (dest/'SpiderMan.exe').read_bytes()==fixture
     print('Automatic source discovery and portable layout regression checks passed')
+
+
+if sys.platform=='win32':
+    import shutil
+    with tempfile.TemporaryDirectory() as folder:
+        root=pathlib.Path(folder)
+        local=root/'SpiderMan2k2Fix.exe';shutil.copyfile(exe,local)
+        a=root/'a.iso';b=root/'b.iso';dest=root/'spiderman2002'
+        fixture=b'fixture';digest=hashlib.sha256(fixture).hexdigest()
+        one={'Setup/Data/SpiderMan.exe':fixture,'Setup/Data/game.ini':b'ini',
+             'Setup/Data/binkw32.dll':b'dll','Setup/Data/texture.dat':b'tex',
+             'Setup/Data/data/COMMON.pkg':b'pkg'}
+        two={'Setup/Data/SpiderMan.exe':fixture,'Setup/Data/movies/one.bik':b'film',
+             'Setup/Data/animatic/two.bik':b'anim'}
+        a.write_bytes(catalog_image(one,True));b.write_bytes(catalog_image(two,True))
+        log=root/'SpiderMan2k2Fix_installer.log'
+        def run(*args,ok=True):
+            p=subprocess.run([str(local),*map(str,args)],capture_output=True,timeout=30)
+            assert (p.returncode==0)==ok,(args,p.returncode,p.stdout,p.stderr)
+            return p.stdout.decode('utf-8').replace('\r\n','\n')
+        run('--install-only',ok=False)
+        assert 'exit_code=1' in log.read_text()
+        run('--research-extract',a,b,dest,digest,'--portable')
+        a.unlink();b.unlink()
+        s=run('--verify')
+        assert 'verified_files=6\n' in s and 'mutable_presence_only=1\n' in s
+        assert 'reference_inventory_match=0\n' in s
+        assert 'action=verify' in log.read_text() and 'action=install-only' not in log.read_text()
+        (dest/'game.ini').write_bytes(b'changed settings')
+        (dest/'save.dat').write_bytes(b'preserve save')
+        run('--verify')
+        assert (dest/'save.dat').read_bytes()==b'preserve save'
+        (dest/'data'/'COMMON.pkg').write_bytes(b'bad')
+        run('--verify',ok=False)
+        assert 'SHA-256 mismatch' in log.read_text()
+        (dest/'data'/'COMMON.pkg').write_bytes(b'pkg')
+        (dest/'movies'/'one.bik').unlink()
+        run('--verify',ok=False)
+        assert 'Missing or unsafe file' in log.read_text()
+        (dest/'movies'/'one.bik').write_bytes(b'film')
+        receipt=root/'spiderman2k2fix'/'state'/'installation.tsv'
+        valid=receipt.read_text()
+        receipt.write_text(valid.replace('texture.dat\t','../texture.dat\t'))
+        run('--verify',ok=False)
+        receipt.write_text(valid.replace('texture.dat\t','SpiderMan.exe\t'))
+        run('--verify',ok=False)
+        receipt.write_text(valid+'unexpected\n')
+        run('--verify',ok=False)
+        receipt.write_text(valid)
+        run('--verify')
+        assert not list(root.glob('.spiderman2k2fix-stage-*'))
+    print('Receipt verification, mutable settings, missing/corrupt files, unsafe receipt and noncumulative log checks passed')
