@@ -20,6 +20,7 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include "runtime_payload.h"
+#include "game_start.h"
 #endif
 #include <memory>
 #include <functional>
@@ -1171,21 +1172,22 @@ static int native_launch() {
     deploy_runtime(game);
     const auto exe=game/L"SpiderMan.exe";
     require(regular_file(exe) && file_sha(exe)==reference_sha,"Original game executable changed; launch refused");
-    STARTUPINFOW startup{};startup.cb=sizeof(startup);
-    PROCESS_INFORMATION process{};
-    std::wstring command=L"\""+exe.wstring()+L"\"";
-    std::cout<<"launch_mode=native_baseline\nruntime_loaded_in_game=0\n"<<std::flush;
-    require_detail(CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,game.c_str(),
-                                  &startup,&process)!=0,
-                   "Cannot start original game; win32_error="+std::to_string(GetLastError()));
-    CloseHandle(process.hThread);
-    std::cout<<"game_process_started=1\n"<<std::flush;
-    DWORD wait=WaitForSingleObject(process.hProcess,INFINITE), exit_code=0;
-    const bool ok=wait==WAIT_OBJECT_0 && GetExitCodeProcess(process.hProcess,&exit_code);
-    CloseHandle(process.hProcess);
-    require(ok,"Cannot read original game exit status");
+    std::cout<<"launch_mode=runtime_baseline\n"<<std::flush;
+    auto exit_code=start_with_runtime(exe,game/L"fix.dll",game,L"");
     std::cout<<"game_exit_code="<<exit_code<<"\n";
     return exit_code==0?0:1;
+}
+
+// CI-only self-test launches the exact launcher itself, never a caller-selected program.
+static int research_runtime_process() {
+    const auto root=executable_dir(),game=root/L"game";
+    if(verify_installation(root,false,true)!=0)return 1;
+    deploy_runtime(game);
+    std::vector<wchar_t> path(32768);
+    auto n=GetModuleFileNameW(nullptr,path.data(),static_cast<DWORD>(path.size()));
+    require(n>0&&n<path.size(),"Cannot locate self-test executable");
+    return start_with_runtime(fs::path(std::wstring(path.data(),n)),game/L"fix.dll",game,
+                              L" --research-runtime-child")==0?0:1;
 }
 
 static void identify(const fs::path& path) {
@@ -1203,6 +1205,8 @@ static int run(const std::vector<fs::path>& args) {
         else if(args.size()==4 && args[1]=="--plan-install") plan(args[2],args[3]);
 #ifdef _WIN32
         else if(args.size()==1) return logged_action("native-launch",[]{return native_launch();});
+        else if(args.size()==2 && args[1]=="--research-runtime-child") {std::cout<<"runtime_test_child=ok\n";return 0;}
+        else if(args.size()==2 && args[1]=="--research-runtime-process") return logged_action("research-runtime-process",[]{return research_runtime_process();});
         else if(args.size()==2 && args[1]=="--runtime-check") return logged_action("runtime-check",[]{return runtime_check();});
         else if(args.size()==2 && args[1]=="--plan-install") automatic_plan();
         else if(args.size()==2 && args[1]=="--install-only") return logged_action("install-only",[]{automatic_install();return 0;});

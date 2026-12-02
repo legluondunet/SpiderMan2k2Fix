@@ -698,3 +698,41 @@ if sys.platform=='win32':
         runtime_run('--runtime-check',ok=False)
         assert target.is_dir()
     print('Embedded runtime ABI, no-backup replacement and unsupported launch guards passed')
+
+
+if sys.platform=='win32':
+    import shutil
+    with tempfile.TemporaryDirectory() as folder:
+        root=pathlib.Path(folder)
+        local=root/'SpiderMan2k2Fix.exe';shutil.copyfile(exe,local)
+        a=root/'a.iso';b=root/'b.iso';game=root/'game'
+        fixture=b'fixture';digest=hashlib.sha256(fixture).hexdigest()
+        one={'Setup/Data/SpiderMan.exe':fixture,'Setup/Data/game.ini':b'ini',
+             'Setup/Data/binkw32.dll':b'dll','Setup/Data/texture.dat':b'tex',
+             'Setup/Data/data/COMMON.pkg':b'pkg'}
+        two={'Setup/Data/SpiderMan.exe':fixture,'Setup/Data/movies/one.bik':b'film',
+             'Setup/Data/animatic/two.bik':b'anim'}
+        a.write_bytes(catalog_image(one,True));b.write_bytes(catalog_image(two,True))
+        def run_process(*args,ok=True):
+            p=subprocess.run([str(local),*map(str,args)],capture_output=True,timeout=100)
+            assert (p.returncode==0)==ok,(args,p.stdout,p.stderr)
+            return p.stdout.decode('utf-8').replace('\r\n','\n')
+        run_process('--research-extract',a,b,game,digest,'--portable')
+        a.unlink();b.unlink()
+        cfg=root/'SpiderMan2k2Fix.ini';log=root/'SpiderMan2k2Fix.log'
+        cfg.write_text('[Debug]\nLog=1\n')
+        output=run_process('--research-runtime-process')
+        assert 'game_entrypoint_reached=1\n' in output and 'runtime_loaded_in_game=1\n' in output,output
+        assert 'runtime_test_child=ok\n' in output,output
+        report=log.read_text()
+        assert 'runtime_initialized=1\n' in report and 'engine_hooks=0\n' in report
+        assert 'runtime_environment=Windows native\n' in report
+        assert 'media_checks_modified=0\n' in report
+        log.write_text('old marker')
+        run_process('--research-runtime-process')
+        assert 'old marker' not in log.read_text()
+        log.unlink();cfg.write_text('[Debug]\nLog=0\n')
+        run_process('--research-runtime-process')
+        assert not log.exists()
+        assert (game/'SpiderMan.exe').read_bytes()==fixture
+    print('In-process runtime, native initialization, Log=0/1 and noncumulative logging tests passed')

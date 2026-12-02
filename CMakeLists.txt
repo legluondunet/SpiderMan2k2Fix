@@ -24,7 +24,7 @@ if(WIN32)
       "$<TARGET_FILE:fix>" "${payload_dir}/runtime_payload.cpp"
     DEPENDS fix "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_runtime.py"
     VERBATIM)
-  target_sources(SpiderMan2k2Fix PRIVATE "${payload_dir}/runtime_payload.cpp")
+  target_sources(SpiderMan2k2Fix PRIVATE "${payload_dir}/runtime_payload.cpp" src/game_start.cpp)
   target_include_directories(SpiderMan2k2Fix PRIVATE src)
   target_link_libraries(SpiderMan2k2Fix PRIVATE bcrypt)
 endif()
