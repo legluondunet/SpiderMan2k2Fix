@@ -21,3 +21,7 @@ All eleven level files were decoded in memory and hashed. Every original size an
 | CITY_Q.pkg | 39055994 | 39200714 | 615953 | 39d4c5c3 | 636146f7fceda618ff6e913c0e8bee2ff962509ba939ca283e0a98c7f5404cea | 617196 | b122edc8 |
 
 Total missing level data 66,584,037 bytes. Current Wine verification of profile A (3143 hashed files, 1 mutable presence, zero errors, 2026-12-02 18:24:20 UTC) proves consistency with old receipt, not complete retail installation. Next: implement bounded, hash-locked extraction from CD1 Setup.exe into staging, integrate into receipt and compare conditional external-copy semantics; do not silently repair existing receipts. Then verify all 52 original patch package CRCs and reconstruct delta output with validation. First-level failure cause remains unproven.
+
+## Installer integration
+
+Production extraction now requires the exact CD1 root Setup.exe SHA-256, decodes only the eleven verified streams via statically linked zlib, and validates stream boundaries, CRC32, SHA-256 and read-back before publication. New candidate baseline: 3155 files, 1267080559 bytes, 3154 hashed plus mutable game.ini. Old receipts remain inspectable but are not accepted as the new launch reference. Use a fresh directory; no automatic migration or deletion. Research fixture extraction unchanged. Ancillary setup utilities omitted. No update application yet; the full official install audit and actual gameplay validation remain pending.

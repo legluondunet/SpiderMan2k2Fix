@@ -24,6 +24,7 @@
 #include "graphics_plan.h"
 #include "window_observations.h"
 #include "d3d8_probe.h"
+#include "wise_levels.h"
 #endif
 #include <memory>
 #include <functional>
@@ -411,6 +412,7 @@ struct MergePlan {
     Disc* cd1;
     Disc* cd2;
     Files x,y;
+    std::optional<Entry> setup;
     int ra,rb;
     U total=0,duplicates=0;
     std::set<std::string> names;
@@ -424,6 +426,9 @@ struct MergePlan {
         ra=role(x);rb=role(y);
         require((ra==1 && rb==2)||(ra==2 && rb==1),"Expected one candidate PC CD1 and one candidate PC CD2");
         if(ra==2) {std::swap(x,y);std::swap(cd1,cd2);}
+        const auto& catalog=ra==1?ca:cb;
+        for(const auto& e:catalog.entries)
+            if(!e.directory && upper(e.path)=="SETUP.EXE") setup=e;
     for(const auto& f:x) {names.insert(f.first);total+=f.second.length;}
     for(const auto& f:y) {
         auto it=x.find(f.first);
@@ -578,6 +583,27 @@ static void extract(const fs::path& first,const fs::path& second,const fs::path&
         require(p.x.count("TEXTURE.DAT") && p.y.count("SPIDERMAN.EXE"),
                 "Reference A disc layout not verified; inspect the original pair first");
     }
+    std::vector<unsigned char> setup_bytes;
+    if(!research) {
+        require(p.x.size()==3108 && p.y.size()==37 && p.names.size()==3144 &&
+            p.total==1200496522ULL && p.duplicates==1,
+            "Reference A inventory differs from observed baseline; run --inspect-cd first");
+        require(p.setup && p.setup->length==wise::setup_size,"Unsupported CD1 Setup.exe size or missing file");
+        setup_bytes.resize(wise::setup_size);
+        Sha256 setup_hash;
+        for(U offset=0;offset<p.setup->length;offset+=2048) {
+            auto b=p.cd1->read(p.setup->extent+offset/2048);
+            auto n=unsigned(std::min<U>(2048,p.setup->length-offset));
+            std::copy_n(b.data(),n,setup_bytes.data()+static_cast<size_t>(offset));
+            setup_hash.add(b.data(),n);
+        }
+        require(setup_hash.finish()==wise::setup_sha,"Unsupported CD1 Setup.exe SHA-256");
+        for(const auto& level:wise::levels)
+            require(p.names.insert(upper(level.path)).second,"Embedded level conflicts with disc file");
+        p.total+=wise::extra_bytes;
+        require(p.names.size()==wise::installed_files && p.total==wise::installed_bytes,"Updated reference inventory mismatch");
+        std::cout<<"wise_setup_sha256="<<wise::setup_sha<<"\nwise_embedded_levels="<<wise::levels.size()<<"\n";
+    }
     // All output must be placed beneath an existing parent, not over an installation.
     auto absolute=fs::absolute(requested).lexically_normal();
     require(!absolute.filename().empty() && absolute.filename()!="." && absolute.filename()!="..",
@@ -593,9 +619,6 @@ static void extract(const fs::path& first,const fs::path& second,const fs::path&
         require(!occupied(state) && !occupied(docs) && !occupied(ini) &&
                 !occupied(parent/L"spiderman2002") && !occupied(parent/L"spiderman2k2fix"),
                 "Existing or legacy portable layout; no files changed");
-        if(!research) require(p.x.size()==3108 && p.y.size()==37 && p.names.size()==3144 &&
-            p.total==1200496522ULL && p.duplicates==1,
-            "Reference A inventory differs from observed baseline; run --inspect-cd first");
     }
     Stage stage(parent);
     std::unique_ptr<Stage> metadata;
@@ -630,6 +653,26 @@ static void extract(const fs::path& first,const fs::path& second,const fs::path&
     };
     for(const auto& f:p.x) copy(*p.cd1,f.second,f.first=="SPIDERMAN.EXE");
     for(const auto& f:p.y) if(!p.x.count(f.first)) copy(*p.cd2,f.second,false);
+    if(!research) for(const auto& level:wise::levels) {
+        require(level.start<level.end && level.end<=setup_bytes.size(),"Embedded level bounds invalid");
+        auto data=wise::decode(setup_bytes.data()+level.start,level.end-level.start,level.size,level.crc);
+        Sha256 hash;hash.add(data.data(),level.size);
+        require(hash.finish()==level.sha,"Embedded level SHA-256 mismatch");
+        auto target=stage.path()/fs::u8path(level.path);
+        fs::create_directories(target.parent_path());
+        require(!occupied(target),"Unexpected embedded level destination");
+        std::ofstream out(target,std::ios::binary|std::ios::trunc);
+        require(bool(out),"Cannot create embedded level");
+        out.write(reinterpret_cast<const char*>(data.data()),level.size);
+        out.close();require(bool(out),"Cannot write embedded level");
+        require(fs::file_size(target)==level.size && file_sha(target)==level.sha,"Embedded level read-back failed");
+        if(portable) {
+            receipt<<level.path<<"\t"<<level.size<<"\t"<<level.sha<<"\n";
+            require(bool(receipt),"Cannot write embedded level receipt");
+        }
+        ++done;
+        std::cout<<"wise_extracted="<<level.path<<"\n";
+    }
     require(done==p.names.size(),"Incomplete extraction");
     if(portable) {
         receipt.close();require(bool(receipt),"Cannot close installation receipt");
@@ -801,10 +844,14 @@ static int verify_installation(const fs::path& dir,bool require_reference=false,
         require(!entries.count(item.first.substr(0,p)),"Receipt file/directory conflict");
     auto exe=entries.find("SPIDERMAN.EXE");
     require(exe!=entries.end() && exe->second.digest==exe_hash,"Executable missing or inconsistent in receipt");
-    bool supported=exe_hash==reference_sha && count==3144 && total==1200496522ULL &&
+    bool supported=exe_hash==reference_sha && count==wise::installed_files && total==wise::installed_bytes &&
         exe->second.bytes==5660672 && entries.count("GAME.INI") && entries.count("BINKW32.DLL") &&
         entries.count("TEXTURE.DAT") && entries.count("DATA/COMMON.PKG");
-    if(require_reference) require(supported,"Unsupported installation reference; native launch refused");
+    for(const auto& level:wise::levels) {
+        auto it=entries.find(upper(level.path));
+        if(it==entries.end() || it->second.bytes!=level.size || it->second.digest!=level.sha) supported=false;
+    }
+    if(require_reference) require(supported,"Unsupported or incomplete installation reference; fresh extraction required for native launch");
     if(for_runtime) require(!entries.count("FIX.DLL"),"Original file conflicts with managed runtime DLL");
     std::cout<<"executable_profile="<<declared_profile<<"\nreference_inventory_match="<<(supported?1:0)<<"\n";
     U verified=0,mutable_count=0,errors=0;
