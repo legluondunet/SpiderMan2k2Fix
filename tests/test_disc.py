@@ -582,3 +582,49 @@ with tempfile.TemporaryDirectory() as folder:
     binfile.write_bytes(raw(bad))
     execute('--list-disc',cue,ok=False)
 print('Legacy Joliet raw extent boundary and MODE1 validation checks passed')
+
+
+if sys.platform=='win32':
+    import shutil
+    with tempfile.TemporaryDirectory() as folder:
+        root=pathlib.Path(folder)
+        local=root/'SpiderMan2k2Fix.exe';shutil.copyfile(exe,local)
+        data=bytearray(catalog_image({'test.bin':b'fixture'},True))
+        data[16*2048+120:16*2048+128]=dual(1,2)+dual(1,2)
+        data[17*2048+120:17*2048+128]=bytes(8)
+        # Standard Mode 1 EDC over sync, header and payload.
+        def edc(block):
+            crc=0
+            for byte in block:
+                crc ^= byte
+                for _ in range(8):
+                    crc=(crc>>1)^(0xd8018001 if crc&1 else 0)
+            return crc.to_bytes(4,'little')
+        raw_data=bytearray(raw(data))
+        count=len(raw_data)//2352
+        for i in range(count):
+            offset=i*2352
+            raw_data[offset+2064:offset+2068]=edc(raw_data[offset:offset+2064])
+        # These sectors are outside the directory/file contents of the fixture.
+        raw_data[2*2352+16]^=1
+        raw_data[3*2352+1]=0
+        # The audio track must not be interpreted as Mode 1.
+        (root/'disc.bin').write_bytes(raw_data+bytes(2352*151))
+        cue=root/'disc.cue'
+        cue.write_text('FILE "disc.bin" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n'
+            ' TRACK 02 AUDIO\n INDEX 01 00:00:'+str(count)+'\n')
+        p=subprocess.run([str(local),'--inspect-cd',str(cue)],capture_output=True,timeout=30)
+        assert p.returncode==0,(p.stdout,p.stderr)
+        report=(root/'SpiderMan2k2Fix_inspect-cd.log').read_text()
+        assert 'raw_sectors_checked='+str(count)+'\n' in report
+        assert 'raw_invalid_mode1_headers=1\n' in report and 'raw_edc_mismatches=1\n' in report
+        assert 'raw_invalid_header_example_lba=3\n' in report and 'raw_edc_mismatch_example_lba=2\n' in report
+        assert 'type=primary\tblocks_le=' in report and 'type=joliet\tblocks_le=' in report
+        assert 'set_le=0\tset_be=0\tsequence_le=0\tsequence_be=0' in report
+        assert 'primary_catalog_status=' in report and '[SELECTED_CATALOG]' in report
+        assert 'raw_ecc_checked=0' in report and 'status=ok' in report
+        cooked=root/'disc.iso';cooked.write_bytes(data)
+        p=subprocess.run([str(local),'--inspect-cd',str(cooked)],capture_output=True,timeout=30)
+        assert p.returncode==0,(p.stdout,p.stderr)
+        assert 'raw_scan_status=not_applicable_cooked_data' in (root/'SpiderMan2k2Fix_inspect-cd.log').read_text()
+    print('Independent descriptor reporting, raw EDC checks and audio boundary tests passed')

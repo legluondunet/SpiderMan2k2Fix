@@ -179,7 +179,7 @@ static unsigned dual16(const unsigned char* b) {
 
 struct Entry { std::string path; U extent,length; bool directory; };
 struct Volume { U blocks,extent,length; bool joliet; std::string label; bool single_volume; unsigned primary_set,primary_seq,joliet_set,joliet_seq; };
-static Volume volume(Disc& disc) {
+static Volume volume(Disc& disc,bool prefer_joliet=true) {
     std::optional<Sector> primary,joliet;
     bool ended=false;
     for (U i=16;i<disc.l.count && i<256;++i) {
@@ -190,7 +190,8 @@ static Volume volume(Disc& disc) {
         if (b[0]==255) {ended=true;break;}
     }
     require(primary && ended, "Missing ISO9660 primary descriptor or terminator");
-    const auto& b=joliet?*joliet:*primary;
+    const bool selected_joliet=prefer_joliet && bool(joliet);
+    const auto& b=selected_joliet?*joliet:*primary;
     U blocks=dual32(b.data()+80);
     require_detail(blocks>16 && blocks<=disc.l.count, "ISO volume size invalid: declared_blocks="+std::to_string(blocks)+" data_sectors="+std::to_string(disc.l.count));
     require(dual16(b.data()+128)==2048, "Unsupported ISO logical block size");
@@ -213,7 +214,7 @@ static Volume volume(Disc& disc) {
         return field_ok(120)&&field_ok(124);
     };
     auto le=[](const Sector& d,unsigned at){return unsigned(d[at])|(unsigned(d[at+1])<<8);};
-    return {blocks,extent,length,bool(joliet),label,local(*primary)&&local(b),
+    return {blocks,extent,length,selected_joliet,label,local(*primary)&&local(b),
             le(*primary,120),le(*primary,124),le(b,120),le(b,124)};
 }
 static void inspect(const fs::path& path) {
@@ -358,7 +359,7 @@ class Catalog {
 public:
     std::vector<Entry> entries;
     U zero_sequence_records=0,extended_file_extents=0,extended_end=0;
-    explicit Catalog(Disc& d):disc(d),v(volume(d)) {walk(v.extent,v.length,"",0);}
+    explicit Catalog(Disc& d,bool prefer_joliet=true):disc(d),v(volume(d,prefer_joliet)) {walk(v.extent,v.length,"",0);}
 };
 static void list_disc(const fs::path& path) {
     Disc disc(path); Catalog c(disc);
@@ -874,6 +875,102 @@ static int logged_action(const char* action,const std::function<int()>& fn) {
     return status;
 }
 
+
+static unsigned number16le(const unsigned char* p) {return unsigned(p[0])|(unsigned(p[1])<<8);}
+static unsigned number16be(const unsigned char* p) {return (unsigned(p[0])<<8)|unsigned(p[1]);}
+static U number32le(const unsigned char* p) {
+    U n=0;for(unsigned i=0;i<4;++i)n|=U(p[i])<<(8*i);return n;
+}
+static U number32be(const unsigned char* p) {
+    U n=0;for(unsigned i=0;i<4;++i)n=(n<<8)|p[i];return n;
+}
+static void descriptor_report(Disc& disc,std::ostream& out) {
+    out<<"[VOLUME_DESCRIPTORS]\n";
+    for(U i=16;i<disc.l.count && i<256;++i) {
+        auto b=disc.read(i);
+        require(std::string(reinterpret_cast<const char*>(b.data()+1),5)=="CD001" && b[6]==1,
+                "Invalid volume descriptor during diagnostic");
+        if(b[0]==255) {out<<"descriptor_end_lba="<<i<<"\n";return;}
+        if(b[0]!=1 && b[0]!=2) continue;
+        const bool joliet=b[0]==2 && b[88]=='%' && b[89]=='/' && (b[90]=='@'||b[90]=='C'||b[90]=='E');
+        const auto* r=b.data()+156;
+        out<<"descriptor_lba="<<i<<"\ttype="<<(b[0]==1?"primary":(joliet?"joliet":"supplementary"))
+           <<"\tblocks_le="<<number32le(b.data()+80)<<"\tblocks_be="<<number32be(b.data()+84)
+           <<"\tset_le="<<number16le(b.data()+120)<<"\tset_be="<<number16be(b.data()+122)
+           <<"\tsequence_le="<<number16le(b.data()+124)<<"\tsequence_be="<<number16be(b.data()+126)
+           <<"\tblock_size_le="<<number16le(b.data()+128)<<"\tblock_size_be="<<number16be(b.data()+130)
+           <<"\troot_extent_le="<<number32le(r+2)<<"\troot_extent_be="<<number32be(r+6)
+           <<"\troot_bytes_le="<<number32le(r+10)<<"\troot_bytes_be="<<number32be(r+14)
+           <<"\troot_sequence_le="<<number16le(r+28)<<"\troot_sequence_be="<<number16be(r+30)<<"\n";
+    }
+    out<<"descriptor_end=missing\n";
+}
+static void primary_catalog_report(Disc& disc,std::ostream& out) {
+    out<<"[PRIMARY_CATALOG]\n";
+    try {
+        Catalog c(disc,false);
+        U files=0,bytes=0;
+        for(const auto& e:c.entries) if(!e.directory){++files;bytes+=e.length;}
+        out<<"primary_catalog_status=ok\nprimary_catalog_files="<<files<<"\nprimary_catalog_bytes="<<bytes<<"\n";
+    } catch(const std::exception& e) {
+        out<<"primary_catalog_status=unsupported\nprimary_catalog_error="<<field(e.what())<<"\n";
+    }
+}
+static const std::array<std::uint32_t,256>& edc_table() {
+    static const auto table=[](){
+        std::array<std::uint32_t,256> t{};
+        for(unsigned i=0;i<256;++i) {
+            std::uint32_t v=i;
+            for(unsigned bit=0;bit<8;++bit) v=(v>>1)^((v&1)?0xd8018001u:0u);
+            t[i]=v;
+        }
+        return t;
+    }();
+    return table;
+}
+static std::uint32_t mode1_edc(const unsigned char* p) {
+    const auto& t=edc_table();
+    std::uint32_t crc=0;
+    for(unsigned i=0;i<2064;++i) crc=(crc>>8)^t[(crc^p[i])&255];
+    return crc;
+}
+static void raw_sector_report(const Layout& l,std::ostream& out) {
+    out<<"[RAW_DATA_TRACK]\n";
+    if(l.stride!=2352) {out<<"raw_scan_status=not_applicable_cooked_data\n";return;}
+    std::ifstream in(l.file,std::ios::binary);
+    require(bool(in),"Cannot open raw track for diagnostic");
+    in.seekg(static_cast<std::streamoff>(l.start*2352));
+    require(bool(in),"Cannot seek to raw track start");
+    std::array<unsigned char,2352> b{};
+    U checked=0,bad_header=0,bad_edc=0,read_errors=0;
+    // Examples are capped to keep logs small. No changes to the source image.
+    std::vector<U> header_examples,edc_examples;
+    for(U sector=0;sector<l.count;++sector) {
+        in.read(reinterpret_cast<char*>(b.data()),b.size());
+        if(!in) {++read_errors;break;}
+        ++checked;
+        bool header=b[0]==0 && b[11]==0 && b[15]==1 &&
+            std::all_of(b.begin()+1,b.begin()+11,[](auto x){return x==255;});
+        if(!header) {
+            ++bad_header;
+            if(header_examples.size()<16)header_examples.push_back(sector);
+            continue;
+        }
+        if(mode1_edc(b.data())!=number32le(b.data()+2064)) {
+            ++bad_edc;
+            if(edc_examples.size()<16)edc_examples.push_back(sector);
+        }
+    }
+    out<<"raw_scan_status="<<(checked==l.count?"complete":"partial")
+       <<"\nraw_sectors_checked="<<checked<<"\nraw_invalid_mode1_headers="<<bad_header
+       <<"\nraw_edc_mismatches="<<bad_edc<<"\nraw_read_errors="<<read_errors<<"\n";
+    for(auto s:header_examples)out<<"raw_invalid_header_example_lba="<<s<<"\n";
+    for(auto s:edc_examples)out<<"raw_edc_mismatch_example_lba="<<s<<"\n";
+    out<<"raw_ecc_checked=0\n";
+    // EDC anomalies are reported separately from extracted-file readability:
+    // they are not proof of damage or a specific copy protection.
+}
+
 static bool report_image(const fs::path& path,std::ostream& out) {
     out<<"\n[CD]\nimage="<<field(path.filename().u8string())<<"\n";
     try {
@@ -891,6 +988,10 @@ static bool report_image(const fs::path& path,std::ostream& out) {
                    <<"\t"<<file_sha(t.file)<<"\n";
             }
         }
+        raw_sector_report(disc.l,out);
+        descriptor_report(disc,out);
+        primary_catalog_report(disc,out);
+        out<<"[SELECTED_CATALOG]\n";
         auto v=volume(disc);
         out<<"volume_label="<<field(v.label)<<"\nfilesystem="<<(v.joliet?"Joliet":"ISO9660")
            <<"\nvolume_blocks="<<v.blocks<<"\nprimary_volume_set_size="<<v.primary_set
