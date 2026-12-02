@@ -1721,6 +1721,85 @@ static int inspect_imports(const fs::path& path) {
     pe.report(std::cout);
     return 0;
 }
+// Isolated decoder probe. Only the exact original Bink DLL and known movie
+// are accepted. No game execution, D3D surface, replacement DLL or image dump.
+static int probe_bink_cpu() {
+    const auto game=executable_dir()/L"game";
+    safe_directory(game);safe_directory(game/L"movies");
+    const auto dll=game/L"binkw32.dll", movie=game/L"movies"/L"Treyarch.bik";
+    require(regular_file(dll) && fs::file_size(dll)==310835 &&
+        file_sha(dll)=="bd0a03a8b98534148fd2918d1ec3bddbf5f2d873495935f21c78450842e341bb",
+        "Bink probe requires the original US DLL");
+    require(regular_file(movie) && fs::file_size(movie)==3760156 &&
+        file_sha(movie)=="f6450a3effac6bc228706a046195d7bd24174739eb96e1fe11510a7bd2ab1bb4",
+        "Bink probe requires original movies/Treyarch.bik");
+    struct RestoreDirectory {
+        fs::path old=fs::current_path();
+        ~RestoreDirectory(){std::error_code ec;fs::current_path(old,ec);}
+    } restore;
+    fs::current_path(game);
+    struct Module {
+        HMODULE handle;
+        ~Module(){if(handle)FreeLibrary(handle);}
+    } module{LoadLibraryExW(dll.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32)};
+    require(module.handle!=nullptr,"Cannot load original Bink DLL");
+    using Open=void* (WINAPI*)(const char*,unsigned);
+    using Close=void (WINAPI*)(void*);
+    using DoFrame=int (WINAPI*)(void*);
+    using NextFrame=void (WINAPI*)(void*);
+    using Copy=int (WINAPI*)(void*,void*,int,unsigned,unsigned,unsigned,unsigned);
+    using Sound=int (WINAPI*)(void*,int);
+    auto open=reinterpret_cast<Open>(GetProcAddress(module.handle,"_BinkOpen@8"));
+    auto close=reinterpret_cast<Close>(GetProcAddress(module.handle,"_BinkClose@4"));
+    auto decode=reinterpret_cast<DoFrame>(GetProcAddress(module.handle,"_BinkDoFrame@4"));
+    auto next=reinterpret_cast<NextFrame>(GetProcAddress(module.handle,"_BinkNextFrame@4"));
+    auto copy=reinterpret_cast<Copy>(GetProcAddress(module.handle,"_BinkCopyToBuffer@28"));
+    auto sound=reinterpret_cast<Sound>(GetProcAddress(module.handle,"_BinkSetSoundOnOff@8"));
+    require(open && close && decode && next && copy && sound,"Original Bink ABI missing");
+    // BinkDX8SurfaceType in the pinned DLL maps D3DFMT_X8R8G8B8 (22) to 9.
+    constexpr unsigned width=640,height=427,frames=314,pitch=1024*4,surface_height=512,format=9;
+    std::cout<<"bink_cpu_probe=1\nbink_movie=Treyarch.bik\nbink_output_format="<<format
+             <<"\nbink_output_pitch="<<pitch<<"\nbink_output_height="<<surface_height
+             <<"\nbink_audio_enabled=0\nbink_d3d_used=0\n"<<std::flush;
+    for(bool game_order:{false,true}) {
+        struct Movie {
+            void* handle;
+            Close close;
+            ~Movie(){if(handle)close(handle);}
+        } clip{open("movies\\Treyarch.bik",0),close};
+        require(clip.handle!=nullptr,"BinkOpen failed");
+        sound(clip.handle,0);
+        std::vector<unsigned char> pixels(size_t(pitch)*surface_height+64,0);
+        std::fill(pixels.end()-64,pixels.end(),0xa5);
+        unsigned visible_frames=0,max_nonblack=0;
+        std::cout<<"bink_order="<<(game_order?"decode-next-copy":"decode-copy-next")<<"\n"<<std::flush;
+        for(unsigned i=1;i<=frames;++i) {
+            const int decode_result=decode(clip.handle);
+            if(game_order)next(clip.handle);
+            const int copy_result=copy(clip.handle,pixels.data(),pitch,surface_height,0,0,format);
+            require(std::all_of(pixels.end()-64,pixels.end(),[](unsigned char v){return v==0xa5;}),
+                    "Bink output guard changed");
+            unsigned nonblack=0,peak=0;
+            for(unsigned y=0;y<height;++y)for(unsigned x=0;x<width;++x) {
+                const auto* px=pixels.data()+size_t(y)*pitch+x*4;
+                const unsigned v=std::max<unsigned>(px[0],std::max<unsigned>(px[1],px[2]));
+                if(v>16)++nonblack;
+                peak=std::max(peak,v);
+            }
+            if(nonblack)++visible_frames;
+            max_nonblack=std::max(max_nonblack,nonblack);
+            if(i==1||i==30||i==60||i==90||i==120||i==150||i==180||i==210||i==240||i==270||i==300||i==frames)
+                std::cout<<"bink_frame="<<i<<" nonblack_pixels="<<nonblack<<" peak_rgb="<<peak
+                         <<" decode_result="<<decode_result<<" copy_result="<<copy_result<<"\n"<<std::flush;
+            if(!game_order)next(clip.handle);
+        }
+        std::cout<<"bink_frames_tested="<<frames<<"\nbink_visible_frames="<<visible_frames
+                 <<"\nbink_max_nonblack_pixels="<<max_nonblack<<"\n"<<std::flush;
+    }
+    std::cout<<"bink_cpu_probe_result=completed\n";
+    return 0;
+}
+
 static void identify(const fs::path& path) {
     auto hash=file_sha(path);
     std::cout<<"executable_sha256="<<hash<<"\nexecutable_profile="<<profile(hash)<<"\n";
@@ -1729,7 +1808,7 @@ static void identify(const fs::path& path) {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--launch-windowed\n--launch-borderless\n--diagnose-graphics\n--probe-d3d8\n--runtime-check\n(no arguments: install if absent, verify, start original game)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--launch-windowed\n--launch-borderless\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--runtime-check\n(no arguments: install if absent, verify, start original game)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
@@ -1737,6 +1816,7 @@ static int run(const std::vector<fs::path>& args) {
 #ifdef _WIN32
         else if(args.size()==1) return logged_action("native-launch",[]{return native_launch();});
         else if((args.size()==2 || args.size()==3) && args[1]=="--inspect-imports") return logged_action("inspect-imports",[&]{return inspect_imports(args.size()==3?args[2]:executable_dir()/L"game"/L"SpiderMan.exe");});
+        else if(args.size()==2 && args[1]=="--probe-bink-cpu") return logged_action("probe-bink-cpu",[]{return probe_bink_cpu();});
         else if(args.size()==2 && args[1]=="--probe-d3d8") return logged_action("probe-d3d8",[]{return run_d3d8_probe(read_graphics_settings(executable_dir()));});
         else if(args.size()==2 && args[1]=="--diagnose-graphics") return logged_action("diagnose-graphics",[]{return diagnose_graphics();});
         else if(args.size()==2 && args[1]=="--launch-windowed") return logged_action("launch-windowed",[]{return native_launch(NativeMode::windowed);});
