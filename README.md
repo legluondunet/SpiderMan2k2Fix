@@ -16,6 +16,6 @@ On Windows, use `py -3` in place of `python3`. An optional extracted Xbox disc o
 
 ## Intended architecture
 
-One Windows x86 launcher/installer, compatible with Wine/Proton. Game files in `spiderman2002/`, fix support files in sibling `spiderman2k2fix/`, with `state/` and `docs/`. A single INI and non-cumulative logs beside the launcher. Default runtime logging disabled. Runtime hooks and version validation must be established against authenticated original binaries before implementation.
+One Windows x86 launcher/installer, compatible with Wine/Proton. Game files in `game/`, alongside root-level `state/` and `docs/`. No intermediate wrapper or support directory is created. All required runtime DLLs, including the planned `fix.dll` and `SDL3.dll`, belong directly beside `game/SpiderMan.exe`. A single INI and non-cumulative logs beside the launcher. Default runtime logging disabled. Runtime hooks and version validation must be established against authenticated original binaries before implementation.
 
 See [roadmap](docs/ROADMAP.md).

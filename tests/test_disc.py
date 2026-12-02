@@ -181,7 +181,7 @@ if sys.platform == 'win32':
     import hashlib
     with tempfile.TemporaryDirectory() as folder:
         root=pathlib.Path(folder)
-        a=root/'a.iso'; b=root/'b.iso'; dest=root/'spiderman2002'
+        a=root/'a.iso'; b=root/'b.iso'; dest=root/'game'
         fixture=b'fixture'
         digest=hashlib.sha256(fixture).hexdigest()
         one={'Setup/Data/SpiderMan.exe':fixture,'Setup/Data/game.ini':b'ini',
@@ -262,7 +262,7 @@ if sys.platform == 'win32':
         (images/'broken.iso').write_bytes(b'bad')
         s=inspect(images,ok=False)
         assert s.count('[CD]')==3 and 'failed_or_partial_images=1' in s and 'status=error' in s
-        assert not (root/'spiderman2002').exists()
+        assert not (root/'game').exists()
     print('CD inspection: folder, auto discovery, ISO/CUE, hashes, report replacement and error isolation passed')
 
 
@@ -322,18 +322,26 @@ if sys.platform=='win32':
         local_run('--plan-install',ok=False)
         (launcher/'broken.iso').unlink()
         local_run('--install-only',ok=False)
-        dest=launcher/'spiderman2002';fix=launcher/'spiderman2k2fix';ini=launcher/'SpiderMan2k2Fix.ini'
-        assert not dest.exists() and not fix.exists() and not ini.exists()
+        dest=launcher/'game';state=launcher/'state';docs=launcher/'docs';ini=launcher/'SpiderMan2k2Fix.ini'
+        assert not dest.exists() and not state.exists() and not docs.exists() and not ini.exists()
         ini.write_text('preserve me')
         local_run('--research-extract',a,b,dest,digest,'--portable',ok=False)
-        assert ini.read_text()=='preserve me' and not dest.exists() and not fix.exists()
+        assert ini.read_text()=='preserve me' and not dest.exists() and not state.exists() and not docs.exists()
         ini.unlink()
+        for existing in (state,docs,launcher/'spiderman2002',launcher/'spiderman2k2fix'):
+            existing.mkdir()
+            (existing/'keep.txt').write_text('preserve me')
+            local_run('--research-extract',a,b,dest,digest,'--portable',ok=False)
+            assert (existing/'keep.txt').read_text()=='preserve me' and not dest.exists() and not ini.exists()
+            shutil.rmtree(existing)
         local_run('--research-extract',b,a,dest,digest,'--portable')
         assert (dest/'SpiderMan.exe').read_bytes()==fixture
         assert ini.read_text()=='[Debug]\nLog=0\n'
-        receipt=(fix/'state'/'installation.tsv').read_text()
+        receipt=(state/'installation.tsv').read_text()
         assert 'files=7\n' in receipt and 'SpiderMan.exe\t7\t'+digest in receipt
-        assert (fix/'docs'/'installation.txt').is_file()
+        assert (docs/'installation.txt').is_file()
+        assert not (launcher/'spiderman2002').exists() and not (launcher/'spiderman2k2fix').exists()
+        local_run('--verify')
         assert not list(launcher.glob('.spiderman2k2fix-stage-*'))
         local_run('--install-only',ok=False)
         assert (dest/'SpiderMan.exe').read_bytes()==fixture
@@ -345,7 +353,7 @@ if sys.platform=='win32':
     with tempfile.TemporaryDirectory() as folder:
         root=pathlib.Path(folder)
         local=root/'SpiderMan2k2Fix.exe';shutil.copyfile(exe,local)
-        a=root/'a.iso';b=root/'b.iso';dest=root/'spiderman2002'
+        a=root/'a.iso';b=root/'b.iso';dest=root/'game'
         fixture=b'fixture';digest=hashlib.sha256(fixture).hexdigest()
         one={'Setup/Data/SpiderMan.exe':fixture,'Setup/Data/game.ini':b'ini',
              'Setup/Data/binkw32.dll':b'dll','Setup/Data/texture.dat':b'tex',
@@ -378,7 +386,7 @@ if sys.platform=='win32':
         run('--verify',ok=False)
         assert 'Missing or unsafe file' in log.read_text()
         (dest/'movies'/'one.bik').write_bytes(b'film')
-        receipt=root/'spiderman2k2fix'/'state'/'installation.tsv'
+        receipt=root/'state'/'installation.tsv'
         valid=receipt.read_text()
         receipt.write_text(valid.replace('texture.dat\t','../texture.dat\t'))
         run('--verify',ok=False)
@@ -424,7 +432,7 @@ with tempfile.TemporaryDirectory() as folder:
         log=(root/'SpiderMan2k2Fix_installer.log').read_text()
         assert 'Unreadable image: STM_Disk1.cue' in log and 'declared_blocks=33 data_sectors=32' in log
         assert 'Unreadable image: other.iso' in log and 'ISO size is not a multiple of 2048' in log
-        assert not (root/'spiderman2002').exists()
+        assert not (root/'game').exists()
 print('Original CUE syntax and actionable discovery errors verified')
 
 

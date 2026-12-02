@@ -582,10 +582,12 @@ static void extract(const fs::path& first,const fs::path& second,const fs::path&
     auto dest=parent/absolute.filename();
     require(!occupied(dest),"Destination already exists; no files changed");
     require(fs::space(parent).available>=p.total,"Insufficient free space for extraction");
-    fs::path fix=parent/L"spiderman2k2fix", ini=parent/L"SpiderMan2k2Fix.ini";
+    fs::path state=parent/L"state", docs=parent/L"docs", ini=parent/L"SpiderMan2k2Fix.ini";
     if(portable) {
-        require(upper(dest.filename().u8string())=="SPIDERMAN2002","Portable game directory must be spiderman2002");
-        require(!occupied(fix) && !occupied(ini),"Portable fix directory or INI already exists; no files changed");
+        require(upper(dest.filename().u8string())=="GAME","Portable game directory must be game");
+        require(!occupied(state) && !occupied(docs) && !occupied(ini) &&
+                !occupied(parent/L"spiderman2002") && !occupied(parent/L"spiderman2k2fix"),
+                "Existing or legacy portable layout; no files changed");
         if(!research) require(p.x.size()==3108 && p.y.size()==37 && p.names.size()==3144 &&
             p.total==1200496522ULL && p.duplicates==1,
             "Reference A inventory differs from observed baseline; run --inspect-cd first");
@@ -595,7 +597,7 @@ static void extract(const fs::path& first,const fs::path& second,const fs::path&
     std::ofstream receipt;
     if(portable) {
         metadata=std::make_unique<Stage>(parent);
-        auto support=metadata->path()/L"spiderman2k2fix";
+        auto support=metadata->path();
         fs::create_directories(support/L"state");
         fs::create_directories(support/L"docs");
         receipt.open(support/L"state"/L"installation.tsv",std::ios::binary);
@@ -626,22 +628,25 @@ static void extract(const fs::path& first,const fs::path& second,const fs::path&
     require(done==p.names.size(),"Incomplete extraction");
     if(portable) {
         receipt.close();require(bool(receipt),"Cannot close installation receipt");
-        const auto staged_fix=metadata->path()/L"spiderman2k2fix";
-        const auto staged_ini=metadata->path()/L"SpiderMan2k2Fix.ini";
-        bool fix_published=false,ini_published=false;
+        const std::array<std::pair<fs::path,fs::path>,3> publications{{
+            {metadata->path()/L"state",state},
+            {metadata->path()/L"docs",docs},
+            {metadata->path()/L"SpiderMan2k2Fix.ini",ini}
+        }};
+        size_t published=0;
         try {
-            require(MoveFileExW(staged_fix.c_str(),fix.c_str(),MOVEFILE_WRITE_THROUGH)!=0,
-                    "Cannot publish fix directory");
-            fix_published=true;
-            require(MoveFileExW(staged_ini.c_str(),ini.c_str(),MOVEFILE_WRITE_THROUGH)!=0,
-                    "Cannot publish INI");
-            ini_published=true;
+            for(const auto& item:publications) {
+                require(MoveFileExW(item.first.c_str(),item.second.c_str(),MOVEFILE_WRITE_THROUGH)!=0,
+                        "Cannot publish portable metadata");
+                ++published;
+            }
             stage.publish(dest);
         } catch(...) {
-            if(ini_published && !MoveFileExW(ini.c_str(),staged_ini.c_str(),MOVEFILE_WRITE_THROUGH))
-                std::cerr<<"Warning: INI rollback failed; inspect destination before retrying\n";
-            if(fix_published && !MoveFileExW(fix.c_str(),staged_fix.c_str(),MOVEFILE_WRITE_THROUGH))
-                std::cerr<<"Warning: fix directory rollback failed; inspect destination before retrying\n";
+            while(published>0) {
+                const auto& item=publications[--published];
+                if(!MoveFileExW(item.second.c_str(),item.first.c_str(),MOVEFILE_WRITE_THROUGH))
+                    std::cerr<<"Warning: metadata rollback failed; inspect destination before retrying\n";
+            }
             throw;
         }
     } else stage.publish(dest);
@@ -706,11 +711,12 @@ static void automatic_plan() {
 }
 static void automatic_install() {
     auto dir=executable_dir();
-    require(!occupied(dir/L"spiderman2002") && !occupied(dir/L"spiderman2k2fix") &&
+    require(!occupied(dir/L"game") && !occupied(dir/L"state") && !occupied(dir/L"docs") &&
+            !occupied(dir/L"spiderman2002") && !occupied(dir/L"spiderman2k2fix") &&
             !occupied(dir/L"SpiderMan2k2Fix.ini"),
             "Existing or incomplete installation; no files changed");
     auto p=discover_pair(dir);
-    extract(p.first,p.second,dir/L"spiderman2002",reference_sha,false,true);
+    extract(p.first,p.second,dir/L"game",reference_sha,false,true);
 }
 
 
@@ -751,9 +757,9 @@ static fs::path receipt_path(const std::string& name) {
 }
 struct ReceiptEntry {std::string name,digest;U bytes;fs::path path;};
 static int verify_installation(const fs::path& dir) {
-    auto game=dir/L"spiderman2002", fix=dir/L"spiderman2k2fix";
-    safe_directory(game);safe_directory(fix);safe_directory(fix/L"state");
-    auto receipt=fix/L"state"/L"installation.tsv";
+    auto game=dir/L"game", state=dir/L"state";
+    safe_directory(game);safe_directory(state);
+    auto receipt=state/L"installation.tsv";
     require(regular_file(receipt) && fs::file_size(receipt)<=32*1024*1024,"Missing or invalid installation receipt");
     require(regular_file(dir/L"SpiderMan2k2Fix.ini"),"Missing or unsafe launcher configuration");
     std::ifstream in(receipt,std::ios::binary);
