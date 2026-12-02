@@ -1274,7 +1274,105 @@ static int diagnose_launch() {
              <<"game_process_started=0\n";
     return 0;
 }
-static int native_launch() {
+// The reference original executable recognizes -w. This is a separate,
+// opt-in experiment using its own windowed mode and ordinary window-manager
+// APIs. No DLL injection, process-memory access, elevation or display-mode change.
+enum class NativeMode { baseline, windowed, borderless };
+struct GameWindowSearch {DWORD pid;HWND match=nullptr;unsigned count=0;};
+static BOOL CALLBACK find_game_window(HWND hwnd,LPARAM data) {
+    auto& search=*reinterpret_cast<GameWindowSearch*>(data);
+    DWORD pid=0;
+    GetWindowThreadProcessId(hwnd,&pid);
+    if(pid!=search.pid||!IsWindowVisible(hwnd)||GetWindow(hwnd,GW_OWNER))return TRUE;
+    wchar_t cls[64]{};
+    if(!GetClassNameW(hwnd,cls,64)||CompareStringOrdinal(cls,-1,L"Spider-Man",-1,TRUE)!=CSTR_EQUAL)
+        return TRUE;
+    search.match=hwnd;++search.count;return TRUE;
+}
+static HWND unique_game_window(DWORD pid) {
+    GameWindowSearch search{pid};
+    if(!EnumWindows(find_game_window,reinterpret_cast<LPARAM>(&search)))return nullptr;
+    return search.count==1?search.match:nullptr;
+}
+static void report_game_window(HWND hwnd,const char* stage) {
+    RECT outer{},client{};
+    if(!GetWindowRect(hwnd,&outer)||!GetClientRect(hwnd,&client)) {
+        std::cout<<"game_window_"<<stage<<"=unavailable\n";return;
+    }
+    const auto style=static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE));
+    std::cout<<"game_window_"<<stage<<"_outer="<<(outer.right-outer.left)<<"x"<<(outer.bottom-outer.top)
+             <<"\ngame_window_"<<stage<<"_client="<<client.right<<"x"<<client.bottom
+             <<"\ngame_window_"<<stage<<"_style=0x"<<std::hex<<style<<std::dec<<"\n";
+}
+static void observe_or_resize_game_window(HANDLE process,DWORD pid,NativeMode mode) {
+    HWND stable=nullptr;ULONGLONG since=0;
+    const auto deadline=GetTickCount64()+20000;
+    while(GetTickCount64()<deadline) {
+        if(WaitForSingleObject(process,100)!=WAIT_TIMEOUT)break;
+        HWND hwnd=unique_game_window(pid);
+        if(!hwnd||IsIconic(hwnd)){stable=nullptr;continue;}
+        const auto now=GetTickCount64();
+        if(hwnd!=stable){stable=hwnd;since=now;continue;}
+        if(now-since<2000)continue;
+        report_game_window(hwnd,"initial");
+        if(mode==NativeMode::windowed) {
+            std::cout<<"game_window_experiment=observed_native_window\n";
+            return;
+        }
+        MONITORINFO info{};info.cbSize=sizeof(info);
+        if(!GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&info)) {
+            std::cout<<"game_window_experiment=monitor_unavailable\n";return;
+        }
+        RECT old{};
+        if(!GetWindowRect(hwnd,&old)) {
+            std::cout<<"game_window_experiment=window_unavailable\n";return;
+        }
+        SetLastError(ERROR_SUCCESS);
+        const auto previous=GetWindowLongPtrW(hwnd,GWL_STYLE);
+        if(!previous&&GetLastError()!=ERROR_SUCCESS) {
+            std::cout<<"game_window_experiment=style_unavailable\n";return;
+        }
+        if(!(previous&WS_CAPTION)) {
+            // Expected original -w window has a caption. Do not modify a
+            // different or already changed window.
+            std::cout<<"game_window_experiment=unexpected_initial_style\n";return;
+        }
+        if(unique_game_window(pid)!=hwnd) {
+            std::cout<<"game_window_experiment=window_changed\n";return;
+        }
+        const LONG_PTR style=(previous&~static_cast<LONG_PTR>(WS_CAPTION|WS_THICKFRAME|WS_SYSMENU|WS_MINIMIZEBOX|WS_MAXIMIZEBOX))
+                             |WS_POPUP;
+        SetLastError(ERROR_SUCCESS);
+        if(!SetWindowLongPtrW(hwnd,GWL_STYLE,style)&&GetLastError()!=ERROR_SUCCESS) {
+            std::cout<<"game_window_experiment=style_request_refused\n";return;
+        }
+        const auto& m=info.rcMonitor;
+        if(!SetWindowPos(hwnd,nullptr,m.left,m.top,m.right-m.left,m.bottom-m.top,
+                         SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED|SWP_ASYNCWINDOWPOS)) {
+            if(unique_game_window(pid)==hwnd) {
+                SetWindowLongPtrW(hwnd,GWL_STYLE,previous);
+                SetWindowPos(hwnd,nullptr,old.left,old.top,old.right-old.left,old.bottom-old.top,
+                             SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED|SWP_ASYNCWINDOWPOS);
+            }
+            std::cout<<"game_window_experiment=position_request_refused\n";return;
+        }
+        if(WaitForSingleObject(process,600)!=WAIT_TIMEOUT||unique_game_window(pid)!=hwnd) {
+            std::cout<<"game_window_experiment=window_changed_after_request\n";return;
+        }
+        report_game_window(hwnd,"after_request");
+        RECT actual{},client{};
+        const auto final_style=static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE));
+        const bool full=GetWindowRect(hwnd,&actual)&&GetClientRect(hwnd,&client)&&
+                        EqualRect(&actual,&m)&&client.right==m.right-m.left&&client.bottom==m.bottom-m.top&&
+                        !(final_style&(WS_CAPTION|WS_THICKFRAME));
+        std::cout<<"game_window_experiment="<<(full?"borderless_geometry_confirmed":"borderless_geometry_not_confirmed")<<"\n";
+        // Never retry if the window manager or game declines the request.
+        // This confirms window geometry only, not the D3D backbuffer or FOV.
+        return;
+    }
+    std::cout<<"game_window_experiment=no_unique_stable_window\n";
+}
+static int native_launch(NativeMode mode=NativeMode::baseline) {
     const auto root=executable_dir(), game=root/L"game";
     if(!occupied(game)) automatic_install();
     if(verify_installation(root,true,true)!=0)return 1;
@@ -1285,7 +1383,15 @@ static int native_launch() {
     STARTUPINFOW startup{};startup.cb=sizeof(startup);
     PROCESS_INFORMATION process{};
     std::wstring command=L"\""+exe.wstring()+L"\"";
-    std::cout<<"launch_mode=native_baseline\nruntime_loaded_in_game=0\n";
+    if(mode!=NativeMode::baseline) {
+        command+=L" -w";
+        SetProcessDPIAware();
+    }
+    std::cout<<"launch_mode="<<(mode==NativeMode::baseline?"native_baseline":
+        mode==NativeMode::windowed?"native_windowed_experiment":"native_borderless_experiment")
+        <<"\nruntime_loaded_in_game=0\n";
+    if(mode!=NativeMode::baseline)
+        std::cout<<"game_native_windowed_argument=1\ngraphics_aspect_applied=0\ngraphics_fps_cap_applied=0\n";
     report_launch_environment();
     std::cout<<std::flush;
     auto started=GetTickCount64();
@@ -1296,6 +1402,10 @@ static int native_launch() {
     }
     CloseHandle(process.hThread);
     std::cout<<"game_process_started=1\n"<<std::flush;
+    if(mode!=NativeMode::baseline) {
+        observe_or_resize_game_window(process.hProcess,process.dwProcessId,mode);
+        std::cout<<std::flush;
+    }
     DWORD wait=WaitForSingleObject(process.hProcess,INFINITE), exit_code=0;
     const bool ok=wait==WAIT_OBJECT_0 && GetExitCodeProcess(process.hProcess,&exit_code);
     CloseHandle(process.hProcess);
@@ -1430,7 +1540,7 @@ static void identify(const fs::path& path) {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-graphics\n--probe-d3d8\n--runtime-check\n(no arguments: install if absent, verify, start original game)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--launch-windowed\n--launch-borderless\n--diagnose-graphics\n--probe-d3d8\n--runtime-check\n(no arguments: install if absent, verify, start original game)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
@@ -1440,6 +1550,8 @@ static int run(const std::vector<fs::path>& args) {
         else if((args.size()==2 || args.size()==3) && args[1]=="--inspect-imports") return logged_action("inspect-imports",[&]{return inspect_imports(args.size()==3?args[2]:executable_dir()/L"game"/L"SpiderMan.exe");});
         else if(args.size()==2 && args[1]=="--probe-d3d8") return logged_action("probe-d3d8",[]{return run_d3d8_probe(read_graphics_settings(executable_dir()));});
         else if(args.size()==2 && args[1]=="--diagnose-graphics") return logged_action("diagnose-graphics",[]{return diagnose_graphics();});
+        else if(args.size()==2 && args[1]=="--launch-windowed") return logged_action("launch-windowed",[]{return native_launch(NativeMode::windowed);});
+        else if(args.size()==2 && args[1]=="--launch-borderless") return logged_action("launch-borderless",[]{return native_launch(NativeMode::borderless);});
         else if(args.size()==2 && args[1]=="--diagnose-launch") return logged_action("diagnose-launch",[]{return diagnose_launch();});
         else if(args.size()==2 && args[1]=="--runtime-check") return logged_action("runtime-check",[]{return runtime_check();});
         else if(args.size()==2 && args[1]=="--plan-install") automatic_plan();

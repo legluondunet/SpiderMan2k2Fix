@@ -51,4 +51,8 @@ Target: fullscreen borderless, desktop aspect for `auto` or centered original `4
 
 The bundled `fix.dll` exposes a versioned presentation-plan API, tested by the launcher at DLL deployment. The standalone probe and launcher diagnostics now use the same presentation plan (desktop dimensions, scene, 4:3 HUD, projection multiplier, frame interval). Windowed D3D8 parameter construction is exported through a second explicit ABI. A CI-only executable imports fix.dll through ordinary link-time imports and tests the actual DLL's windowed parameters without a graphics device. The synthetic executable is not distributed. The DLL is loaded by the launcher only for an ordinary self-test; it is not loaded by SpiderMan.exe yet. No original engine rendering has changed.
 
+### Original game windowed experiment
+
+Static inspection of profile PC-20020410-A confirms the original game recognizes `-w`, sets its own windowed flag and passes it into graphics initialization. `--launch-windowed` starts the verified original with this argument and logs the unique visible Spider-Man window. `--launch-borderless` additionally makes one ordinary window-manager request to remove its caption/frame and size it to its current monitor. No process memory modification, elevation, exclusive mode or original executable change. If the expected window is absent or the request is refused, leave the game in its native mode; do not retry. Window dimensions do not establish the rendered aspect, internal backbuffer, FOV or FPS cap. These commands are opt-in experiments; normal launch remains unchanged. Actual behavior is not yet validated under Wine or Windows. Follow the endpoint incident's authorization requirements for managed systems.
+
 See [roadmap](docs/ROADMAP.md).
