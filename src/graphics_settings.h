@@ -40,6 +40,12 @@ inline Rect scene(int width,int height,Aspect aspect) {
     if(aspect==Aspect::classic)return fit_4_3(width,height);
     return {0,0,width,height};
 }
+// Horizontal projection scale for a confirmed perspective matrix that was
+// authored for 4:3. Do not apply to arbitrary matrices or screen-space UI.
+inline double horizontal_projection_multiplier(int width,int height) {
+    if(width<=0||height<=0)throw std::runtime_error("Invalid projection dimensions");
+    return (4.0*height)/(3.0*width);
+}
 // A rational deadline sequence for a future frame pacing implementation.
 // Keep a fixed epoch and round only after calculating each frame index;
 // never accumulate rounded frame durations. Actual wait/present integration
@@ -48,4 +54,23 @@ inline std::chrono::nanoseconds frame_offset(std::uint64_t frame,unsigned fps) {
     if(!fps||fps>240||frame>86400000ULL)throw std::runtime_error("Invalid frame pacing input");
     return std::chrono::nanoseconds((frame*1000000000ULL)/fps);
 }
+
+// Monotonic cap scheduler for presentation, not simulation. Anchor the
+// next deadline to the actual frame start, so missed frames never trigger
+// a catch-up burst. Ceiling avoids requesting an interval below the cap.
+class FrameCap {
+    std::chrono::nanoseconds interval_;
+    std::chrono::nanoseconds next_{0};
+public:
+    explicit FrameCap(unsigned fps) {
+        if(!fps||fps>240)throw std::runtime_error("Invalid FPS cap");
+        interval_=std::chrono::nanoseconds((1000000000ULL+fps-1)/fps);
+    }
+    bool ready(std::chrono::nanoseconds now) const {return now>=next_;}
+    void start(std::chrono::nanoseconds now) {
+        if(!ready(now))throw std::runtime_error("Frame started before cap deadline");
+        next_=now+interval_;
+    }
+    std::chrono::nanoseconds next() const {return next_;}
+};
 }

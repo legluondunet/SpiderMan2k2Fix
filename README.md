@@ -43,4 +43,8 @@ Log=0
 
 Target: fullscreen borderless, desktop aspect for `auto` or centered original `4:3`, with the HUD and menus preserving their proportions. FPSLimit is an integer from 1 to 240 (provisional accepted range). Existing INIs lacking Graphics keys keep these defaults without being rewritten. `--diagnose-graphics` reports the primary display's planned scene and HUD rectangles and target frame period without starting the game. These are configuration and geometry calculations only: actual borderless rendering, camera/HUD corrections and FPS enforcement are not implemented in the game yet. 60 FPS gameplay stability is not validated.
 
+### Standalone D3D8 presentation probe
+
+`--probe-d3d8` creates a temporary borderless test window on the default D3D8 adapter monitor, opens the system Direct3D8 factory/device normally, renders a synthetic scene for six seconds, and records actual Present calls, geometry and measured FPS. Esc closes the probe. The blue scene is full desktop aspect or centered 4:3, with a green 4:3 HUD reference strip and an elapsed-time-driven moving square. No original game is started, no game files are modified, and no display mode is switched. It uses the configured FPS cap, with no catch-up burst. It does not prove that the original engine runs at 60 FPS or that its FOV/HUD are corrected. Device-loss/reset and actual game integration remain pending. A real graphics-capable Windows/Wine test is needed; CI validates only build and pure geometry/timing tests.
+
 See [roadmap](docs/ROADMAP.md).

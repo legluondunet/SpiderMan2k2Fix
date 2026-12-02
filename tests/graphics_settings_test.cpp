@@ -19,5 +19,17 @@ int main() {
         bool rejected=false;try{parse("auto",fps);}catch(const std::runtime_error&){rejected=true;}
         check(rejected);
     }
-    std::cout<<"Graphics settings, exact aspect fitting and rational pacing math passed\n";
+    check(horizontal_projection_multiplier(1440,1080)==1.0);
+    check(horizontal_projection_multiplier(1920,1080)==0.75);
+    using namespace std::chrono;
+    FrameCap cap(60);
+    check(cap.ready(nanoseconds(0)));cap.start(nanoseconds(0));
+    check(cap.next()==nanoseconds(16666667));
+    check(!cap.ready(nanoseconds(16666666)));
+    check(cap.ready(milliseconds(100)));cap.start(milliseconds(100));
+    check(cap.next()==nanoseconds(116666667));
+    check(!cap.ready(milliseconds(101))); // no catch-up burst after a stall
+    FrameCap slow(1);slow.start(nanoseconds(0));
+    check(slow.next()==seconds(1));
+    std::cout<<"Graphics settings, exact aspect fitting, projection and pacing math passed\n";
 }
