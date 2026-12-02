@@ -691,6 +691,7 @@ if sys.platform=='win32':
         assert not target.exists() # Unsupported fixture never starts.
         s=runtime_run('--runtime-check')
         assert 'runtime_abi=1\n' in s and 'runtime_loaded_in_game=0\n' in s
+        assert 'runtime_graphics_plan_abi=ok\n' in s
         payload=target.read_bytes();assert payload[:2]==b'MZ'
         stamp=target.stat().st_mtime_ns
         assert 'runtime_dll=unchanged\n' in runtime_run('--runtime-check')

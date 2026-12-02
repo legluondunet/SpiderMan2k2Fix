@@ -21,6 +21,7 @@
 #include <bcrypt.h>
 #include "runtime_payload.h"
 #include "graphics_settings.h"
+#include "graphics_plan.h"
 #include "d3d8_probe.h"
 #endif
 #include <memory>
@@ -1126,8 +1127,27 @@ static void runtime_abi_check(const fs::path& dll) {
     using Abi=unsigned (__cdecl*)();
     auto abi=reinterpret_cast<Abi>(GetProcAddress(module,"SpiderMan2k2FixRuntimeAbi"));
     const bool valid=abi && abi()==1;
+    auto plan_fn=reinterpret_cast<graphics::PlanFn>(GetProcAddress(module,"SpiderMan2k2FixPlanPresentation"));
+    graphics::PlanV1 actual{};
+    bool graphics_ok=false;
+    if(valid && plan_fn) {
+        const auto expected=graphics::make_plan(1920,1080,{graphics::Aspect::classic,60});
+        graphics_ok=plan_fn(1920,1080,1,60,&actual,sizeof(actual))==1 &&
+            actual.size==expected.size && actual.scene_x==expected.scene_x && actual.scene_y==expected.scene_y &&
+            actual.scene_w==expected.scene_w && actual.scene_h==expected.scene_h &&
+            actual.hud_x==expected.hud_x && actual.hud_y==expected.hud_y &&
+            actual.hud_w==expected.hud_w && actual.hud_h==expected.hud_h &&
+            actual.fps==60 && actual.interval_ns==16666667 && actual.projection_x_multiplier==1.0;
+        graphics_ok=graphics_ok && plan_fn(1920,1080,0,60,&actual,sizeof(actual))==1 &&
+            actual.scene_w==1920 && actual.hud_w==1440 && actual.projection_x_multiplier==0.75;
+        graphics_ok=graphics_ok && plan_fn(1920,1080,0,0,&actual,sizeof(actual))==0 &&
+            plan_fn(1920,1080,2,60,&actual,sizeof(actual))==0 &&
+            plan_fn(1920,1080,0,60,&actual,0)==0;
+    }
     FreeLibrary(module);
     require(valid,"Unexpected bundled runtime ABI");
+    require(graphics_ok,"Bundled runtime graphics plan ABI self-test failed");
+    std::cout<<"runtime_graphics_plan_abi=ok\n";
 }
 static void deploy_runtime(const fs::path& game) {
     safe_directory(game);
@@ -1235,12 +1255,11 @@ static void report_graphics_plan(const graphics::Settings& settings) {
         return;
     }
     const int width=static_cast<int>(mode.dmPelsWidth),height=static_cast<int>(mode.dmPelsHeight);
-    auto scene=graphics::scene(width,height,settings.aspect);
-    auto hud=graphics::fit_4_3(scene.w,scene.h);
+    const auto plan=graphics::make_plan(width,height,settings);
     std::cout<<"graphics_display_plan=primary_monitor\n"
              <<"graphics_desktop="<<width<<"x"<<height<<"\n"
-             <<"graphics_scene_rect="<<scene.x<<","<<scene.y<<","<<scene.w<<","<<scene.h<<"\n"
-             <<"graphics_hud_rect="<<scene.x+hud.x<<","<<scene.y+hud.y<<","<<hud.w<<","<<hud.h<<"\n";
+             <<"graphics_scene_rect="<<plan.scene_x<<","<<plan.scene_y<<","<<plan.scene_w<<","<<plan.scene_h<<"\n"
+             <<"graphics_hud_rect="<<plan.hud_x<<","<<plan.hud_y<<","<<plan.hud_w<<","<<plan.hud_h<<"\n";
 }
 static int diagnose_graphics() {
     report_graphics_plan(read_graphics_settings(executable_dir()));

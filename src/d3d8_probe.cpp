@@ -5,6 +5,7 @@
 #include <windows.h>
 #include "d3d8_probe.h"
 #include "presentation_lifecycle.h"
+#include "d3d8_presentation.h"
 #include <chrono>
 #include <iomanip>
 #include <iostream>
@@ -18,15 +19,7 @@ using Ns=std::chrono::nanoseconds;
 // API layout checked against the public Wine d3d8.h and d3d8types.h declarations.
 // Do not use D3D9 presentation structures here: their layout differs.
 struct DisplayMode {UINT width,height,refresh,format;};
-struct Present8 {
-    UINT width,height,format,count;
-    UINT multisample,swap;
-    HWND window;
-    BOOL windowed,auto_depth;
-    UINT depth_format;
-    DWORD flags;
-    UINT refresh,interval;
-};
+using graphics::Present8;
 struct ClearRect {LONG left,top,right,bottom;};
 static_assert(sizeof(void*)==4 && sizeof(Present8)==52 && sizeof(DisplayMode)==16 && sizeof(ClearRect)==16,
               "Expected x86 Direct3D8 ABI");
@@ -132,9 +125,9 @@ int run_d3d8_probe(const graphics::Settings& settings) {
     const auto& m=info.rcMonitor;
     int width=m.right-m.left,height=m.bottom-m.top;
     if(width<4||height<3||width>65535||height>65535)throw std::runtime_error("Invalid monitor bounds");
-    auto scene=graphics::scene(width,height,settings.aspect);
-    auto hud=graphics::fit_4_3(scene.w,scene.h);
-    hud.x+=scene.x;hud.y+=scene.y;
+    const auto plan=graphics::make_plan(width,height,settings);
+    const graphics::Rect scene{plan.scene_x,plan.scene_y,plan.scene_w,plan.scene_h};
+    const graphics::Rect hud{plan.hud_x,plan.hud_y,plan.hud_w,plan.hud_h};
     WNDCLASSW cls{};cls.lpfnWndProc=wndproc;cls.hInstance=GetModuleHandleW(nullptr);
     cls.lpszClassName=L"SpiderMan2k2FixD3D8Probe";
     cls.hCursor=LoadCursorW(nullptr,MAKEINTRESOURCEW(32512));
@@ -145,10 +138,7 @@ int run_d3d8_probe(const graphics::Settings& settings) {
     RECT client{};
     if(!GetClientRect(window.value,&client)||client.right!=width||client.bottom!=height)
         throw std::runtime_error("Unexpected borderless client dimensions");
-    Present8 pp{};
-    pp.width=static_cast<UINT>(width);pp.height=static_cast<UINT>(height);
-    pp.format=mode.format;pp.count=1;pp.swap=Discard;
-    pp.window=window.value;pp.windowed=TRUE;
+    Present8 pp=graphics::windowed_parameters({},plan,window.value,mode.format);
     // No exclusive fullscreen mode, display frequency change or forced VSync.
     // DX8 requires both fullscreen-only refresh/interval fields to be zero in windowed mode.
     Com device;
@@ -162,7 +152,7 @@ int run_d3d8_probe(const graphics::Settings& settings) {
              <<"d3d8_desktop_refresh_hz="<<mode.refresh<<"\n"
              <<"d3d8_scene_rect="<<scene.x<<","<<scene.y<<","<<scene.w<<","<<scene.h<<"\n"
              <<"d3d8_hud_rect="<<hud.x<<","<<hud.y<<","<<hud.w<<","<<hud.h<<"\n"
-             <<"d3d8_projection_multiplier_planned="<<graphics::horizontal_projection_multiplier(scene.w,scene.h)<<"\n";
+             <<"d3d8_projection_multiplier_planned="<<plan.projection_x_multiplier<<"\n";
     const auto epoch=Clock::now();
     graphics::FrameCap cap(settings.fps);
     graphics::FrameStats stats;

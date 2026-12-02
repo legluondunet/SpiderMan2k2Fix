@@ -47,4 +47,8 @@ Target: fullscreen borderless, desktop aspect for `auto` or centered original `4
 
 `--probe-d3d8` creates a temporary borderless test window on the default D3D8 adapter monitor, opens the system Direct3D8 factory/device normally, renders a synthetic scene for fifteen seconds, and records actual Present calls, geometry and measured FPS. Esc closes the probe; F5 requests a local device reset. Alt+Tab pauses the probe when inactive. The blue scene is full desktop aspect or centered 4:3, with a green 4:3 HUD reference strip and an elapsed-time-driven moving square. No original game is started, no game files are modified, and no display mode is switched. It uses the configured FPS cap, with no catch-up burst. It does not prove that the original engine runs at 60 FPS or that its FOV/HUD are corrected. The probe now handles cooperative device loss/reset, pauses while inactive, and records reset and focus counts plus active presentation interval statistics. The original game's resource lifecycle and integration remain pending. A real graphics-capable Windows/Wine test is needed; CI validates only build and pure geometry/timing tests.
 
+### Shared graphics runtime
+
+The bundled `fix.dll` exposes a versioned presentation-plan API, tested by the launcher at DLL deployment. The standalone probe and launcher diagnostics now use the same presentation plan (desktop dimensions, scene, 4:3 HUD, projection multiplier, frame interval). Windowed D3D8 parameter construction is isolated for future device integration. The DLL is loaded by the launcher only for an ordinary self-test; it is not loaded by SpiderMan.exe yet. No original engine rendering has changed.
+
 See [roadmap](docs/ROADMAP.md).
