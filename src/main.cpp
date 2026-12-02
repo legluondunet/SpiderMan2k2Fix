@@ -22,6 +22,7 @@
 #include "runtime_payload.h"
 #include "graphics_settings.h"
 #include "graphics_plan.h"
+#include "window_observations.h"
 #include "d3d8_probe.h"
 #endif
 #include <memory>
@@ -1294,6 +1295,16 @@ static HWND unique_game_window(DWORD pid) {
     if(!EnumWindows(find_game_window,reinterpret_cast<LPARAM>(&search)))return nullptr;
     return search.count==1?search.match:nullptr;
 }
+static bool query_game_window(HWND hwnd,graphics::WindowGeometry& result) {
+    RECT outer{},client{};
+    if(!GetWindowRect(hwnd,&outer)||!GetClientRect(hwnd,&client))return false;
+    SetLastError(ERROR_SUCCESS);
+    auto style=GetWindowLongPtrW(hwnd,GWL_STYLE);
+    if(!style&&GetLastError()!=ERROR_SUCCESS)return false;
+    result={outer.left,outer.top,outer.right,outer.bottom,client.right-client.left,
+            client.bottom-client.top,static_cast<std::uint32_t>(style)};
+    return true;
+}
 static void report_game_window(HWND hwnd,const char* stage) {
     RECT outer{},client{};
     if(!GetWindowRect(hwnd,&outer)||!GetClientRect(hwnd,&client)) {
@@ -1360,17 +1371,62 @@ static void observe_or_resize_game_window(HANDLE process,DWORD pid,NativeMode mo
             std::cout<<"game_window_experiment=window_changed_after_request\n";return;
         }
         report_game_window(hwnd,"after_request");
-        RECT actual{},client{};
-        const auto final_style=static_cast<DWORD>(GetWindowLongPtrW(hwnd,GWL_STYLE));
-        const bool full=GetWindowRect(hwnd,&actual)&&GetClientRect(hwnd,&client)&&
-                        EqualRect(&actual,&m)&&client.right==m.right-m.left&&client.bottom==m.bottom-m.top&&
-                        !(final_style&(WS_CAPTION|WS_THICKFRAME));
+        graphics::WindowGeometry actual{};
+        const bool full=query_game_window(hwnd,actual)&&
+                        graphics::covers_monitor(actual,m.left,m.top,m.right,m.bottom);
         std::cout<<"game_window_experiment="<<(full?"borderless_geometry_confirmed":"borderless_geometry_not_confirmed")<<"\n";
         // Never retry if the window manager or game declines the request.
         // This confirms window geometry only, not the D3D backbuffer or FOV.
         return;
     }
     std::cout<<"game_window_experiment=no_unique_stable_window\n";
+}
+// Read-only observation of the owned launch throughout gameplay. No repeated
+// window positioning, focus manipulation, or assumptions about render FPS.
+static DWORD observe_game_lifetime(HANDLE process,DWORD pid) {
+    graphics::WindowObservations observations;
+    unsigned monitor_samples=0,full_samples=0,display_changes=0;
+    unsigned prev_width=0,prev_height=0,prev_refresh=0;
+    bool have_display=false;
+    DWORD wait=WAIT_TIMEOUT;
+    while((wait=WaitForSingleObject(process,500))==WAIT_TIMEOUT) {
+        auto hwnd=unique_game_window(pid);
+        graphics::WindowGeometry geometry{};
+        if(!hwnd||IsIconic(hwnd)||!query_game_window(hwnd,geometry)) {
+            observations.missing();continue;
+        }
+        DWORD foreground_pid=0;
+        GetWindowThreadProcessId(GetForegroundWindow(),&foreground_pid);
+        const auto changes=observations.changes;
+        observations.sample(geometry,foreground_pid==pid);
+        if(observations.changes!=changes && observations.changes<=16)
+            report_game_window(hwnd,"geometry_changed");
+        MONITORINFOEXW info{};info.cbSize=sizeof(info);
+        if(GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),
+                            reinterpret_cast<MONITORINFO*>(&info))) {
+            ++monitor_samples;
+            const auto& m=info.rcMonitor;
+            if(graphics::covers_monitor(geometry,m.left,m.top,m.right,m.bottom))++full_samples;
+            DEVMODEW display{};display.dmSize=sizeof(display);
+            if(EnumDisplaySettingsW(info.szDevice,ENUM_CURRENT_SETTINGS,&display)) {
+                if(have_display&&(prev_width!=display.dmPelsWidth||prev_height!=display.dmPelsHeight||
+                                  prev_refresh!=display.dmDisplayFrequency))++display_changes;
+                prev_width=display.dmPelsWidth;prev_height=display.dmPelsHeight;prev_refresh=display.dmDisplayFrequency;
+                have_display=true;
+            }
+        }
+    }
+    std::cout<<"game_window_observation_samples="<<observations.samples
+             <<"\ngame_window_observation_absent_samples="<<observations.absent
+             <<"\ngame_window_geometry_changes="<<observations.changes
+             <<"\ngame_window_focus_losses_observed="<<observations.focus_losses
+             <<"\ngame_window_focus_returns_observed="<<observations.focus_returns
+             <<"\ngame_window_monitor_samples="<<monitor_samples
+             <<"\ngame_window_borderless_samples="<<full_samples
+             <<"\ngame_window_display_mode_changes_observed="<<display_changes
+             <<"\ngame_window_internal_backbuffer=unknown\n"
+             <<"game_window_present_fps=unknown\n";
+    return wait;
 }
 static int native_launch(NativeMode mode=NativeMode::baseline) {
     const auto root=executable_dir(), game=root/L"game";
@@ -1406,7 +1462,9 @@ static int native_launch(NativeMode mode=NativeMode::baseline) {
         observe_or_resize_game_window(process.hProcess,process.dwProcessId,mode);
         std::cout<<std::flush;
     }
-    DWORD wait=WaitForSingleObject(process.hProcess,INFINITE), exit_code=0;
+    DWORD wait=mode==NativeMode::baseline?WaitForSingleObject(process.hProcess,INFINITE):
+        observe_game_lifetime(process.hProcess,process.dwProcessId);
+    DWORD exit_code=0;
     const bool ok=wait==WAIT_OBJECT_0 && GetExitCodeProcess(process.hProcess,&exit_code);
     CloseHandle(process.hProcess);
     require(ok,"Cannot read original game exit status");
