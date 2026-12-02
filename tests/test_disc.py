@@ -255,7 +255,7 @@ if sys.platform == 'win32':
         assert 'executable_sha256='+hashlib.sha256(b'fixture').hexdigest() in s
         assert 'Setup/Data/game.ini\t3\t'+hashlib.sha256(b'ini').hexdigest() in s
         assert 'bin=audio.bin\t'+str(2352*151)+'\t'+hashlib.sha256((images/'audio.bin').read_bytes()).hexdigest() in s
-        assert str(root) not in s and s.count('status=ok')==2
+        assert str(root) not in s and s.splitlines().count('status=ok')==2
         shutil.copyfile(a,bin_dir/'autodetect.iso')
         s=inspect()
         assert 'images=1\n' in s and 'image=autodetect.iso\n' in s and 'second.cue' not in s
@@ -600,14 +600,33 @@ if sys.platform=='win32':
                 for _ in range(8):
                     crc=(crc>>1)^(0xd8018001 if crc&1 else 0)
             return crc.to_bytes(4,'little')
+        # Reference parity generated with explicit finite-field polynomial
+        # operations, independent of the C++ lookup tables.
+        def mul2(x):
+            return ((x<<1)^ (0x11d if x&128 else 0))&255
+        inverse3={x^mul2(x):x for x in range(256)}
+        def parity(src,major,minor,major_step,minor_step):
+            first=[];second=[]
+            for row in range(major):
+                values=[src[((row//2)*major_step+row%2+i*minor_step)%(major*minor)] for i in range(minor)]
+                a=0;b=0
+                for v in values:
+                    a=mul2(a^v);b^=v
+                x=inverse3[mul2(a)^b]
+                first.append(x);second.append(x^b)
+            return bytes(first+second)
         raw_data=bytearray(raw(data))
         count=len(raw_data)//2352
         for i in range(count):
             offset=i*2352
             raw_data[offset+2064:offset+2068]=edc(raw_data[offset:offset+2064])
+            raw_data[offset+2076:offset+2248]=parity(raw_data[offset+12:offset+2076],86,24,2,86)
+            raw_data[offset+2248:offset+2352]=parity(raw_data[offset+12:offset+2248],52,43,86,88)
         # These sectors are outside the directory/file contents of the fixture.
         raw_data[2*2352+16]^=1
         raw_data[3*2352+1]=0
+        raw_data[4*2352+2076]^=1
+        raw_data[5*2352+2248]^=1
         # The audio track must not be interpreted as Mode 1.
         (root/'disc.bin').write_bytes(raw_data+bytes(2352*151))
         cue=root/'disc.cue'
@@ -622,7 +641,10 @@ if sys.platform=='win32':
         assert 'type=primary\tblocks_le=' in report and 'type=joliet\tblocks_le=' in report
         assert 'set_le=0\tset_be=0\tsequence_le=0\tsequence_be=0' in report
         assert 'primary_catalog_status=' in report and '[SELECTED_CATALOG]' in report
-        assert 'raw_ecc_checked=0' in report and 'status=ok' in report
+        assert 'raw_ecc_checked='+str(count-1)+'\n' in report
+        assert 'raw_ecc_p_mismatches=2\n' in report and 'raw_ecc_q_mismatches=2\n' in report
+        assert 'raw_edc_ok_ecc_mismatch=2\n' in report and 'raw_ecc_mismatch_example_lba=4\n' in report
+        assert 'raw_ecc_mismatch_example_lba=5\n' in report and 'status=ok' in report
         cooked=root/'disc.iso';cooked.write_bytes(data)
         p=subprocess.run([str(local),'--inspect-cd',str(cooked)],capture_output=True,timeout=30)
         assert p.returncode==0,(p.stdout,p.stderr)

@@ -1,0 +1,5 @@
+# Raw Mode 1 parity diagnostics
+
+The extended inspector now recomputes Mode 1 P and Q parity in memory over the standard CD-ROM GF(256) polynomial 0x11d. P is calculated over bytes 12–2075; Q over bytes 12–2247 with recomputed canonical P. Compare both parity fields to the original sector. Report numbers of valid-header sectors checked, P mismatches, Q mismatches, sectors with good EDC but bad ECC, and up to 16 example LBAs. Neither parity nor EDC checks alter source data or authorize installation. No correction, subchannel inspection, drive-level analysis or protection identification. Q comparison uses canonical P, so a change only to stored P need not cause a Q mismatch. Raw header failures are skipped for parity and reported separately. Synthetic fixtures contain valid EDC/P/Q, a payload modification, an invalid header and separate P-only and Q-only corruptions; audio is excluded. These are synthetic mathematical checks, not independent confirmation against a physical CD.
+
+The previous CI built successfully but failed an existing test because substring counting of status=ok also matched primary_catalog_status=ok. Match complete lines instead.

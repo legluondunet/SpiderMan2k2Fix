@@ -934,6 +934,45 @@ static std::uint32_t mode1_edc(const unsigned char* p) {
     for(unsigned i=0;i<2064;++i) crc=(crc>>8)^t[(crc^p[i])&255];
     return crc;
 }
+
+// CD-ROM Mode 1 product-code parity over GF(256), polynomial 0x11d.
+// Recompute the canonical P and Q bytes in memory; never repair the image.
+struct GfTables {
+    std::array<unsigned char,256> twice{},divide_by_three{};
+    GfTables() {
+        for(unsigned i=0;i<256;++i) {
+            unsigned v=i<<1;
+            if(v&256)v^=0x11d;
+            twice[i]=static_cast<unsigned char>(v);
+            divide_by_three[i^v]=static_cast<unsigned char>(i);
+        }
+    }
+};
+static void parity_rows(const unsigned char* source,unsigned major,unsigned minor,
+                        unsigned major_step,unsigned minor_step,unsigned char* dest) {
+    static const GfTables gf;
+    const unsigned size=major*minor;
+    for(unsigned m=0;m<major;++m) {
+        unsigned index=(m/2)*major_step+(m%2);
+        unsigned char a=0,b=0;
+        for(unsigned j=0;j<minor;++j) {
+            const auto v=source[index];
+            index+=minor_step;
+            if(index>=size)index-=size;
+            a=gf.twice[a^v];b^=v;
+        }
+        a=gf.divide_by_three[gf.twice[a]^b];
+        dest[m]=a;dest[m+major]=a^b;
+    }
+}
+static std::pair<bool,bool> mode1_ecc(const std::array<unsigned char,2352>& sector) {
+    auto computed=sector;
+    parity_rows(computed.data()+12,86,24,2,86,computed.data()+2076);
+    parity_rows(computed.data()+12,52,43,86,88,computed.data()+2248);
+    return {std::equal(computed.begin()+2076,computed.begin()+2248,sector.begin()+2076),
+            std::equal(computed.begin()+2248,computed.end(),sector.begin()+2248)};
+}
+
 static void raw_sector_report(const Layout& l,std::ostream& out) {
     out<<"[RAW_DATA_TRACK]\n";
     if(l.stride!=2352) {out<<"raw_scan_status=not_applicable_cooked_data\n";return;}
@@ -942,9 +981,9 @@ static void raw_sector_report(const Layout& l,std::ostream& out) {
     in.seekg(static_cast<std::streamoff>(l.start*2352));
     require(bool(in),"Cannot seek to raw track start");
     std::array<unsigned char,2352> b{};
-    U checked=0,bad_header=0,bad_edc=0,read_errors=0;
+    U checked=0,bad_header=0,bad_edc=0,read_errors=0,ecc_checked=0,bad_p=0,bad_q=0,edc_ok_ecc_bad=0;
     // Examples are capped to keep logs small. No changes to the source image.
-    std::vector<U> header_examples,edc_examples;
+    std::vector<U> header_examples,edc_examples,ecc_examples;
     for(U sector=0;sector<l.count;++sector) {
         in.read(reinterpret_cast<char*>(b.data()),b.size());
         if(!in) {++read_errors;break;}
@@ -956,9 +995,18 @@ static void raw_sector_report(const Layout& l,std::ostream& out) {
             if(header_examples.size()<16)header_examples.push_back(sector);
             continue;
         }
-        if(mode1_edc(b.data())!=number32le(b.data()+2064)) {
+        const bool edc_ok=mode1_edc(b.data())==number32le(b.data()+2064);
+        if(!edc_ok) {
             ++bad_edc;
             if(edc_examples.size()<16)edc_examples.push_back(sector);
+        }
+        const auto parity=mode1_ecc(b);
+        ++ecc_checked;
+        if(!parity.first)++bad_p;
+        if(!parity.second)++bad_q;
+        if(!parity.first || !parity.second) {
+            if(edc_ok)++edc_ok_ecc_bad;
+            if(ecc_examples.size()<16)ecc_examples.push_back(sector);
         }
     }
     out<<"raw_scan_status="<<(checked==l.count?"complete":"partial")
@@ -966,7 +1014,9 @@ static void raw_sector_report(const Layout& l,std::ostream& out) {
        <<"\nraw_edc_mismatches="<<bad_edc<<"\nraw_read_errors="<<read_errors<<"\n";
     for(auto s:header_examples)out<<"raw_invalid_header_example_lba="<<s<<"\n";
     for(auto s:edc_examples)out<<"raw_edc_mismatch_example_lba="<<s<<"\n";
-    out<<"raw_ecc_checked=0\n";
+    out<<"raw_ecc_checked="<<ecc_checked<<"\nraw_ecc_p_mismatches="<<bad_p
+       <<"\nraw_ecc_q_mismatches="<<bad_q<<"\nraw_edc_ok_ecc_mismatch="<<edc_ok_ecc_bad<<"\n";
+    for(auto s:ecc_examples)out<<"raw_ecc_mismatch_example_lba="<<s<<"\n";
     // EDC anomalies are reported separately from extracted-file readability:
     // they are not proof of damage or a specific copy protection.
 }
