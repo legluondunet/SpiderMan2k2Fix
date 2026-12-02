@@ -47,7 +47,7 @@ struct Track {
     std::optional<U> index0, index1;
     unsigned group;
 };
-struct Layout { fs::path file; U start, count; unsigned stride, offset, audio; };
+struct Layout { fs::path file; U start, count; unsigned stride, offset, audio; std::vector<Track> tracks; };
 
 static Layout layout(const fs::path& input) {
     if (upper(input.extension().u8string()) == ".ISO") {
@@ -124,6 +124,7 @@ static Layout layout(const fs::path& input) {
     }
     require(bool(result), "No supported data track");
     result->audio=audio;
+    result->tracks=tracks;
     return *result;
 }
 
@@ -165,7 +166,7 @@ static unsigned dual16(const unsigned char* b) {
 }
 
 struct Entry { std::string path; U extent,length; bool directory; };
-struct Volume { U blocks,extent,length; bool joliet; };
+struct Volume { U blocks,extent,length; bool joliet; std::string label; };
 static Volume volume(Disc& disc) {
     std::optional<Sector> primary,joliet;
     bool ended=false;
@@ -186,7 +187,10 @@ static Volume volume(Disc& disc) {
             root[26]==0 && root[27]==0, "Invalid root directory record");
     U extent=dual32(root+2), length=dual32(root+10);
     require(length>0 && extent<blocks && (length+2047)/2048<=blocks-extent, "Root directory outside volume");
-    return {blocks,extent,length,bool(joliet)};
+    std::string label(reinterpret_cast<const char*>(primary->data()+40),32);
+    while(!label.empty() && (label.back()==' ' || label.back()=='\0')) label.pop_back();
+    for(auto& c:label) if(static_cast<unsigned char>(c)<32 || static_cast<unsigned char>(c)>=127) c='?';
+    return {blocks,extent,length,bool(joliet),label};
 }
 static void inspect(const fs::path& path) {
     Disc disc(path);
@@ -494,6 +498,109 @@ static void extract(const fs::path& first,const fs::path& second,const fs::path&
     std::cout<<"extracted_files="<<done<<"\nextracted_bytes="<<p.total<<"\n";
     std::cout<<"result=data_extracted_not_launched\n";
 }
+
+static fs::path executable_dir() {
+    std::vector<wchar_t> b(32768);
+    auto n=GetModuleFileNameW(nullptr,b.data(),static_cast<DWORD>(b.size()));
+    require(n>0 && n<b.size(),"Cannot locate launcher directory");
+    return fs::path(std::wstring(b.data(),n)).parent_path();
+}
+static std::string field(std::string s) {
+    for(char& c:s) if(c=='\r'||c=='\n'||c=='\t'||c=='\0') c='?';
+    return s;
+}
+static bool is_image(const fs::path& path) {
+    auto ext=upper(path.extension().u8string());
+    return ext==".ISO"||ext==".CUE";
+}
+static void add_images(const fs::path& path,std::set<fs::path>& images) {
+    if(fs::is_directory(path)) {
+        for(const auto& item:fs::directory_iterator(path)) {
+            if(item.is_regular_file() && is_image(item.path())) images.insert(fs::canonical(item.path()));
+        }
+    } else {
+        require(fs::is_regular_file(path)&&is_image(path),"Expected ISO, CUE or a directory containing images");
+        images.insert(fs::canonical(path));
+    }
+}
+static bool report_image(const fs::path& path,std::ostream& out) {
+    out<<"\n[CD]\nimage="<<field(path.filename().u8string())<<"\n";
+    try {
+        out<<"image_bytes="<<fs::file_size(path)<<"\nimage_sha256="<<file_sha(path)<<"\n";
+        Disc disc(path);
+        auto v=volume(disc);
+        out<<"volume_label="<<field(v.label)<<"\nfilesystem="<<(v.joliet?"Joliet":"ISO9660")
+           <<"\nsector_size="<<disc.l.stride<<"\ndata_start="<<disc.l.start
+           <<"\ndata_sectors="<<disc.l.count<<"\naudio_tracks="<<disc.l.audio
+           <<"\nvolume_blocks="<<v.blocks<<"\n";
+        std::set<fs::path> bins;
+        for(const auto& t:disc.l.tracks) {
+            out<<"track="<<t.number<<"\t"<<t.mode<<"\t"<<field(t.file.filename().u8string())
+               <<"\tindex00="<<(t.index0?std::to_string(*t.index0):"none")
+               <<"\tindex01="<<*t.index1<<"\n";
+            if(bins.insert(t.file).second) {
+                out<<"bin="<<field(t.file.filename().u8string())<<"\t"<<fs::file_size(t.file)
+                   <<"\t"<<file_sha(t.file)<<"\n";
+            }
+        }
+        Catalog catalog(disc);
+        auto setup=setup_files(catalog);
+        int cd=role(setup);
+        out<<"candidate_cd="<<(cd?std::to_string(cd):"unknown")<<"\n";
+        auto executable=setup.find("SPIDERMAN.EXE");
+        if(executable!=setup.end()) {
+            auto h=disc_sha(disc,executable->second);
+            out<<"executable_bytes="<<executable->second.length<<"\nexecutable_sha256="<<h
+               <<"\nexecutable_profile="<<profile(h)<<"\n";
+        }
+        U bytes=0,count=0,setup_bytes=0,errors=0;
+        for(const auto& f:setup) setup_bytes+=f.second.length;
+        out<<"setup_files="<<setup.size()<<"\nsetup_bytes="<<setup_bytes
+           <<"\n[FILES]\npath\tbytes\tsha256\n";
+        for(const auto& e:catalog.entries) if(!e.directory) {
+            ++count;bytes+=e.length;
+            std::string h;
+            try {h=disc_sha(disc,e);}
+            catch(const std::exception&) {h="READ_ERROR";++errors;}
+            out<<field(e.path)<<"\t"<<e.length<<"\t"<<h<<"\n";
+        }
+        out<<"[SUMMARY]\nfiles="<<count<<"\nbytes="<<bytes<<"\nfile_read_errors="<<errors
+           <<"\nstatus="<<(errors?"partial":"ok")<<"\n";
+        return errors==0;
+    } catch(const std::exception& e) {
+        // Do not put absolute paths from filesystem exceptions in a shareable log.
+        out<<"error="<<(dynamic_cast<const fs::filesystem_error*>(&e)?"filesystem operation failed":field(e.what()))
+           <<"\nstatus=error\n";
+        return false;
+    }
+}
+static int inspect_cd(const std::vector<fs::path>& args) {
+    auto dir=executable_dir();
+    std::set<fs::path> images;
+    if(args.size()==2) add_images(dir,images);
+    else for(size_t i=2;i<args.size();++i) add_images(args[i],images);
+    require(!images.empty(),"No ISO or CUE images found");
+    auto log=dir/L"SpiderMan2k2Fix_inspect-cd.log";
+    // Create a fresh report; existing regular logs may be replaced, not reparse points.
+    auto attrs=GetFileAttributesW(log.c_str());
+    require(attrs==INVALID_FILE_ATTRIBUTES || !(attrs&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY)),
+            "Inspection log path is not a regular file");
+    std::ofstream out(log,std::ios::binary|std::ios::trunc);
+    require(bool(out),"Cannot create inspection log beside executable");
+    out<<"SpiderMan2k2Fix CD inspection schema=1\nimages="<<images.size()<<"\n"
+       <<"Hashes identify files, not authenticated regional editions.\n";
+    unsigned failures=0,number=0;
+    for(const auto& image:images) {
+        std::cout<<"Inspecting CD "<<++number<<"/"<<images.size()<<": "<<field(image.filename().u8string())<<std::endl;
+        if(!report_image(image,out)) ++failures;
+        out.flush();require(bool(out),"Cannot write inspection log");
+    }
+    out<<"\n[RUN]\nfailed_or_partial_images="<<failures<<"\n";
+    out.close();require(bool(out),"Cannot close inspection log");
+    std::cout<<"Report: SpiderMan2k2Fix_inspect-cd.log (beside executable)\n";
+    return failures?1:0;
+}
+
 static void identify(const fs::path& path) {
     auto hash=file_sha(path);
     std::cout<<"executable_sha256="<<hash<<"\nexecutable_profile="<<profile(hash)<<"\n";
@@ -502,12 +609,13 @@ static void identify(const fs::path& path) {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-disc <image>\n--list-disc <image>\n--plan-install <image1> <image2>\n--identify-exe <file>\n--install-only <image1> <image2> <new-directory>\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install <image1> <image2>\n--identify-exe <file>\n--install-only <image1> <image2> <new-directory>\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
         else if(args.size()==4 && args[1]=="--plan-install") plan(args[2],args[3]);
 #ifdef _WIN32
+        else if(args.size()>=2 && args[1]=="--inspect-cd") return inspect_cd(args);
         else if(args.size()==3 && args[1]=="--identify-exe") identify(args[2]);
         else if(args.size()==5 && args[1]=="--install-only") extract(args[2],args[3],args[4],reference_sha,false);
         // Explicit research-only extraction with a caller-provided digest. Never patches or launches.

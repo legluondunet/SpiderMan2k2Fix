@@ -222,3 +222,45 @@ if sys.platform == 'win32':
         assert hashlib.sha256(a.read_bytes()).digest()==original_a
         assert hashlib.sha256(b.read_bytes()).digest()==original_b
     print('Guarded extraction, SHA-256, read-back, no-overwrite and rollback checks passed')
+
+
+if sys.platform == 'win32':
+    import shutil
+    with tempfile.TemporaryDirectory() as folder:
+        root=pathlib.Path(folder)
+        bin_dir=root/'launcher';bin_dir.mkdir()
+        images=root/'images';images.mkdir()
+        local=bin_dir/'SpiderMan2k2Fix.exe'
+        shutil.copyfile(exe,local)
+        data=catalog_image({'Setup/Data/SpiderMan.exe':b'fixture','Setup/Data/game.ini':b'ini',
+            'Setup/Data/binkw32.dll':b'dll','Setup/Data/texture.dat':b'tex',
+            'Setup/Data/data/COMMON.pkg':b'pkg'},True)
+        data=bytearray(data)
+        data[16*2048+40:16*2048+72]=b'STM_TEST'.ljust(32,b' ')
+        a=images/'first.iso';a.write_bytes(data)
+        (images/'second.bin').write_bytes(raw(catalog_image({'Setup/Data/SpiderMan.exe':b'fixture',
+            'Setup/Data/MOVIES/one.bik':b'film','Setup/Data/ANIMATIC/two.bik':b'animation'})))
+        (images/'audio.bin').write_bytes(bytes(2352*151))
+        cue=images/'second.cue'
+        cue.write_text('FILE "second.bin" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n'
+            'FILE "audio.bin" BINARY\n TRACK 02 AUDIO\n INDEX 00 00:00:00\n INDEX 01 00:02:00\n')
+        log=bin_dir/'SpiderMan2k2Fix_inspect-cd.log'
+        def inspect(*args,ok=True):
+            p=subprocess.run([str(local),'--inspect-cd',*map(str,args)],cwd=root,capture_output=True,timeout=30)
+            assert (p.returncode==0)==ok,(p.returncode,p.stdout,p.stderr)
+            return log.read_text(encoding='utf-8')
+        s=inspect(images)
+        assert s.count('[CD]')==2 and 'candidate_cd=1\n' in s and 'candidate_cd=2\n' in s
+        assert 'volume_label=STM_TEST\n' in s and 'audio_tracks=1\n' in s
+        assert 'executable_sha256='+hashlib.sha256(b'fixture').hexdigest() in s
+        assert 'Setup/Data/game.ini\t3\t'+hashlib.sha256(b'ini').hexdigest() in s
+        assert 'bin=audio.bin\t'+str(2352*151)+'\t'+hashlib.sha256((images/'audio.bin').read_bytes()).hexdigest() in s
+        assert str(root) not in s and s.count('status=ok')==2
+        shutil.copyfile(a,bin_dir/'autodetect.iso')
+        s=inspect()
+        assert 'images=1\n' in s and 'image=autodetect.iso\n' in s and 'second.cue' not in s
+        (images/'broken.iso').write_bytes(b'bad')
+        s=inspect(images,ok=False)
+        assert s.count('[CD]')==3 and 'failed_or_partial_images=1' in s and 'status=error' in s
+        assert not (root/'spiderman2002').exists()
+    print('CD inspection: folder, auto discovery, ISO/CUE, hashes, report replacement and error isolation passed')
