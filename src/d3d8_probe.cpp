@@ -4,6 +4,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include "d3d8_probe.h"
+#include "presentation_lifecycle.h"
 #include <chrono>
 #include <iomanip>
 #include <iostream>
@@ -40,6 +41,11 @@ using GetMonitor=HMONITOR (WINAPI*)(void*,UINT);
 using CreateDevice=HRESULT (WINAPI*)(void*,UINT,UINT,HWND,DWORD,Present8*,void**);
 using Clear=HRESULT (WINAPI*)(void*,DWORD,const ClearRect*,DWORD,DWORD,float,DWORD);
 using Present=HRESULT (WINAPI*)(void*,const RECT*,const RECT*,HWND,const RGNDATA*);
+using Cooperative=HRESULT (WINAPI*)(void*);
+using Reset=HRESULT (WINAPI*)(void*,Present8*);
+struct DeviceInterrupted {};
+struct Events {bool active=true;unsigned activations=0,deactivations=0;bool reset_requested=false;};
+Events events;
 struct Module {
     HMODULE value=nullptr;
     ~Module(){if(value)FreeLibrary(value);}
@@ -63,6 +69,17 @@ LRESULT CALLBACK wndproc(HWND window,UINT msg,WPARAM wp,LPARAM lp) {
         // Preserve the HWND until the Direct3D device is released.
         PostQuitMessage(0);return 0;
     }
+    if(msg==WM_ACTIVATEAPP) {
+        bool active=wp!=0;
+        if(active!=events.active) {
+            events.active=active;
+            if(active)++events.activations;else ++events.deactivations;
+        }
+    }
+    // Explicit, local reset test; no exclusive mode or global display change.
+    if(msg==WM_KEYDOWN && wp==VK_F5 && !(lp&(1L<<30))) {
+        events.reset_requested=true;return 0;
+    }
     if(msg==WM_ERASEBKGND)return 1;
     return DefWindowProcW(window,msg,wp,lp);
 }
@@ -77,12 +94,21 @@ bool messages() {
 ClearRect rect(graphics::Rect r) {
     return {r.x,r.y,r.x+r.w,r.y+r.h};
 }
+void frame_check(HRESULT hr,const char* operation) {
+    if(graphics::recoverable(static_cast<std::uint32_t>(hr)))throw DeviceInterrupted{};
+    hr_check(hr,operation);
+}
 void clear_rect(void* device,const ClearRect& area,DWORD color) {
-    hr_check(method<Clear>(device,36)(device,1,&area,ClearTarget,color,1.0f,0),"clear_rectangle");
+    frame_check(method<Clear>(device,36)(device,1,&area,ClearTarget,color,1.0f,0),"clear_rectangle");
+}
+void wait_messages(DWORD ms) {
+    if(MsgWaitForMultipleObjectsEx(0,nullptr,ms,QS_ALLINPUT,MWMO_INPUTAVAILABLE)==WAIT_FAILED)
+        throw std::runtime_error("Probe message wait failed");
 }
 }
 
 int run_d3d8_probe(const graphics::Settings& settings) {
+    events=Events{};
     std::cout<<"d3d8_probe_scope=standalone_test_window\n"
              <<"graphics_applied_in_game=0\ngame_process_started=0\n"
              <<"graphics_aspect_ratio="<<(settings.aspect==graphics::Aspect::automatic?"auto":"4:3")<<"\n"
@@ -113,7 +139,7 @@ int run_d3d8_probe(const graphics::Settings& settings) {
     cls.lpszClassName=L"SpiderMan2k2FixD3D8Probe";
     cls.hCursor=LoadCursorW(nullptr,MAKEINTRESOURCEW(32512));
     if(!RegisterClassW(&cls))throw std::runtime_error("Cannot register D3D8 probe window");
-    Window window;window.value=CreateWindowExW(0,cls.lpszClassName,L"SpiderMan2k2Fix - D3D8 probe (Esc)",
+    Window window;window.value=CreateWindowExW(0,cls.lpszClassName,L"SpiderMan2k2Fix - D3D8 probe (F5 reset, Esc exit)",
         WS_POPUP,m.left,m.top,width,height,nullptr,nullptr,cls.hInstance,nullptr);
     if(!window.value)throw std::runtime_error("Cannot create D3D8 probe window");
     RECT client{};
@@ -139,25 +165,52 @@ int run_d3d8_probe(const graphics::Settings& settings) {
              <<"d3d8_projection_multiplier_planned="<<graphics::horizontal_projection_multiplier(scene.w,scene.h)<<"\n";
     const auto epoch=Clock::now();
     graphics::FrameCap cap(settings.fps);
-    unsigned frames=0;
-    bool cancelled=false;
+    graphics::FrameStats stats;
+    unsigned reset_attempts=0,reset_success=0,lost_events=0;
+    bool interrupted=false,cancelled=false;
+    const auto requested=pp;
     const auto scene_rect=rect(scene);
     for(;;) {
         if(!messages()){cancelled=true;break;}
         auto now=std::chrono::duration_cast<Ns>(Clock::now()-epoch);
-        if(now>=std::chrono::seconds(6))break;
+        if(now>=std::chrono::seconds(15))break;
+        auto status=method<Cooperative>(device.value,3)(device.value);
+        auto action=graphics::cooperative_action(static_cast<std::uint32_t>(status),events.active && !IsIconic(window.value));
+        if(action==graphics::DeviceAction::fail)hr_check(status,"test_cooperative_level");
+        if(action==graphics::DeviceAction::wait) {
+            stats.discontinuity();
+            if(graphics::recoverable(static_cast<std::uint32_t>(status)) && !interrupted) {
+                ++lost_events;interrupted=true;
+            }
+            wait_messages(50);continue;
+        }
+        if(action==graphics::DeviceAction::reset || events.reset_requested) {
+            stats.discontinuity();
+            events.reset_requested=false;
+            auto next=requested;
+            ++reset_attempts;
+            auto hr=method<Reset>(device.value,14)(device.value,&next);
+            if(graphics::recoverable(static_cast<std::uint32_t>(hr))) {
+                if(!interrupted){++lost_events;interrupted=true;}
+                wait_messages(50);continue;
+            }
+            hr_check(hr,"reset_device");
+            ++reset_success;
+            std::cout<<"d3d8_reset_success="<<reset_success<<"\n";
+            interrupted=false;continue;
+        }
+        interrupted=false;
         if(!cap.ready(now)) {
             auto left=cap.next()-now;
             auto wait_ms=std::chrono::duration_cast<std::chrono::milliseconds>(left+std::chrono::microseconds(999)).count();
-            if(MsgWaitForMultipleObjectsEx(0,nullptr,static_cast<DWORD>(wait_ms>0?wait_ms:1),
-                                           QS_ALLINPUT,MWMO_INPUTAVAILABLE)==WAIT_FAILED)
-                throw std::runtime_error("Probe message wait failed");
+            wait_messages(static_cast<DWORD>(wait_ms>0?wait_ms:1));
             continue;
         }
         cap.start(now);
         // Actual D3D8 clears, not a GDI mockup. Background black; blue scene;
         // green HUD reference strip; moving square based on elapsed time.
-        hr_check(method<Clear>(device.value,36)(device.value,0,nullptr,ClearTarget,0xff000000,1.0f,0),
+        try {
+        frame_check(method<Clear>(device.value,36)(device.value,0,nullptr,ClearTarget,0xff000000,1.0f,0),
                  "clear_backbuffer");
         clear_rect(device.value,scene_rect,0xff23466c);
         int side=(std::min)(scene.w,scene.h)/10;if(side<1)side=1;
@@ -167,18 +220,29 @@ int run_d3d8_probe(const graphics::Settings& settings) {
         int strip=(std::max)(1,hud.h/40);
         clear_rect(device.value,rect({hud.x,hud.y,hud.w,strip}),0xff63b9a1);
         auto hr=method<Present>(device.value,15)(device.value,nullptr,nullptr,nullptr,nullptr);
-        if(FAILED(hr)) {
-            // Do not attempt to reset the device or switch display mode in the
-            // first diagnostic. A device-loss result is recorded and exits.
-            hr_check(hr,"present");
+        frame_check(hr,"present");
+        stats.present(std::chrono::duration_cast<Ns>(Clock::now()-epoch));
+        } catch(const DeviceInterrupted&) {
+            stats.discontinuity();
+            if(!interrupted){++lost_events;interrupted=true;}
+            wait_messages(50);
         }
-        ++frames;
     }
     const double seconds=std::chrono::duration<double>(Clock::now()-epoch).count();
-    std::cout<<"d3d8_presented_frames="<<frames<<"\nd3d8_elapsed_seconds="<<seconds
-             <<"\nd3d8_measured_present_fps="<<(seconds>0?frames/seconds:0)
+    std::cout<<"d3d8_presented_frames="<<stats.frames<<"\nd3d8_elapsed_seconds="<<seconds
+             <<"\nd3d8_measured_present_fps="<<(seconds>0?stats.frames/seconds:0)
+             <<"\nd3d8_active_interval_fps="<<stats.average_fps()
+             <<"\nd3d8_active_intervals="<<stats.intervals
+             <<"\nd3d8_min_present_interval_ms="<<(stats.intervals?stats.shortest.count()/1e6:0)
+             <<"\nd3d8_max_present_interval_ms="<<(stats.intervals?stats.longest.count()/1e6:0)
+             <<"\nd3d8_interval_discontinuities="<<stats.gaps
+             <<"\nd3d8_focus_losses="<<events.deactivations
+             <<"\nd3d8_focus_returns="<<events.activations
+             <<"\nd3d8_device_lost_events="<<lost_events
+             <<"\nd3d8_reset_attempts="<<reset_attempts
+             <<"\nd3d8_resets_completed="<<reset_success
              <<"\nd3d8_probe_cancelled="<<cancelled<<"\n";
-    if(!frames)throw std::runtime_error("No D3D8 frame presented");
+    if(!stats.frames)throw std::runtime_error("No D3D8 frame presented");
     std::cout<<"result=d3d8_probe_ok\n";
     return 0;
 }
