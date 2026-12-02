@@ -264,3 +264,32 @@ if sys.platform == 'win32':
         assert s.count('[CD]')==3 and 'failed_or_partial_images=1' in s and 'status=error' in s
         assert not (root/'spiderman2002').exists()
     print('CD inspection: folder, auto discovery, ISO/CUE, hashes, report replacement and error isolation passed')
+
+
+with tempfile.TemporaryDirectory() as folder:
+    root=pathlib.Path(folder)
+    (root/'cd1.img').write_bytes(raw(iso()))
+    (root/'cd1.cue').write_bytes(b'FILE "cd1.img" BINARY\r\n   TRACK 1 MODE1/2352\r\n   INDEX 1 00:00:00\r\n')
+    check(root/'cd1.cue',sector_size=2352,audio_tracks=0)
+    (root/'cd2.img').write_bytes(raw(iso())+bytes(2352*151))
+    (root/'cd2.cue').write_bytes(b'FILE "cd2.img" BINARY\r\n   TRACK 1 MODE1/2352\r\n   INDEX 1 00:00:00\r\n   TRACK 2 AUDIO\r\n   INDEX 1 00:00:32\r\n')
+    check(root/'cd2.cue',sector_size=2352,data_sectors=32,audio_tracks=1)
+    (root/'stm.bin').write_bytes(raw(iso())+bytes(2352*151))
+    (root/'stm.cue').write_text('FILE "stm.bin" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n'
+                               ' TRACK 02 AUDIO\n PREGAP 00:02:00\n INDEX 01 00:00:32\n REM LEAD-OUT 00:02:33\n')
+    check(root/'stm.cue',data_sectors=32,audio_tracks=1)
+    one={'Setup/Data/SpiderMan.exe':b'fixture','Setup/Data/game.ini':b'ini',
+         'Setup/Data/binkw32.dll':b'dll','Setup/Data/data/COMMON.pkg':b'pkg'}
+    two={'Setup/Data/Spiderman.ico':b'icon','Setup/Data/movies/one.bik':b'film',
+         'Setup/Data/animatic/two.bik':b'anim'}
+    a=root/'a.iso';b=root/'b.iso'
+    a.write_bytes(catalog_image(one,True));b.write_bytes(catalog_image(two,True))
+    s=execute('--plan-install',b,a)
+    assert 'candidate_cd1_argument=2\n' in s and 'merged_files=7\n' in s and 'identical_duplicates=0\n' in s
+    if sys.platform=='win32':
+        execute('--install-only',a,b,root/'install',ok=False)
+        assert not (root/'install').exists()
+    # Ambiguous hybrid discs must still fail candidate pairing.
+    a.write_bytes(catalog_image({**one,**two},True))
+    execute('--plan-install',a,b,ok=False)
+print('Single-digit CUE and alternate disc-role regression checks passed')

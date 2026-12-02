@@ -61,7 +61,7 @@ static Layout layout(const fs::path& input) {
     const auto flags = std::regex::icase;
     const std::regex file_re(R"cue(^FILE\s+"([^"]+)"\s+BINARY\s*$)cue", flags);
     const std::regex track_re(R"(^TRACK\s+([0-9]{1,2})\s+(\S+)\s*$)", flags);
-    const std::regex index_re(R"(^INDEX\s+(00|01)\s+([0-9]{1,3}):([0-9]{2}):([0-9]{2})\s*$)", flags);
+    const std::regex index_re(R"(^INDEX\s+(0[01]|[01])\s+([0-9]{1,3}):([0-9]{2}):([0-9]{2})\s*$)", flags);
     const std::regex metadata(R"(^(REM|CATALOG|TITLE|PERFORMER|SONGWRITER|FLAGS|ISRC|CDTEXTFILE|PREGAP|POSTGAP)(\s|$).*)", flags);
     std::string line; fs::path file; std::vector<Track> tracks; unsigned group=0;
     bool active=false; std::set<fs::path> files;
@@ -89,7 +89,7 @@ static Layout layout(const fs::path& input) {
         } else if (std::regex_match(line,m,index_re)) {
             require(active, "INDEX before TRACK");
             auto& t=tracks.back();
-            auto& slot=m[1].str()=="00" ? t.index0 : t.index1;
+            auto& slot=std::stoul(m[1].str())==0 ? t.index0 : t.index1;
             require(!slot, "Duplicate INDEX");
             slot=frames(m[2].str(),m[3].str(),m[4].str());
         } else {
@@ -299,14 +299,14 @@ static bool same_contents(Disc& a,const Entry& x,Disc& b,const Entry& y) {
 }
 static int role(const Files& files) {
     bool exe=files.count("SPIDERMAN.EXE")!=0;
-    bool one=files.count("GAME.INI") && files.count("BINKW32.DLL") && files.count("TEXTURE.DAT") && files.count("DATA/COMMON.PKG");
+    bool one=exe && files.count("GAME.INI") && files.count("BINKW32.DLL") && files.count("DATA/COMMON.PKG");
     bool movies=false,animatic=false;
     for(const auto& f:files) {
         if(f.first.compare(0,7,"MOVIES/")==0 && f.first.size()>11 && f.first.substr(f.first.size()-4)==".BIK") movies=true;
         if(f.first.compare(0,9,"ANIMATIC/")==0 && f.first.size()>13 && f.first.substr(f.first.size()-4)==".BIK") animatic=true;
     }
     bool two=movies && animatic;
-    return exe && one!=two ? (one?1:2):0;
+    return one!=two ? (one?1:2):0;
 }
 
 struct MergePlan {
@@ -471,7 +471,12 @@ static void extract(const fs::path& first,const fs::path& second,const fs::path&
     const auto digest=disc_sha(*p.cd1,exe);
     std::cout<<"executable_sha256="<<digest<<"\nexecutable_profile="<<profile(digest)<<"\n";
     require(digest==expected,"Executable SHA-256 does not match expected reference");
-    if(!research) require(profile(digest)=="PC-20020410-A","Executable is not supported");
+    if(!research) {
+        require(profile(digest)=="PC-20020410-A","Executable is not supported");
+        // Preserve the initial A-specific installation requirements; disc role alone does not establish a matched pair.
+        require(p.x.count("TEXTURE.DAT") && p.y.count("SPIDERMAN.EXE"),
+                "Reference A disc layout not verified; inspect the original pair first");
+    }
     // All output must be placed beneath an existing parent, not over an installation.
     auto absolute=fs::absolute(requested).lexically_normal();
     require(!absolute.filename().empty() && absolute.filename()!="." && absolute.filename()!="..",
