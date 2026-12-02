@@ -390,3 +390,39 @@ if sys.platform=='win32':
         run('--verify')
         assert not list(root.glob('.spiderman2k2fix-stage-*'))
     print('Receipt verification, mutable settings, missing/corrupt files, unsafe receipt and noncumulative log checks passed')
+
+
+# Regression for the exact STM_Disk1 CUE syntax supplied by the maintainer.
+with tempfile.TemporaryDirectory() as folder:
+    root=pathlib.Path(folder)
+    cue=root/'STM_Disk1.cue'
+    cue.write_bytes(b'FILE "STM_Disk1.bin" BINARY\r\n  TRACK 01 MODE1/2352\r\n    INDEX 01 00:00:00\r\n  REM LEAD-OUT 68:43:70\r\n')
+    def error(*args):
+        p=subprocess.run([str(exe),*map(str,args)],capture_output=True,timeout=10)
+        assert p.returncode!=0,(p.stdout,p.stderr)
+        return p.stderr.decode('utf-8')
+    assert 'Missing or inaccessible CUE data file: STM_Disk1.bin' in error('--inspect-disc',cue)
+    rawfile=root/'STM_Disk1.bin'
+    rawfile.write_bytes(raw(iso()))
+    check(cue,sector_size=2352,data_sectors=32)
+    rawfile.write_bytes(raw(iso())+b'x')
+    assert 'incomplete sector: STM_Disk1.bin' in error('--inspect-disc',cue)
+    broken=bytearray(raw(iso()))
+    broken[16*2352+1]=0
+    rawfile.write_bytes(broken)
+    assert 'Invalid MODE1 raw sector at LBA 16' in error('--inspect-disc',cue)
+    bad=bytearray(iso())
+    bad[16*2048+80:16*2048+88]=dual(33,4)
+    rawfile.write_bytes(raw(bad))
+    assert 'declared_blocks=33 data_sectors=32' in error('--inspect-disc',cue)
+    if sys.platform=='win32':
+        import shutil
+        local=root/'SpiderMan2k2Fix.exe';shutil.copyfile(exe,local)
+        (root/'other.iso').write_bytes(b'bad')
+        p=subprocess.run([str(local),'--install-only'],capture_output=True,timeout=10)
+        assert p.returncode!=0
+        log=(root/'SpiderMan2k2Fix_installer.log').read_text()
+        assert 'Unreadable image: STM_Disk1.cue' in log and 'declared_blocks=33 data_sectors=32' in log
+        assert 'Unreadable image: other.iso' in log and 'ISO size is not a multiple of 2048' in log
+        assert not (root/'spiderman2002').exists()
+print('Original CUE syntax and actionable discovery errors verified')

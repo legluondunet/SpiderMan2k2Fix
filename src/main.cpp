@@ -35,6 +35,9 @@ static std::string upper(std::string s) {
     for (auto& c : s) if (c >= 'a' && c <= 'z') c -= 32;
     return s;
 }
+static void require_detail(bool b,const std::string& message) {
+    if(!b) throw std::runtime_error(message);
+}
 static U frames(const std::string& m, const std::string& s, const std::string& f) {
     auto a = std::stoull(m), b = std::stoull(s), c = std::stoull(f);
     require(a <= 999 && b < 60 && c < 75, "Invalid CUE time");
@@ -65,7 +68,11 @@ static Layout layout(const fs::path& input) {
     const std::regex metadata(R"(^(REM|CATALOG|TITLE|PERFORMER|SONGWRITER|FLAGS|ISRC|CDTEXTFILE|PREGAP|POSTGAP)(\s|$).*)", flags);
     std::string line; fs::path file; std::vector<Track> tracks; unsigned group=0;
     bool active=false; std::set<fs::path> files;
+    unsigned line_number=0;
     while (std::getline(in,line)) {
+        ++line_number;
+        // Handle CRLF explicitly even when running with a non-Windows text stream.
+        if(!line.empty() && line.back()=='\r') line.pop_back();
         if (line.compare(0,3,"\xEF\xBB\xBF")==0) line.erase(0,3);
         auto p=line.find_first_not_of(" \t\r");
         if (p==std::string::npos) continue;
@@ -93,7 +100,7 @@ static Layout layout(const fs::path& input) {
             require(!slot, "Duplicate INDEX");
             slot=frames(m[2].str(),m[3].str(),m[4].str());
         } else {
-            require(std::regex_match(line,metadata), "Unsupported CUE statement");
+            require_detail(std::regex_match(line,metadata), "Unsupported CUE statement at line "+std::to_string(line_number));
         }
     }
     require(in.eof() && active && !tracks.empty(), "Incomplete CUE");
@@ -103,8 +110,13 @@ static Layout layout(const fs::path& input) {
         require(bool(t.index1), "Missing INDEX 01");
         require(!t.index0 || *t.index0<=*t.index1, "Invalid INDEX order");
         unsigned stride=t.mode=="MODE1/2048"?2048:2352;
-        U bytes=fs::file_size(t.file);
-        require(bytes%stride==0, "BIN has incomplete sector");
+        std::error_code ec;
+        auto filename=t.file.filename().u8string();
+        require_detail(fs::is_regular_file(t.file,ec) && !ec, "Missing or inaccessible CUE data file: "+filename);
+        U bytes=fs::file_size(t.file,ec);
+        require_detail(!ec,"Cannot read CUE data file size: "+filename);
+        require_detail(bytes%stride==0, "Raw image has incomplete sector: "+filename+
+            " (bytes="+std::to_string(bytes)+", sector_size="+std::to_string(stride)+")");
         U end=bytes/stride;
         if (i && tracks[i-1].group==t.group) {
             const auto& previous=tracks[i-1];
@@ -115,9 +127,9 @@ static Layout layout(const fs::path& input) {
             const auto& next=tracks[i+1];
             require(bool(next.index1), "Missing next INDEX 01");
             end=next.index0.value_or(*next.index1);
-            require(end<=bytes/stride, "Track boundary outside BIN");
+            require_detail(end<=bytes/stride, "Track boundary outside BIN: track "+std::to_string(t.number)+" end="+std::to_string(end)+" file_sectors="+std::to_string(bytes/stride));
         }
-        require(*t.index1<end, "Empty or invalid track");
+        require_detail(*t.index1<end, "Empty or invalid track: track "+std::to_string(t.number)+" index01="+std::to_string(*t.index1)+" end="+std::to_string(end));
         if (t.mode=="AUDIO") { ++audio; continue; }
         require(!result, "Multiple data tracks are unsupported");
         result=Layout{t.file,*t.index1,end-*t.index1,stride,stride==2352?16u:0u,0};
@@ -137,18 +149,18 @@ public:
         require(bool(stream), "Cannot open data track");
     }
     Sector read(U sector) {
-        require(sector<l.count, "Sector outside data track");
+        require_detail(sector<l.count, "Sector outside data track: LBA "+std::to_string(sector));
         stream.seekg(static_cast<std::streamoff>((l.start+sector)*l.stride));
         if (l.stride==2352) {
             std::array<unsigned char,16> h{};
             stream.read(reinterpret_cast<char*>(h.data()),h.size());
-            require(bool(stream) && h[0]==0 && h[11]==0 && h[15]==1 &&
+            require_detail(bool(stream) && h[0]==0 && h[11]==0 && h[15]==1 &&
                     std::all_of(h.begin()+1,h.begin()+11,[](auto x){return x==255;}),
-                    "Invalid MODE1 raw sector");
+                    "Invalid MODE1 raw sector at LBA "+std::to_string(sector)+" (file sector "+std::to_string(l.start+sector)+")");
         }
         Sector b{};
         stream.read(reinterpret_cast<char*>(b.data()),b.size());
-        require(bool(stream), "Short data sector");
+        require_detail(bool(stream), "Short data sector at LBA "+std::to_string(sector));
         return b;
     }
 };
@@ -172,7 +184,7 @@ static Volume volume(Disc& disc) {
     bool ended=false;
     for (U i=16;i<disc.l.count && i<256;++i) {
         auto b=disc.read(i);
-        require(std::string(reinterpret_cast<const char*>(b.data()+1),5)=="CD001" && b[6]==1, "Invalid ISO9660 volume descriptor");
+        require_detail(std::string(reinterpret_cast<const char*>(b.data()+1),5)=="CD001" && b[6]==1, "Invalid ISO9660 volume descriptor at LBA "+std::to_string(i));
         if (b[0]==1 && !primary) primary=b;
         if (b[0]==2 && b[88]=='%' && b[89]=='/' && (b[90]=='@'||b[90]=='C'||b[90]=='E')) joliet=b;
         if (b[0]==255) {ended=true;break;}
@@ -180,7 +192,7 @@ static Volume volume(Disc& disc) {
     require(primary && ended, "Missing ISO9660 primary descriptor or terminator");
     const auto& b=joliet?*joliet:*primary;
     U blocks=dual32(b.data()+80);
-    require(blocks>16 && blocks<=disc.l.count, "ISO volume exceeds data track");
+    require_detail(blocks>16 && blocks<=disc.l.count, "ISO volume size invalid: declared_blocks="+std::to_string(blocks)+" data_sectors="+std::to_string(disc.l.count));
     require(dual16(b.data()+128)==2048, "Unsupported ISO logical block size");
     const auto* root=b.data()+156;
     require(root[0]>=34 && root[1]==0 && (root[25]&2)!=0 && !(root[25]&128) &&
@@ -257,11 +269,16 @@ class Catalog {
                 require(!p[1] && !p[26] && !p[27] && !(flags&128) && dual16(p+28)==1,
                         "Unsupported extended, interleaved or multi-extent file");
                 U e=dual32(p+2),l=dual32(p+10);
-                require(e<=v.blocks && (l+2047)/2048<=v.blocks-e,"File extent outside volume");
-                if(n==1 && (p[33]==0 || p[33]==1)) {require(dir,"Invalid special directory entry");continue;}
+                if(n==1 && (p[33]==0 || p[33]==1)) {
+                    require(dir,"Invalid special directory entry");
+                    require(e<=v.blocks && (l+2047)/2048<=v.blocks-e,"Special directory extent outside volume");
+                    continue;
+                }
                 auto path=prefix+filename(p+33,n,v.joliet,dir);
+                require_detail(e<=v.blocks && (l+2047)/2048<=v.blocks-e,
+                    "File extent outside volume: "+path+" extent="+std::to_string(e)+" bytes="+std::to_string(l)+" volume_blocks="+std::to_string(v.blocks));
                 require(path.size()<=4096 && entries.size()<100000,"Catalog limit exceeded");
-                require(paths.insert(upper(path)).second,"Duplicate case-insensitive path");
+                require_detail(paths.insert(upper(path)).second,"Duplicate case-insensitive path: "+path);
                 entries.push_back({path,e,l,dir});
                 if(dir) walk(e,l,path+"/",depth+1);
             }
@@ -582,19 +599,23 @@ static std::pair<fs::path,fs::path> discover_pair(const fs::path& dir) {
     std::set<fs::path> images;
     add_images(dir,images);
     std::vector<fs::path> one,two;
+    unsigned unreadable=0;
     for(const auto& image:images) {
         // Fail closed on unreadable images rather than silently choose another edition.
         int cd=0;
         try {
             Disc disc(image); Catalog catalog(disc); cd=role(setup_files(catalog));
-        } catch(const std::exception&) {
-            std::cerr<<"Unreadable image: "<<field(image.filename().u8string())<<"\n";
-            throw std::runtime_error("Cannot safely identify all images; use --inspect-cd");
+        } catch(const std::exception& e) {
+            std::cerr<<"Unreadable image: "<<field(image.filename().u8string())<<"\n"
+                     <<"reason="<<(dynamic_cast<const fs::filesystem_error*>(&e)?"filesystem operation failed":field(e.what()))<<"\n";
+            ++unreadable;
+            continue;
         }
         if(cd==1) one.push_back(image);
         else if(cd==2) two.push_back(image);
         else std::cout<<"Ignored non-candidate image: "<<field(image.filename().u8string())<<"\n";
     }
+    require(unreadable==0,"Cannot safely identify all images; see reasons above or use --inspect-cd");
     require(one.size()==1 && two.size()==1,
             "Expected exactly one candidate CD1 and one candidate CD2 beside the executable; separate editions");
     std::cout<<"cd1="<<field(one.front().filename().u8string())<<"\ncd2="<<field(two.front().filename().u8string())<<"\n";
@@ -780,11 +801,8 @@ static bool report_image(const fs::path& path,std::ostream& out) {
     try {
         out<<"image_bytes="<<fs::file_size(path)<<"\nimage_sha256="<<file_sha(path)<<"\n";
         Disc disc(path);
-        auto v=volume(disc);
-        out<<"volume_label="<<field(v.label)<<"\nfilesystem="<<(v.joliet?"Joliet":"ISO9660")
-           <<"\nsector_size="<<disc.l.stride<<"\ndata_start="<<disc.l.start
-           <<"\ndata_sectors="<<disc.l.count<<"\naudio_tracks="<<disc.l.audio
-           <<"\nvolume_blocks="<<v.blocks<<"\n";
+        out<<"sector_size="<<disc.l.stride<<"\ndata_start="<<disc.l.start
+           <<"\ndata_sectors="<<disc.l.count<<"\naudio_tracks="<<disc.l.audio<<"\n";
         std::set<fs::path> bins;
         for(const auto& t:disc.l.tracks) {
             out<<"track="<<t.number<<"\t"<<t.mode<<"\t"<<field(t.file.filename().u8string())
@@ -795,6 +813,9 @@ static bool report_image(const fs::path& path,std::ostream& out) {
                    <<"\t"<<file_sha(t.file)<<"\n";
             }
         }
+        auto v=volume(disc);
+        out<<"volume_label="<<field(v.label)<<"\nfilesystem="<<(v.joliet?"Joliet":"ISO9660")
+           <<"\nvolume_blocks="<<v.blocks<<"\n";
         Catalog catalog(disc);
         auto setup=setup_files(catalog);
         int cd=role(setup);
