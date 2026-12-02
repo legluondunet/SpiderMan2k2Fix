@@ -144,7 +144,7 @@ def catalog_image(tree, joliet=False):
 def execute(*args, ok=True):
     p=subprocess.run([str(exe),*map(str,args)],capture_output=True,timeout=10)
     assert (p.returncode==0)==ok,(args,p.returncode,p.stdout,p.stderr)
-    return p.stdout.decode('utf-8')
+    return p.stdout.decode('utf-8').replace('\r\n', '\n')
 
 with tempfile.TemporaryDirectory() as folder:
     root=pathlib.Path(folder)
@@ -158,7 +158,7 @@ with tempfile.TemporaryDirectory() as folder:
     b.write_bytes(catalog_image(two))
     assert 'Setup/Data/SpiderMan.exe\t7' in execute('--list-disc',a)
     plan=execute('--plan-install',b,a)
-    assert 'candidate_cd1_argument=2\n' in plan and 'merged_files=7\n' in plan and 'identical_duplicates=1\n' in plan
+    assert 'candidate_cd1_argument=2\n' in plan and 'merged_files=7\n' in plan and 'identical_duplicates=1\n' in plan, repr(plan)
     execute('--plan-install',a,a,ok=False)
     two['SETUP/DATA/SPIDERMAN.EXE']=b'changed'
     b.write_bytes(catalog_image(two))
