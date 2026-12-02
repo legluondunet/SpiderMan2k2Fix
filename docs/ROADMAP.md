@@ -29,3 +29,7 @@ Always use a desktop-sized borderless window (planned). AspectRatio=auto uses de
 ## Regional support decision gate
 
 Prefer one verified US 1.3 engine with imported original regional localization, provided language and corrected gameplay can be preserved. Otherwise independently port fixes to regional engine profiles. Before selecting either approach, complete the US installation and updater manifest, compare actual before/after files, and investigate 11 level packages absent from the current Setup/Data inventories. No new rendering work until the patched baseline is playable.
+
+## Regional architecture decision gate
+
+US 1.3 is the canonical reference. Produce the exhaustive original-to-patched US file manifest before implementing regional support. Evaluate a single US 1.3 engine importing resources from owned localized editions first; fall back to regional ports if localization would overwrite gameplay corrections or is incompatible. Do not promise regional support until tested. See the migration research for the manifest and localization acceptance criteria.
