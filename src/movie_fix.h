@@ -11,6 +11,15 @@
 // The padded texture was allocated from those same dimensions.
 // Preserve the relocated absolute device operand at its original offset.
 namespace movie_fix {
+// Native Windows video already worked in the original game. Enable the
+// validated correction automatically on Wine; native validation remains pending.
+enum class Policy { automatic, disabled, forced };
+inline constexpr bool enabled(Policy policy,bool wine) {
+    return policy==Policy::forced || (policy==Policy::automatic && wine);
+}
+inline constexpr const char* policy_name(Policy policy) {
+    return policy==Policy::automatic?"auto":policy==Policy::disabled?"disabled":"forced";
+}
 inline constexpr std::size_t offset=0x3fa710, image_size=5652480;
 inline constexpr char output_sha[]="30dca11f8613cc59aa926f601ef4335b46dd7cb2e69a077753a152055b12a081";
 inline constexpr std::array<unsigned char,48> original{

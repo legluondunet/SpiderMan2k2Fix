@@ -688,11 +688,12 @@ if sys.platform=='win32':
         assert {str(p.relative_to(game)):p.read_bytes() for p in game.rglob('*') if p.is_file()}==before
         assert not target.exists()
         runtime_run(ok=False)
-        for option in ('--launch-windowed','--launch-borderless','--launch-movie-fix'):
+        for option in ('--launch-windowed','--launch-borderless','--launch-movie-fix','--launch-original'):
             report=runtime_run(option,ok=False)
             assert 'game_process_started=1' not in report
             assert 'game_window_experiment=' not in report
         assert not target.exists() # Unsupported fixture never starts.
+        assert not (game/'SpiderMan.movie-test.exe').exists()
         s=runtime_run('--runtime-check')
         assert 'runtime_abi=1\n' in s and 'runtime_loaded_in_game=0\n' in s
         assert 'runtime_graphics_plan_abi=ok\n' in s

@@ -1320,9 +1320,12 @@ static int runtime_check() {
     return 0;
 }
 // Read-only launch environment report. Never changes media checks or mounts discs.
+static bool running_under_wine() {
+    const auto ntdll=GetModuleHandleW(L"ntdll.dll");
+    return ntdll && GetProcAddress(ntdll,"wine_get_version");
+}
 static void report_launch_environment() {
-    auto ntdll=GetModuleHandleW(L"ntdll.dll");
-    const bool wine=ntdll && GetProcAddress(ntdll,"wine_get_version");
+    const bool wine=running_under_wine();
     std::cout<<"runtime_environment="<<(wine?"Wine":"Windows native")<<"\n"
              <<"proton_environment_hint="<<(GetEnvironmentVariableW(L"STEAM_COMPAT_DATA_PATH",nullptr,0)>0?1:0)<<"\n";
     // Avoid system error dialogs for empty optical drives. Do not query
@@ -1410,7 +1413,7 @@ static int diagnose_launch() {
 // The reference original executable recognizes -w. This is a separate,
 // opt-in experiment using its own windowed mode and ordinary window-manager
 // APIs. No DLL injection, process-memory access, elevation or display-mode change.
-enum class NativeMode { baseline, windowed, borderless, movie_fix };
+enum class NativeMode { windowed, borderless };
 struct GameWindowSearch {DWORD pid;HWND match=nullptr;unsigned count=0;};
 static BOOL CALLBACK find_game_window(HWND hwnd,LPARAM data) {
     auto& search=*reinterpret_cast<GameWindowSearch*>(data);
@@ -1597,7 +1600,8 @@ public:
         std::cerr<<"movie_test_cleanup=not_removed; inspect SpiderMan.movie-test.exe before retry\n";
     }
 };
-static int native_launch(NativeMode mode=NativeMode::baseline) {
+static int native_launch(NativeMode mode=NativeMode::borderless,
+                         movie_fix::Policy policy=movie_fix::Policy::automatic) {
     const auto root=executable_dir(), game=root/L"game";
     if(!occupied(game)) automatic_install();
     if(verify_installation(root,true,true)!=0)return 1;
@@ -1606,22 +1610,19 @@ static int native_launch(NativeMode mode=NativeMode::baseline) {
     auto exe=game/L"SpiderMan.exe";
     require(regular_file(exe) && file_sha(exe)==patch13::exe_sha,"US 1.3 game executable changed; launch refused");
     MovieTestImage movie_test;
-    if(mode==NativeMode::movie_fix) {
+    const bool corrected=movie_fix::enabled(policy,running_under_wine());
+    std::cout<<"movie_fix_policy="<<movie_fix::policy_name(policy)<<"\nmovie_fix_applied="<<corrected<<"\n";
+    if(corrected) {
         movie_test.prepare(exe);exe=movie_test.path();
     }
     STARTUPINFOW startup{};startup.cb=sizeof(startup);
     PROCESS_INFORMATION process{};
     std::wstring command=L"\""+exe.wstring()+L"\"";
-    if(mode!=NativeMode::baseline) {
-        command+=L" -w";
-        SetProcessDPIAware();
-    }
-    std::cout<<"launch_mode="<<(mode==NativeMode::baseline?"native_baseline":
-        mode==NativeMode::windowed?"native_windowed_experiment":
-        mode==NativeMode::movie_fix?"movie_copy_rectangle_experiment":"native_borderless_experiment")
-        <<"\nruntime_loaded_in_game=0\n";
-    if(mode!=NativeMode::baseline)
-        std::cout<<"game_native_windowed_argument=1\ngraphics_aspect_applied=0\ngraphics_fps_cap_applied=0\n";
+    command+=L" -w";
+    SetProcessDPIAware();
+    std::cout<<"launch_mode="<<(mode==NativeMode::windowed?"native_windowed":"native_borderless")
+        <<"\nruntime_loaded_in_game=0\n"
+        <<"game_native_windowed_argument=1\ngraphics_aspect_applied=0\ngraphics_fps_cap_applied=0\n";
     report_launch_environment();
     std::cout<<std::flush;
     auto started=GetTickCount64();
@@ -1632,12 +1633,9 @@ static int native_launch(NativeMode mode=NativeMode::baseline) {
     }
     CloseHandle(process.hThread);
     std::cout<<"game_process_started=1\n"<<std::flush;
-    if(mode!=NativeMode::baseline) {
-        observe_or_resize_game_window(process.hProcess,process.dwProcessId,mode);
-        std::cout<<std::flush;
-    }
-    DWORD wait=mode==NativeMode::baseline?WaitForSingleObject(process.hProcess,INFINITE):
-        observe_game_lifetime(process.hProcess,process.dwProcessId);
+    observe_or_resize_game_window(process.hProcess,process.dwProcessId,mode);
+    std::cout<<std::flush;
+    DWORD wait=observe_game_lifetime(process.hProcess,process.dwProcessId);
     DWORD exit_code=0;
     const bool ok=wait==WAIT_OBJECT_0 && GetExitCodeProcess(process.hProcess,&exit_code);
     CloseHandle(process.hProcess);
@@ -1851,7 +1849,7 @@ static void identify(const fs::path& path) {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--runtime-check\n(no arguments: install if absent, verify, start original game)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
@@ -1864,7 +1862,8 @@ static int run(const std::vector<fs::path>& args) {
         else if(args.size()==2 && args[1]=="--probe-d3d8") return logged_action("probe-d3d8",[]{return run_d3d8_probe(read_graphics_settings(executable_dir()));});
         else if(args.size()==2 && args[1]=="--diagnose-graphics") return logged_action("diagnose-graphics",[]{return diagnose_graphics();});
         else if(args.size()==2 && args[1]=="--launch-windowed") return logged_action("launch-windowed",[]{return native_launch(NativeMode::windowed);});
-        else if(args.size()==2 && args[1]=="--launch-movie-fix") return logged_action("launch-movie-fix",[]{return native_launch(NativeMode::movie_fix);});
+        else if(args.size()==2 && args[1]=="--launch-movie-fix") return logged_action("launch-movie-fix",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::forced);});
+        else if(args.size()==2 && args[1]=="--launch-original") return logged_action("launch-original",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::disabled);});
         else if(args.size()==2 && args[1]=="--launch-borderless") return logged_action("launch-borderless",[]{return native_launch(NativeMode::borderless);});
         else if(args.size()==2 && args[1]=="--diagnose-launch") return logged_action("diagnose-launch",[]{return diagnose_launch();});
         else if(args.size()==2 && args[1]=="--runtime-check") return logged_action("runtime-check",[]{return runtime_check();});

@@ -1,6 +1,10 @@
 #include "movie_fix.h"
 int main() {
     using namespace movie_fix;
+    static_assert(enabled(Policy::automatic,true));
+    static_assert(!enabled(Policy::automatic,false));
+    static_assert(!enabled(Policy::disabled,true) && !enabled(Policy::disabled,false));
+    static_assert(enabled(Policy::forced,true) && enabled(Policy::forced,false));
     std::vector<unsigned char> data(image_size,0x55);
     std::copy(original.begin(),original.end(),data.begin()+offset);
     auto before=data;

@@ -2,11 +2,11 @@
 
 Modern compatibility, enhanced graphics and optional restoration of Xbox-exclusive content for Spider-Man (2002), original Windows release.
 
-**Status: development.** Portable data extraction and receipt verification validated on one PC edition; runtime patch and playable release pending. This repository contains no original game assets or executables.
+**Status: development.** Automatic US 1.3 installation, integrity verification, borderless window management and the Bink video correction have been validated under Wine. Default-launch integration is being tested; HD rendering, FOV, controller integration and native Windows regression testing remain pending. This repository contains no original game assets or executables.
 
 ## Target game version
 
-Future runtime compatibility uses the official PC patch **1.3** as a behavioral reference. Apply the official updater only to verified compatible editions; independently port confirmed fixes for other regional editions, preserving original localization. The current installer still extracts and verifies the unpatched PC-20020410-A baseline. Update application and regional fix ports are not implemented yet. Do not mix patched files into an existing verified receipt and expect verification to succeed. See [migration research](docs/research/official-patch-1.3.md).
+The sole currently supported game baseline is official **US 1.3**, automatically reconstructed from the verified original US discs and original official updater. Other editions and localized assets remain research targets. Do not mix patched files into an existing verified receipt and expect verification to succeed. See [migration research](docs/research/official-patch-1.3.md).
 
 ## First investigation
 
@@ -57,14 +57,29 @@ The bundled `fix.dll` exposes a versioned presentation-plan API, tested by the l
 
 ### Original game windowed experiment
 
-Static inspection of profile PC-20020410-A confirms the original game recognizes `-w`, sets its own windowed flag and passes it into graphics initialization. `--launch-windowed` starts the verified original with this argument and logs the unique visible Spider-Man window. `--launch-borderless` additionally makes one ordinary window-manager request to remove its caption/frame and size it to its current monitor. No process memory modification, elevation, exclusive mode or original executable change. If the expected window is absent or the request is refused, leave the game in its native mode; do not retry. After the initial request, both experimental launches observe the game window at 500 ms intervals until exit, logging geometry changes, observed focus transitions, monitor coverage and observed display-mode changes. They never reposition repeatedly. Sampling can miss transient changes and does not establish the rendered aspect, internal backbuffer, FOV or FPS cap. These commands are opt-in experiments; normal launch remains unchanged. Actual behavior is not yet validated under Wine or Windows. Follow the endpoint incident's authorization requirements for managed systems.
+Static inspection of profile PC-20020410-A confirms the original game recognizes `-w`, sets its own windowed flag and passes it into graphics initialization. `--launch-windowed` starts the verified original with this argument and logs the unique visible Spider-Man window. `--launch-borderless` additionally makes one ordinary window-manager request to remove its caption/frame and size it to its current monitor. No process memory modification, elevation, exclusive mode or original executable change. If the expected window is absent or the request is refused, leave the game in its native mode; do not retry. After the initial request, both experimental launches observe the game window at 500 ms intervals until exit, logging geometry changes, observed focus transitions, monitor coverage and observed display-mode changes. They never reposition repeatedly. Sampling can miss transient changes and does not establish the rendered aspect, internal backbuffer, FOV or FPS cap. Borderless window geometry and focus transitions have been verified under Wine. Normal launch now uses the same borderless path. Native Windows regression testing remains pending. Follow the endpoint incident's authorization requirements for managed systems.
 
 See [roadmap](docs/ROADMAP.md).
 
 ### Updated US extraction baseline
 
-The original CD1 root Setup.exe supplies eleven additional level packages, verified and extracted without executing it. New installations contain 3155 files (3154 immutable plus game.ini). Earlier 3144-file installations are incomplete relative to this baseline and are not accepted for launch; install in a new directory. The official 1.3 delta application is not implemented yet.
+The original CD1 root Setup.exe supplies eleven additional level packages, verified and extracted without executing it. New installations contain 3155 files (3154 immutable plus game.ini). Earlier 3144-file installations are incomplete relative to this baseline and are not accepted for launch; install in a new directory. This intermediate baseline is superseded by the official 1.3 automatic installation below.
 
 ### Official US 1.3 automatic installation (experimental)
 
-Place the two original US CD images and the verified original `stm_patch_v1.3.exe` next to `SpiderMan2k2Fix.exe`. Use a fresh directory. The launcher extracts all original resources, independently applies all 52 Wise differential updates and seven full files, and checks all 59 outputs against the official SHA-256 reference before publishing. The new receipt identifies `PC-US-1.3` (3161 files, 3160 immutable). No registry writes or external updater execution. Old unpatched installations are not accepted for launch. Test `--launch-windowed` if the display cannot safely switch to native fullscreen. End-to-end validation pending.
+Place the two original US CD images and the verified original `stm_patch_v1.3.exe` next to `SpiderMan2k2Fix.exe`. Use a fresh directory. The launcher extracts all original resources, independently applies all 52 Wise differential updates and seven full files, and checks all 59 outputs against the official SHA-256 reference before publishing. The new receipt identifies `PC-US-1.3` (3161 files, 3160 immutable). No registry writes or external updater execution. Old unpatched installations are not accepted for launch. End-to-end installation has been validated under Wine. Ordinary launch uses native windowed mode and borderless geometry, without an exclusive display-mode switch.
+
+
+### Bink movie compatibility and normal launch
+
+Run SpiderMan2k2Fix.exe without arguments to install if necessary, verify the official US 1.3 files, and launch borderless. Keep the original CD2 available; media checks are unchanged.
+
+The original Bink library decodes correctly under Wine, but the game requests a whole-surface D3D8 CopyRects operation from a padded texture into a smaller backbuffer. Our standalone probe reproduces S_OK with zero transferred pixels; a bounded copy works. The game-side correction was confirmed by the maintainer under Wine. It is now selected automatically under Wine/Proton; native Windows uses the original movie path until regression testing. The correction creates the same hash-verified temporary local executable as the successful experiment, without overwriting SpiderMan.exe or modifying its receipt. A stale test file is never overwritten; normal shutdown removes only the known derived image. No Bink replacement, DXVK dependency, or proprietary assets are distributed.
+
+- `--launch-borderless`: same behavior as ordinary launch.
+- `--launch-windowed`: same movie policy without borderless resize.
+- `--launch-original`: borderless comparison with original movie routine.
+- `--launch-movie-fix`: explicitly select the correction for diagnostic testing, including authorized native Windows testing.
+- `--probe-movie-copy`: independent synthetic D3D8 reproduction, no original media required.
+
+The original executable and all immutable game files remain verified on each launch. Full video regression testing and native Windows validation are still required. Internal HD rendering and FPS settings remain planning-only. See [movie research](docs/research/us-1.3-window-and-movie-path.md).
