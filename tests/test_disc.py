@@ -467,6 +467,15 @@ with tempfile.TemporaryDirectory() as folder:
     ordinary=bytearray(clean)
     ordinary[dot+68+28:dot+68+32]=bytes(4)
     image.write_bytes(ordinary)
+    p=subprocess.run([str(exe),'--list-disc',str(image)],capture_output=True,timeout=10)
+    assert p.returncode==0 and b'zero_volume_sequence_records=3' in p.stderr,(p.stdout,p.stderr)
+    # Zero descriptor metadata may be mixed with conventional one values.
+    ordinary[16*2048+120:16*2048+124]=dual(1,2)
+    image.write_bytes(ordinary)
+    assert 'test.bin\t1' in execute('--list-disc',image)
+    # Disagreeing endian copies must not enable ordinary zero records.
+    ordinary[17*2048+120:17*2048+124]=b'\x01\x00\x00\x00'
+    image.write_bytes(ordinary)
     execute('--list-disc',image,ok=False)
     for sector in (16,17):
         ordinary[sector*2048+120:sector*2048+128]=dual(1,2)+dual(1,2)
@@ -488,3 +497,38 @@ with tempfile.TemporaryDirectory() as folder:
     image.write_bytes(malformed)
     execute('--list-disc',image,ok=False)
 print('Joliet zero volume sequence compatibility checks passed')
+
+
+# Reproduce both real disc roles with zeroed Joliet directory records.
+with tempfile.TemporaryDirectory() as folder:
+    root=pathlib.Path(folder)
+    one={'Setup/Data/SpiderMan.exe':b'fixture','Setup/Data/game.ini':b'ini',
+         'Setup/Data/binkw32.dll':b'dll','Setup/Data/texture.dat':b'tex',
+         'Setup/Data/data/COMMON.pkg':b'pkg','autorun.inf':b'autorun'}
+    two={'Setup/Data/SpiderMan.exe':b'fixture','Setup/Data/movies/one.bik':b'film',
+         'Setup/Data/animatic/two.bik':b'anim','autorun.inf':b'autorun'}
+    def zero_catalog(tree):
+        data=bytearray(catalog_image(tree,True))
+        dirs={''}
+        for name in tree:
+            parts=name.split('/')[:-1]
+            for i in range(1,len(parts)+1):dirs.add('/'.join(parts[:i]))
+        for sector in range(24,25+len(dirs)-1):
+            pos=sector*2048
+            while pos<(sector+1)*2048 and data[pos]:
+                data[pos+28:pos+32]=bytes(4)
+                pos+=data[pos]
+        return bytes(data)
+    for name,tree in [('STM_Disk1',one),('STM_Disk2',two)]:
+        (root/(name+'.bin')).write_bytes(raw(zero_catalog(tree)))
+        (root/(name+'.cue')).write_text('FILE "'+name+'.bin" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n')
+    a=root/'STM_Disk1.cue';b=root/'STM_Disk2.cue'
+    assert 'autorun.inf\t7' in execute('--list-disc',a)
+    plan=execute('--plan-install',a,b)
+    assert 'merged_files=7\n' in plan and 'zero_volume_sequence_records=' in plan
+    # Tolerance never permits out-of-bounds ordinary extents.
+    bad=bytearray(zero_catalog({'autorun.inf':b'x'}))
+    bad[24*2048+68+2:24*2048+68+10]=dual(999,4)
+    (root/'bad.iso').write_bytes(bad)
+    execute('--list-disc',root/'bad.iso',ok=False)
+print('Legacy zero descriptor and two-disc Joliet catalog checks passed')

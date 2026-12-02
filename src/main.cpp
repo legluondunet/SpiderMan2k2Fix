@@ -178,7 +178,7 @@ static unsigned dual16(const unsigned char* b) {
 }
 
 struct Entry { std::string path; U extent,length; bool directory; };
-struct Volume { U blocks,extent,length; bool joliet; std::string label; bool single_volume; };
+struct Volume { U blocks,extent,length; bool joliet; std::string label; bool single_volume; unsigned primary_set,primary_seq,joliet_set,joliet_seq; };
 static Volume volume(Disc& disc) {
     std::optional<Sector> primary,joliet;
     bool ended=false;
@@ -202,11 +202,19 @@ static Volume volume(Disc& disc) {
     std::string label(reinterpret_cast<const char*>(primary->data()+40),32);
     while(!label.empty() && (label.back()==' ' || label.back()=='\0')) label.pop_back();
     for(auto& c:label) if(static_cast<unsigned char>(c)<32 || static_cast<unsigned char>(c)>=127) c='?';
-    auto single=[](const Sector& d) {
-        return d[120]==1 && d[121]==0 && d[122]==0 && d[123]==1 &&
-               d[124]==1 && d[125]==0 && d[126]==0 && d[127]==1;
+    // Legacy mastering may leave these dual-endian fields unspecified (zero).
+    // Only consistent values 0 or 1 can describe this local single-disc layout.
+    auto local=[](const Sector& d) {
+        auto field_ok=[&](unsigned at) {
+            unsigned le=unsigned(d[at])|(unsigned(d[at+1])<<8);
+            unsigned be=(unsigned(d[at+2])<<8)|unsigned(d[at+3]);
+            return le==be && le<=1;
+        };
+        return field_ok(120)&&field_ok(124);
     };
-    return {blocks,extent,length,bool(joliet),label,single(*primary)&&single(b)};
+    auto le=[](const Sector& d,unsigned at){return unsigned(d[at])|(unsigned(d[at+1])<<8);};
+    return {blocks,extent,length,bool(joliet),label,local(*primary)&&local(b),
+            le(*primary,120),le(*primary,124),le(b,120),le(b,124)};
 }
 static void inspect(const fs::path& path) {
     Disc disc(path);
@@ -214,7 +222,10 @@ static void inspect(const fs::path& path) {
     std::cout<<"sector_size="<<disc.l.stride<<"\ndata_start="<<disc.l.start
              <<"\ndata_sectors="<<disc.l.count<<"\naudio_tracks="<<disc.l.audio
              <<"\nfilesystem="<<(v.joliet?"Joliet":"ISO9660")
-             <<"\nvolume_blocks="<<v.blocks<<"\nroot_extent="<<v.extent<<"\nroot_bytes="<<v.length<<"\n";
+             <<"\nvolume_blocks="<<v.blocks<<"\nroot_extent="<<v.extent<<"\nroot_bytes="<<v.length<<"\n"
+             <<"primary_volume_set_size="<<v.primary_set<<"\nprimary_volume_sequence="<<v.primary_seq
+             <<"\nselected_volume_set_size="<<v.joliet_set<<"\nselected_volume_sequence="<<v.joliet_seq
+             <<"\nlocal_volume_metadata_compatible="<<v.single_volume<<"\n";
 }
 static void utf8(std::string& s,unsigned c) {
     require(c>0 && !(c>=0xd800 && c<=0xdfff), "Invalid Joliet UCS-2");
@@ -275,7 +286,7 @@ class Catalog {
                 const unsigned seq_be=(unsigned(p[30])<<8)|unsigned(p[31]);
                 const bool special=n==1 && (p[33]==0 || p[33]==1);
                 // Dot records do not supply file contents. Ordinary zero
-                // sequences require an explicitly single-volume descriptor set.
+                // sequences require coherent local-volume descriptors (zero or one).
                 const bool zero_compatible=v.joliet && seq_le==0 && seq_be==0 &&
                     ((special && dir) || v.single_volume);
                 const bool valid_sequence=(seq_le==1 && seq_be==1) || zero_compatible;
@@ -301,7 +312,12 @@ class Catalog {
                         "; file_unit_size="+std::to_string(p[26])+
                         "; interleave_gap_size="+std::to_string(p[27])+
                         "; volume_sequence_le="+std::to_string(seq_le)+
-                        "; volume_sequence_be="+std::to_string(seq_be));
+                        "; volume_sequence_be="+std::to_string(seq_be)+
+                        "; primary_set_size="+std::to_string(v.primary_set)+
+                        "; primary_sequence="+std::to_string(v.primary_seq)+
+                        "; selected_set_size="+std::to_string(v.joliet_set)+
+                        "; selected_sequence="+std::to_string(v.joliet_seq)+
+                        "; local_volume_metadata_compatible="+std::to_string(v.single_volume));
                 }
                 if(zero_compatible) ++zero_sequence_records;
                 U e=dual32(p+2),l=dual32(p+10);
@@ -855,7 +871,9 @@ static bool report_image(const fs::path& path,std::ostream& out) {
         }
         auto v=volume(disc);
         out<<"volume_label="<<field(v.label)<<"\nfilesystem="<<(v.joliet?"Joliet":"ISO9660")
-           <<"\nvolume_blocks="<<v.blocks<<"\n";
+           <<"\nvolume_blocks="<<v.blocks<<"\nprimary_volume_set_size="<<v.primary_set
+           <<"\nprimary_volume_sequence="<<v.primary_seq<<"\nselected_volume_set_size="<<v.joliet_set
+           <<"\nselected_volume_sequence="<<v.joliet_seq<<"\nlocal_volume_metadata_compatible="<<v.single_volume<<"\n";
         Catalog catalog(disc);
         out<<"zero_volume_sequence_records="<<catalog.zero_sequence_records<<"\n";
         auto setup=setup_files(catalog);
