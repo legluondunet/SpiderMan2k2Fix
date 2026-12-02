@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+*.iso
+*.bin
+*.cue
+*.img
+*.xbe
+*.exe
+*.dll
+*.log
+*_inventory.json
+spiderman2002/
+spiderman2k2fix/state/
+build/
