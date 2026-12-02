@@ -30,7 +30,7 @@ inline Rect fit_4_3(int width,int height) {
     if(width<=0||height<=0)throw std::runtime_error("Invalid display dimensions");
     const auto w=std::int64_t(width),h=std::int64_t(height);
     // Keep an exact 4:3 viewport, centered with at most one-pixel asymmetric margin.
-    const auto units=std::min(w/4,h/3);
+    const auto units=(std::min)(w/4,h/3);
     if(!units)throw std::runtime_error("Display too small for 4:3 viewport");
     const int vw=int(units*4),vh=int(units*3);
     return {(width-vw)/2,(height-vh)/2,vw,vh};

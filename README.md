@@ -49,6 +49,6 @@ Target: fullscreen borderless, desktop aspect for `auto` or centered original `4
 
 ### Shared graphics runtime
 
-The bundled `fix.dll` exposes a versioned presentation-plan API, tested by the launcher at DLL deployment. The standalone probe and launcher diagnostics now use the same presentation plan (desktop dimensions, scene, 4:3 HUD, projection multiplier, frame interval). Windowed D3D8 parameter construction is isolated for future device integration. The DLL is loaded by the launcher only for an ordinary self-test; it is not loaded by SpiderMan.exe yet. No original engine rendering has changed.
+The bundled `fix.dll` exposes a versioned presentation-plan API, tested by the launcher at DLL deployment. The standalone probe and launcher diagnostics now use the same presentation plan (desktop dimensions, scene, 4:3 HUD, projection multiplier, frame interval). Windowed D3D8 parameter construction is exported through a second explicit ABI. A CI-only executable imports fix.dll through ordinary link-time imports and tests the actual DLL's windowed parameters without a graphics device. The synthetic executable is not distributed. The DLL is loaded by the launcher only for an ordinary self-test; it is not loaded by SpiderMan.exe yet. No original engine rendering has changed.
 
 See [roadmap](docs/ROADMAP.md).

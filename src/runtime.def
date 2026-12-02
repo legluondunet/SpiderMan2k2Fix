@@ -2,3 +2,4 @@ LIBRARY fix
 EXPORTS
     SpiderMan2k2FixRuntimeAbi
     SpiderMan2k2FixPlanPresentation
+    SpiderMan2k2FixWindowedParameters
