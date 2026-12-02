@@ -1,0 +1,51 @@
+#pragma once
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+namespace graphics {
+inline constexpr char default_ini[]="[Graphics]\r\nAspectRatio=auto\r\nFPSLimit=60\r\n\r\n[Debug]\r\nLog=0\r\n";
+enum class Aspect { automatic, classic };
+struct Settings {Aspect aspect=Aspect::automatic; unsigned fps=60;};
+
+inline Settings parse(std::string_view aspect,std::string_view fps) {
+    Settings result;
+    if(aspect=="auto")result.aspect=Aspect::automatic;
+    else if(aspect=="4:3")result.aspect=Aspect::classic;
+    else throw std::runtime_error("Graphics.AspectRatio must be auto or 4:3");
+    unsigned value=0;
+    if(fps.empty()||fps.size()>3)throw std::runtime_error("Graphics.FPSLimit must be 1..240");
+    for(char c:fps) {
+        if(c<'0'||c>'9')throw std::runtime_error("Graphics.FPSLimit must be 1..240");
+        value=value*10+unsigned(c-'0');
+    }
+    if(value<1||value>240)throw std::runtime_error("Graphics.FPSLimit must be 1..240");
+    result.fps=value;return result;
+}
+struct Rect {int x,y,w,h;};
+inline Rect fit_4_3(int width,int height) {
+    if(width<=0||height<=0)throw std::runtime_error("Invalid display dimensions");
+    const auto w=std::int64_t(width),h=std::int64_t(height);
+    // Keep an exact 4:3 viewport, centered with at most one-pixel asymmetric margin.
+    const auto units=std::min(w/4,h/3);
+    if(!units)throw std::runtime_error("Display too small for 4:3 viewport");
+    const int vw=int(units*4),vh=int(units*3);
+    return {(width-vw)/2,(height-vh)/2,vw,vh};
+}
+inline Rect scene(int width,int height,Aspect aspect) {
+    if(width<=0||height<=0)throw std::runtime_error("Invalid display dimensions");
+    if(aspect==Aspect::classic)return fit_4_3(width,height);
+    return {0,0,width,height};
+}
+// A rational deadline sequence for a future frame pacing implementation.
+// Keep a fixed epoch and round only after calculating each frame index;
+// never accumulate rounded frame durations. Actual wait/present integration
+// is intentionally separate and has not been enabled in the original game.
+inline std::chrono::nanoseconds frame_offset(std::uint64_t frame,unsigned fps) {
+    if(!fps||fps>240||frame>86400000ULL)throw std::runtime_error("Invalid frame pacing input");
+    return std::chrono::nanoseconds((frame*1000000000ULL)/fps);
+}
+}

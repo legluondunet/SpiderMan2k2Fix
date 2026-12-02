@@ -20,6 +20,7 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include "runtime_payload.h"
+#include "graphics_settings.h"
 #endif
 #include <memory>
 #include <functional>
@@ -607,7 +608,7 @@ static void extract(const fs::path& first,const fs::path& second,const fs::path&
                <<"\nexecutable_sha256="<<digest<<"\nfiles="<<p.names.size()
                <<"\nbytes="<<p.total<<"\npath\tbytes\tsha256\n";
         std::ofstream config(metadata->path()/L"SpiderMan2k2Fix.ini",std::ios::binary);
-        config<<"[Debug]\r\nLog=0\r\n";
+        config<<graphics::default_ini;
         config.close();require(bool(config),"Cannot create initial configuration");
         std::ofstream readme(support/L"docs"/L"installation.txt",std::ios::binary);
         readme<<"Data extraction only. No runtime patch, launch or CDDA extraction yet.\r\n"
@@ -1202,10 +1203,53 @@ static void report_launch_environment() {
              <<"\noptical_cd2_label_matches="<<disc2<<"\n"
              <<"optical_label_authentication=not_performed\n";
 }
+static graphics::Settings read_graphics_settings(const fs::path& root) {
+    const auto ini=root/L"SpiderMan2k2Fix.ini";
+    require(regular_file(ini),"Missing or unsafe launcher configuration");
+    auto read=[&](const wchar_t* key,const wchar_t* fallback) {
+        wchar_t value[64]{};
+        auto n=GetPrivateProfileStringW(L"Graphics",key,fallback,value,64,ini.c_str());
+        require(n<63,"Graphics setting too long");
+        std::string result;
+        for(DWORD i=0;i<n;++i) {
+            require(value[i]<128,"Invalid graphics setting characters");
+            result+=static_cast<char>(value[i]);
+        }
+        return result;
+    };
+    return graphics::parse(read(L"AspectRatio",L"auto"),read(L"FPSLimit",L"60"));
+}
+static void report_graphics_plan(const graphics::Settings& settings) {
+    std::cout<<"graphics_fullscreen_borderless_requested=1\n"
+             <<"graphics_aspect_ratio="<<(settings.aspect==graphics::Aspect::automatic?"auto":"4:3")<<"\n"
+             <<"graphics_fps_limit_requested="<<settings.fps<<"\n"
+             <<"graphics_frame_budget_ns="<<graphics::frame_offset(1,settings.fps).count()<<"\n"
+             <<"graphics_applied_in_game=0\n";
+    // Report the primary monitor's current display mode, not a fixed 1080p target.
+    DEVMODEW mode{};mode.dmSize=sizeof(mode);
+    if(!EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&mode) ||
+       mode.dmPelsWidth<4 || mode.dmPelsHeight<3 ||
+       mode.dmPelsWidth>65535 || mode.dmPelsHeight>65535) {
+        std::cout<<"graphics_display_plan=unavailable\n";
+        return;
+    }
+    const int width=static_cast<int>(mode.dmPelsWidth),height=static_cast<int>(mode.dmPelsHeight);
+    auto scene=graphics::scene(width,height,settings.aspect);
+    auto hud=graphics::fit_4_3(scene.w,scene.h);
+    std::cout<<"graphics_display_plan=primary_monitor\n"
+             <<"graphics_desktop="<<width<<"x"<<height<<"\n"
+             <<"graphics_scene_rect="<<scene.x<<","<<scene.y<<","<<scene.w<<","<<scene.h<<"\n"
+             <<"graphics_hud_rect="<<scene.x+hud.x<<","<<scene.y+hud.y<<","<<hud.w<<","<<hud.h<<"\n";
+}
+static int diagnose_graphics() {
+    report_graphics_plan(read_graphics_settings(executable_dir()));
+    return 0;
+}
 static int diagnose_launch() {
     const auto root=executable_dir();
     report_launch_environment();
     if(verify_installation(root,true,true)!=0)return 1;
+    report_graphics_plan(read_graphics_settings(root));
     std::cout<<"diagnostic_result=reference_installation_ok\n"
              <<"game_process_started=0\n";
     return 0;
@@ -1214,6 +1258,7 @@ static int native_launch() {
     const auto root=executable_dir(), game=root/L"game";
     if(!occupied(game)) automatic_install();
     if(verify_installation(root,true,true)!=0)return 1;
+    report_graphics_plan(read_graphics_settings(root));
     deploy_runtime(game);
     const auto exe=game/L"SpiderMan.exe";
     require(regular_file(exe) && file_sha(exe)==reference_sha,"Original game executable changed; launch refused");
@@ -1365,7 +1410,7 @@ static void identify(const fs::path& path) {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--runtime-check\n(no arguments: install if absent, verify, start original game)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-graphics\n--runtime-check\n(no arguments: install if absent, verify, start original game)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
@@ -1373,6 +1418,7 @@ static int run(const std::vector<fs::path>& args) {
 #ifdef _WIN32
         else if(args.size()==1) return logged_action("native-launch",[]{return native_launch();});
         else if((args.size()==2 || args.size()==3) && args[1]=="--inspect-imports") return logged_action("inspect-imports",[&]{return inspect_imports(args.size()==3?args[2]:executable_dir()/L"game"/L"SpiderMan.exe");});
+        else if(args.size()==2 && args[1]=="--diagnose-graphics") return logged_action("diagnose-graphics",[]{return diagnose_graphics();});
         else if(args.size()==2 && args[1]=="--diagnose-launch") return logged_action("diagnose-launch",[]{return diagnose_launch();});
         else if(args.size()==2 && args[1]=="--runtime-check") return logged_action("runtime-check",[]{return runtime_check();});
         else if(args.size()==2 && args[1]=="--plan-install") automatic_plan();

@@ -26,8 +26,8 @@ jobs:
         run: cmake -S . -B build -A Win32
       - name: Build
         run: cmake --build build --config Release
-      - name: Synthetic disc diagnostics
-        run: python tests/test_disc.py build/Release/SpiderMan2k2Fix.exe
+      - name: Automated diagnostics and graphics math
+        run: ctest --test-dir build -C Release --output-on-failure
       - uses: actions/upload-artifact@v4
         with:
           name: SpiderMan2k2Fix-win32

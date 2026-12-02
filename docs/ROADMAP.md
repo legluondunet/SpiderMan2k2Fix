@@ -3,7 +3,7 @@
 1. Inventory original PC discs and clean installation. Identify editions, executable hashes, installer format, graphics/audio/input imports and official patch provenance. Establish an untouched baseline on Windows and Wine.
 2. Implement deterministic installation and receipts for verified editions; reject unknown executables before applying version-dependent hooks. No bundled game files. Single Windows x86 release executable, one build artifact per test, short CI artifact retention.
 3. Fix reproducible compatibility problems. Establish display and input behavior before modification. Borderless fullscreen, desktop resolution, DPI awareness, Alt+Tab, correct 3D aspect and 4:3 UI, SDL3 gamepad support and keyboard fallback.
-4. Measure original frame timing and behavior; select a safe cap from evidence rather than assuming 30 or 60 FPS. Test gameplay, scripts, cinematics and menus.
+4. Default requested FPS cap is 60, configurable through [Graphics] FPSLimit. Measure native frame timing and validate gameplay, scripts, cinematics and menus at 60 and lower caps. Do not equate render cap with simulation timing. Correct reproducible timing issues before declaring 60 FPS supported.
 5. Investigate Xbox-exclusive Kraven missions using legally supplied Xbox and PC data. Compare resource formats, mission tables, scripts, localization, cutscenes, unlocks and progression. Confirm whether an existing converter works and its license before reuse. Optional import must leave the base PC edition usable; no proprietary resources in releases.
 6. Compare original PC and Xbox visuals and controls. Restore only verified differences with measurable or visible benefit. Keep native Xbox recompilation as a separate reference, not a dependency.
 
@@ -19,3 +19,7 @@
 Reproduce bugs before changing behavior. Validate changes on authenticated binaries. Do not claim compatibility or imported content until tested. No release before a usable baseline exists.
 
 Managed runtime DLL updates: identical DLLs remain untouched; changed DLLs supplied by SpiderMan2k2Fix are replaced without persistent backups. All runtime DLLs are located beside game/SpiderMan.exe. Preserve unrelated original game files. Test successful replacement, identical-file handling and failure behavior before enabling runtime updates.
+
+## Graphics target
+
+Always use a desktop-sized borderless window (planned). AspectRatio=auto uses desktop aspect; AspectRatio=4:3 centers a pillarboxed/letterboxed 4:3 scene. Preserve 4:3 HUD/menu geometry separately and avoid stretching 3D; camera projection and actual Direct3D device behavior remain to implement and validate. Existing INIs without Graphics settings use auto and 60 without being rewritten. FPSLimit valid range 1–240 is a provisional configuration bound, not a promise of supported rates. The current build computes and reports the requested geometry and timing only; no in-game graphics changes yet.

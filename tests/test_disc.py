@@ -336,7 +336,7 @@ if sys.platform=='win32':
             shutil.rmtree(existing)
         local_run('--research-extract',b,a,dest,digest,'--portable')
         assert (dest/'SpiderMan.exe').read_bytes()==fixture
-        assert ini.read_text()=='[Debug]\nLog=0\n'
+        assert ini.read_text()=='[Graphics]\nAspectRatio=auto\nFPSLimit=60\n\n[Debug]\nLog=0\n'
         receipt=(state/'installation.tsv').read_text()
         assert 'files=7\n' in receipt and 'SpiderMan.exe\t7\t'+digest in receipt
         assert (docs/'installation.txt').is_file()
@@ -745,3 +745,26 @@ if sys.platform=='win32':
         w32(opt+108,40);w32(0x240,0x1400);fixture.write_bytes(pe)
         inspect_pe(False)
     print('Read-only PE import report, named/ordinal imports and malformed bounds checks passed')
+
+
+if sys.platform=='win32':
+    import shutil
+    with tempfile.TemporaryDirectory() as folder:
+        root=pathlib.Path(folder)
+        local=root/'SpiderMan2k2Fix.exe';shutil.copyfile(exe,local)
+        ini=root/'SpiderMan2k2Fix.ini'
+        def graphics_report(config,ok=True):
+            ini.write_text(config)
+            p=subprocess.run([str(local),'--diagnose-graphics'],capture_output=True,timeout=30)
+            assert (p.returncode==0)==ok,(p.stdout,p.stderr)
+            assert ini.read_text()==config
+            return p.stdout.decode('utf-8').replace('\r\n','\n')
+        s=graphics_report('[Debug]\nLog=0\n')
+        assert 'graphics_aspect_ratio=auto\n' in s and 'graphics_fps_limit_requested=60\n' in s
+        assert 'graphics_applied_in_game=0\n' in s
+        s=graphics_report('[Graphics]\nAspectRatio=4:3\nFPSLimit=30\n')
+        assert 'graphics_aspect_ratio=4:3\n' in s and 'graphics_fps_limit_requested=30\n' in s
+        for bad in ['FPSLimit=0','FPSLimit=-1','FPSLimit=241','FPSLimit=60x','AspectRatio=stretch']:
+            graphics_report('[Graphics]\n'+bad+'\n',False)
+        assert not (root/'game').exists()
+    print('Graphics configuration defaults, validation and read-only report tests passed')

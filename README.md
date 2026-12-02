@@ -30,4 +30,17 @@ All DLLs distributed and managed by SpiderMan2k2Fix are installed directly in `g
 
 `--inspect-imports [file]` reads a PE32 x86 executable without loading or running it. By default it inspects `game/SpiderMan.exe`. The installer log records its SHA-256, known profile, static imported modules, named and ordinal imports, and Direct3D8 factory import status. Delay imports are flagged but not decoded; dynamically resolved APIs and the active renderer require separate evidence.
 
+### Graphics settings (planning and diagnostics)
+
+```ini
+[Graphics]
+AspectRatio=auto
+FPSLimit=60
+
+[Debug]
+Log=0
+```
+
+Target: fullscreen borderless, desktop aspect for `auto` or centered original `4:3`, with the HUD and menus preserving their proportions. FPSLimit is an integer from 1 to 240 (provisional accepted range). Existing INIs lacking Graphics keys keep these defaults without being rewritten. `--diagnose-graphics` reports the primary display's planned scene and HUD rectangles and target frame period without starting the game. These are configuration and geometry calculations only: actual borderless rendering, camera/HUD corrections and FPS enforcement are not implemented in the game yet. 60 FPS gameplay stability is not validated.
+
 See [roadmap](docs/ROADMAP.md).
