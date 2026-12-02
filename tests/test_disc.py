@@ -426,3 +426,29 @@ with tempfile.TemporaryDirectory() as folder:
         assert 'Unreadable image: other.iso' in log and 'ISO size is not a multiple of 2048' in log
         assert not (root/'spiderman2002').exists()
 print('Original CUE syntax and actionable discovery errors verified')
+
+
+# Distinguish each previously grouped unsupported ISO directory record condition.
+with tempfile.TemporaryDirectory() as folder:
+    root=pathlib.Path(folder)
+    image=root/'record.iso'
+    # Joliet file record follows the two 34-byte dot entries in synthetic root.
+    clean=catalog_image({'test.bin':b'x'},True)
+    rec=24*2048+68
+    for changes,reason,detail in [
+        ({1:1},'extended_attributes','extended_attribute_blocks=1'),
+        ({26:1,27:1},'interleaved','file_unit_size=1; interleave_gap_size=1'),
+        ({25:128},'multi_extent','flags=128'),
+        ({28:2,29:0,30:0,31:2},'unsupported_volume_sequence','volume_sequence_le=2; volume_sequence_be=2'),
+        ({28:1,29:0,30:0,31:2},'volume_sequence_endian_mismatch','volume_sequence_le=1; volume_sequence_be=2'),
+    ]:
+        bad=bytearray(clean)
+        for offset,value in changes.items():bad[rec+offset]=value
+        image.write_bytes(bad)
+        p=subprocess.run([str(exe),'--list-disc',str(image)],capture_output=True,timeout=10)
+        assert p.returncode!=0
+        err=p.stderr.decode('utf-8')
+        assert 'test.bin' in err and reason in err and detail in err and 'directory_lba=24; record_offset=68' in err,err
+    image.write_bytes(clean)
+    assert 'test.bin\t1' in execute('--list-disc',image)
+print('Specific ISO directory-record rejection diagnostics passed')

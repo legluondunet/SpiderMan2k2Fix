@@ -265,9 +265,35 @@ class Catalog {
                 const auto* p=b.data()+pos;
                 unsigned n=p[32], flags=p[25]; bool dir=(flags&2)!=0;
                 require(n>0 && 33+n+(n%2==0?1:0)<=size,"Invalid identifier length");
+                const unsigned record_offset=pos;
                 pos+=size;
-                require(!p[1] && !p[26] && !p[27] && !(flags&128) && dual16(p+28)==1,
-                        "Unsupported extended, interleaved or multi-extent file");
+                const unsigned seq_le=unsigned(p[28])|(unsigned(p[29])<<8);
+                const unsigned seq_be=(unsigned(p[30])<<8)|unsigned(p[31]);
+                if(p[1] || p[26] || p[27] || (flags&128) || seq_le!=1 || seq_be!=1) {
+                    const bool special=n==1 && (p[33]==0 || p[33]==1);
+                    std::string name;
+                    if(special) name=p[33]==0?".":"..";
+                    else {
+                        try {name=filename(p+33,n,v.joliet,dir);}
+                        catch(const std::exception&) {name="<invalid identifier>";}
+                    }
+                    std::string reason;
+                    if(p[1]) reason+=" extended_attributes";
+                    if(p[26] || p[27]) reason+=" interleaved";
+                    if(flags&128) reason+=" multi_extent";
+                    if(seq_le!=seq_be) reason+=" volume_sequence_endian_mismatch";
+                    else if(seq_le!=1) reason+=" unsupported_volume_sequence";
+                    throw std::runtime_error("Unsupported ISO directory record: "+prefix+name+
+                        "; reason="+reason+
+                        "; directory_lba="+std::to_string(extent+offset/2048)+
+                        "; record_offset="+std::to_string(record_offset)+
+                        "; extended_attribute_blocks="+std::to_string(p[1])+
+                        "; flags="+std::to_string(flags)+
+                        "; file_unit_size="+std::to_string(p[26])+
+                        "; interleave_gap_size="+std::to_string(p[27])+
+                        "; volume_sequence_le="+std::to_string(seq_le)+
+                        "; volume_sequence_be="+std::to_string(seq_be));
+                }
                 U e=dual32(p+2),l=dual32(p+10);
                 if(n==1 && (p[33]==0 || p[33]==1)) {
                     require(dir,"Invalid special directory entry");
