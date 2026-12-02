@@ -680,6 +680,13 @@ if sys.platform=='win32':
         runtime_run('--research-extract',a,b,game,digest,'--portable')
         a.unlink();b.unlink()
         target=game/'fix.dll'
+        before={str(p.relative_to(game)):p.read_bytes() for p in game.rglob('*') if p.is_file()}
+        result=runtime_run('--diagnose-launch',ok=False)
+        assert 'runtime_environment=Windows native\n' in result
+        assert 'optical_scan_status=' in result
+        assert 'game_process_started=1' not in result
+        assert {str(p.relative_to(game)):p.read_bytes() for p in game.rglob('*') if p.is_file()}==before
+        assert not target.exists()
         runtime_run(ok=False)
         assert not target.exists() # Unsupported fixture never starts.
         s=runtime_run('--runtime-check')

@@ -1164,6 +1164,52 @@ static int runtime_check() {
     std::cout<<"runtime_check=launcher_abi_ok\nruntime_loaded_in_game=0\n";
     return 0;
 }
+// Read-only launch environment report. Never changes media checks or mounts discs.
+static void report_launch_environment() {
+    auto ntdll=GetModuleHandleW(L"ntdll.dll");
+    const bool wine=ntdll && GetProcAddress(ntdll,"wine_get_version");
+    std::cout<<"runtime_environment="<<(wine?"Wine":"Windows native")<<"\n"
+             <<"proton_environment_hint="<<(GetEnvironmentVariableW(L"STEAM_COMPAT_DATA_PATH",nullptr,0)>0?1:0)<<"\n";
+    // Avoid system error dialogs for empty optical drives. Do not query
+    // unrelated disks, serial numbers, or disclose volume labels.
+    DWORD previous=0;
+    if(!SetThreadErrorMode(SEM_FAILCRITICALERRORS,&previous)) {
+        std::cout<<"optical_scan_status=unavailable\n";
+        return;
+    }
+    struct RestoreMode {DWORD mode;~RestoreMode(){SetThreadErrorMode(mode,nullptr);}} restore{previous};
+    const DWORD drives=GetLogicalDrives();
+    if(!drives) {
+        std::cout<<"optical_scan_status=unavailable\n";
+        return;
+    }
+    unsigned optical=0,readable=0,disc2=0,unreadable=0;
+    for(unsigned i=0;i<26;++i) {
+        if(!(drives&(1u<<i)))continue;
+        wchar_t root[]={static_cast<wchar_t>(L'A'+i),L':',L'\\',0};
+        if(GetDriveTypeW(root)!=DRIVE_CDROM)continue;
+        ++optical;
+        wchar_t volume[MAX_PATH+1]{};
+        if(!GetVolumeInformationW(root,volume,MAX_PATH+1,nullptr,nullptr,nullptr,nullptr,0)) {
+            ++unreadable;continue;
+        }
+        ++readable;
+        if(CompareStringOrdinal(volume,-1,L"STM_DISK2",-1,TRUE)==CSTR_EQUAL)++disc2;
+    }
+    std::cout<<"optical_scan_status=ok\noptical_drives="<<optical
+             <<"\noptical_readable_volumes="<<readable
+             <<"\noptical_unreadable_volumes="<<unreadable
+             <<"\noptical_cd2_label_matches="<<disc2<<"\n"
+             <<"optical_label_authentication=not_performed\n";
+}
+static int diagnose_launch() {
+    const auto root=executable_dir();
+    report_launch_environment();
+    if(verify_installation(root,true,true)!=0)return 1;
+    std::cout<<"diagnostic_result=reference_installation_ok\n"
+             <<"game_process_started=0\n";
+    return 0;
+}
 static int native_launch() {
     const auto root=executable_dir(), game=root/L"game";
     if(!occupied(game)) automatic_install();
@@ -1174,17 +1220,23 @@ static int native_launch() {
     STARTUPINFOW startup{};startup.cb=sizeof(startup);
     PROCESS_INFORMATION process{};
     std::wstring command=L"\""+exe.wstring()+L"\"";
-    std::cout<<"launch_mode=native_baseline\nruntime_loaded_in_game=0\n"<<std::flush;
-    require_detail(CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,game.c_str(),
-                                  &startup,&process)!=0,
-                   "Cannot start original game; win32_error="+std::to_string(GetLastError()));
+    std::cout<<"launch_mode=native_baseline\nruntime_loaded_in_game=0\n";
+    report_launch_environment();
+    std::cout<<std::flush;
+    auto started=GetTickCount64();
+    if(!CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,game.c_str(),&startup,&process)) {
+        const auto error=GetLastError();
+        std::cout<<"game_process_started=0\n";
+        throw std::runtime_error("Cannot start original game; win32_error="+std::to_string(error));
+    }
     CloseHandle(process.hThread);
     std::cout<<"game_process_started=1\n"<<std::flush;
     DWORD wait=WaitForSingleObject(process.hProcess,INFINITE), exit_code=0;
     const bool ok=wait==WAIT_OBJECT_0 && GetExitCodeProcess(process.hProcess,&exit_code);
     CloseHandle(process.hProcess);
     require(ok,"Cannot read original game exit status");
-    std::cout<<"game_exit_code="<<exit_code<<"\n";
+    std::cout<<"game_exit_code="<<exit_code<<"\n"
+             <<"game_elapsed_ms="<<(GetTickCount64()-started)<<"\n";
     return exit_code==0?0:1;
 }
 
@@ -1196,13 +1248,14 @@ static void identify(const fs::path& path) {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--install-only [image1 image2 new-directory]\n--verify\n--runtime-check\n(no arguments: install if absent, verify, start original game)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--runtime-check\n(no arguments: install if absent, verify, start original game)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
         else if(args.size()==4 && args[1]=="--plan-install") plan(args[2],args[3]);
 #ifdef _WIN32
         else if(args.size()==1) return logged_action("native-launch",[]{return native_launch();});
+        else if(args.size()==2 && args[1]=="--diagnose-launch") return logged_action("diagnose-launch",[]{return diagnose_launch();});
         else if(args.size()==2 && args[1]=="--runtime-check") return logged_action("runtime-check",[]{return runtime_check();});
         else if(args.size()==2 && args[1]=="--plan-install") automatic_plan();
         else if(args.size()==2 && args[1]=="--install-only") return logged_action("install-only",[]{automatic_install();return 0;});

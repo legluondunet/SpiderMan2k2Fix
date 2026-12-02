@@ -22,4 +22,8 @@ One Windows x86 launcher/installer, compatible with Wine/Proton. Game files in `
 
 All DLLs distributed and managed by SpiderMan2k2Fix are installed directly in `game/`. When a managed DLL is already identical to the bundled version, leave it untouched. Otherwise replace it with the bundled version after staging and validation, without creating any persistent backup (`.bak`, `.old`, or versioned copies). If replacement fails, report the error and do not launch with a partial runtime update. This policy does not authorize replacing unrelated original game DLLs or user files.
 
+### Read-only launch diagnostics
+
+`--diagnose-launch` writes an installer diagnostic log, reports Windows/Wine and the count of optical volumes with the expected CD2 label, and validates the reference installation without launching the game or deploying a DLL. A matching label is informational, not authentication. Ordinary launch records the same environment information, elapsed game-process time and raw game exit code; the game's original media checks are unchanged. The in-game runtime and its log remain pending.
+
 See [roadmap](docs/ROADMAP.md).
