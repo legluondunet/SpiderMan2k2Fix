@@ -236,3 +236,105 @@ int run_d3d8_probe(const graphics::Settings& settings) {
     std::cout<<"result=d3d8_probe_ok\n";
     return 0;
 }
+
+
+// Compare the game's whole-surface movie copy with an explicitly bounded
+// copy. Synthetic pixels only; no original game code or assets loaded.
+int run_d3d8_movie_copy_probe() {
+    struct Locked {INT pitch;void* bits;};
+    struct SurfaceDesc {UINT format,type,usage,pool,size,multisample,width,height;};
+    static_assert(sizeof(Locked)==8 && sizeof(SurfaceDesc)==32,"D3D8 x86 surface ABI");
+    using GetBackBuffer=HRESULT (WINAPI*)(void*,UINT,UINT,void**);
+    using CreateTexture=HRESULT (WINAPI*)(void*,UINT,UINT,UINT,DWORD,UINT,UINT,void**);
+    using GetSurface=HRESULT (WINAPI*)(void*,UINT,void**);
+    using GetDesc=HRESULT (WINAPI*)(void*,SurfaceDesc*);
+    using Lock=HRESULT (WINAPI*)(void*,Locked*,const RECT*,DWORD);
+    using Unlock=HRESULT (WINAPI*)(void*);
+    using CopyRects=HRESULT (WINAPI*)(void*,void*,const RECT*,UINT,void*,const POINT*);
+    constexpr UINT X8R8G8B8=22, SystemMem=2;
+    constexpr UINT movie_w=640,movie_h=427,texture_w=1024,texture_h=512;
+    constexpr DWORD expected=0x00d06020, padding=0x002050d0;
+    auto report=[](const char* label,HRESULT hr) {
+        std::cout<<label<<"=0x"<<std::hex<<static_cast<unsigned long>(hr)<<std::dec<<"\n";
+    };
+    Module dll;dll.value=LoadLibraryExW(L"d3d8.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if(!dll.value)throw std::runtime_error("System Direct3D8 unavailable");
+    auto factory=reinterpret_cast<Factory>(GetProcAddress(dll.value,"Direct3DCreate8"));
+    if(!factory)throw std::runtime_error("Direct3DCreate8 unavailable");
+    Com api;api.value=factory(Sdk8);
+    if(!api.value)throw std::runtime_error("Direct3DCreate8 failed");
+    WNDCLASSW cls{};cls.lpfnWndProc=DefWindowProcW;cls.hInstance=GetModuleHandleW(nullptr);
+    cls.lpszClassName=L"SpiderMan2k2FixMovieCopyProbe";
+    if(!RegisterClassW(&cls))throw std::runtime_error("Cannot register movie probe window");
+    Window window;window.value=CreateWindowExW(0,cls.lpszClassName,L"D3D8 movie transfer test",
+        WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,660,520,nullptr,nullptr,cls.hInstance,nullptr);
+    if(!window.value)throw std::runtime_error("Cannot create movie probe window");
+    ShowWindow(window.value,SW_SHOW);
+    std::cout<<"movie_copy_probe=synthetic_systemmem_texture\n"
+             <<"game_process_started=0\nmovie_source=1024x512\nmovie_content=640x427\n";
+    for(unsigned width:{640u,1024u}) {
+        const unsigned height=width==640?480:768;
+        Present8 pp{};pp.width=width;pp.height=height;pp.format=X8R8G8B8;
+        pp.count=1;pp.swap=1;pp.window=window.value;pp.windowed=TRUE;pp.flags=1; // lockable backbuffer
+        Com device;
+        std::cout<<"movie_test_backbuffer="<<width<<"x"<<height<<"\n";
+        hr_check(method<CreateDevice>(api.value,15)(api.value,0,Hal,window.value,SoftwareVertex,&pp,&device.value),"movie_create_device");
+        Com backbuffer,texture,surface;
+        hr_check(method<GetBackBuffer>(device.value,16)(device.value,0,0,&backbuffer.value),"movie_get_backbuffer");
+        SurfaceDesc desc{};
+        hr_check(method<GetDesc>(backbuffer.value,8)(backbuffer.value,&desc),"movie_backbuffer_desc");
+        std::cout<<"movie_actual_backbuffer="<<desc.width<<"x"<<desc.height
+                 <<"\nmovie_actual_format="<<desc.format<<"\n";
+        if(desc.width!=width || desc.height!=height || desc.format!=X8R8G8B8)
+            throw std::runtime_error("Unexpected backbuffer dimensions or format");
+        hr_check(method<CreateTexture>(device.value,20)(device.value,texture_w,texture_h,1,0,X8R8G8B8,SystemMem,&texture.value),"movie_create_texture");
+        hr_check(method<GetSurface>(texture.value,15)(texture.value,0,&surface.value),"movie_get_surface");
+        Locked lr{};
+        hr_check(method<Lock>(surface.value,9)(surface.value,&lr,nullptr,0x800),"movie_source_lock");
+        if(!lr.bits||lr.pitch<static_cast<int>(texture_w*4)) {
+            method<Unlock>(surface.value,10)(surface.value);
+            throw std::runtime_error("Invalid source pitch");
+        }
+        for(unsigned y=0;y<texture_h;++y) {
+            auto* row=reinterpret_cast<DWORD*>(static_cast<unsigned char*>(lr.bits)+size_t(y)*lr.pitch);
+            for(unsigned x=0;x<texture_w;++x)row[x]=(x<movie_w&&y<movie_h)?expected:padding;
+        }
+        hr_check(method<Unlock>(surface.value,10)(surface.value),"movie_source_unlock");
+        for(bool bounded:{false,true}) {
+            if(!messages())throw std::runtime_error("Movie probe cancelled");
+            std::cout<<"movie_copy_mode="<<(bounded?"bounded":"whole_surface")<<"\n";
+            hr_check(method<Clear>(device.value,36)(device.value,0,nullptr,ClearTarget,0xff000000,1.0f,0),"movie_clear");
+            const RECT source{0,0,movie_w,movie_h};const POINT dest{0,0};
+            const auto copy=method<CopyRects>(device.value,28)(device.value,surface.value,bounded?&source:nullptr,
+                  bounded?1u:0u,backbuffer.value,bounded?&dest:nullptr);
+            report("movie_copy_hresult",copy);
+            Locked read{};
+            const auto read_hr=method<Lock>(backbuffer.value,9)(backbuffer.value,&read,nullptr,0x10);
+            report("movie_readback_hresult",read_hr);
+            if(SUCCEEDED(read_hr)) {
+                if(!read.bits||read.pitch<static_cast<int>(width*4)) {
+                    method<Unlock>(backbuffer.value,10)(backbuffer.value);
+                    throw std::runtime_error("Invalid readback pitch");
+                }
+                unsigned content=0,pad=0,black=0,other=0;
+                for(unsigned y=0;y<height;++y) {
+                    const auto* row=reinterpret_cast<const DWORD*>(static_cast<const unsigned char*>(read.bits)+size_t(y)*read.pitch);
+                    for(unsigned x=0;x<width;++x) {
+                        auto v=row[x]&0xffffffu;
+                        if(v==expected)++content;
+                        else if(v==padding)++pad;
+                        else if(!v)++black;
+                        else ++other;
+                    }
+                }
+                hr_check(method<Unlock>(backbuffer.value,10)(backbuffer.value),"movie_readback_unlock");
+                std::cout<<"movie_content_pixels="<<content<<"\nmovie_padding_pixels="<<pad
+                         <<"\nmovie_black_pixels="<<black<<"\nmovie_other_pixels="<<other<<"\n";
+            }
+            report("movie_present_hresult",method<Present>(device.value,15)(device.value,nullptr,nullptr,nullptr,nullptr));
+            std::cout<<std::flush;
+        }
+    }
+    std::cout<<"movie_copy_probe_result=completed\n";
+    return 0;
+}
