@@ -1,0 +1,154 @@
+// Movie-specific Direct3D8 drawing API. Called through the normal PE import
+// on the locally derived HD test image; no initialization in DllMain.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include "movie_quad.h"
+#include <algorithm>
+#include <cstring>
+#include <fstream>
+#include <stdexcept>
+namespace {
+template<class F> F method(void* p,unsigned i) {
+    return reinterpret_cast<F>((*static_cast<void***>(p))[i]);
+}
+using Release=ULONG (WINAPI*)(void*);
+using DescFn=HRESULT (WINAPI*)(void*,void*);
+using LockFn=HRESULT (WINAPI*)(void*,void*,const RECT*,DWORD);
+using UnlockFn=HRESULT (WINAPI*)(void*);
+using CreateTexture=HRESULT (WINAPI*)(void*,UINT,UINT,UINT,DWORD,UINT,UINT,void**);
+using GetSurface=HRESULT (WINAPI*)(void*,UINT,void**);
+using Upload=HRESULT (WINAPI*)(void*,void*,void*);
+using Copy=HRESULT (WINAPI*)(void*,void*,const RECT*,UINT,void*,const POINT*);
+using Scene=HRESULT (WINAPI*)(void*);
+using State=HRESULT (WINAPI*)(void*,DWORD,DWORD);
+using Texture=HRESULT (WINAPI*)(void*,DWORD,void*);
+using Stage=HRESULT (WINAPI*)(void*,DWORD,DWORD,DWORD);
+using Shader=HRESULT (WINAPI*)(void*,DWORD);
+using Token=HRESULT (WINAPI*)(void*,DWORD);
+using CreateBlock=HRESULT (WINAPI*)(void*,DWORD,DWORD*);
+using Target=HRESULT (WINAPI*)(void*,void**);
+using View=HRESULT (WINAPI*)(void*,const void*);
+using Clear=HRESULT (WINAPI*)(void*,DWORD,const void*,DWORD,DWORD,float,DWORD);
+using Draw=HRESULT (WINAPI*)(void*,UINT,UINT,const void*,UINT);
+struct Desc {UINT format,type,usage,pool,size,multisample,width,height;};
+struct Locked {INT pitch;void* bits;};
+struct Viewport {DWORD x,y,width,height;float minz,maxz;};
+static_assert(sizeof(Desc)==32&&sizeof(Locked)==8&&sizeof(Viewport)==24);
+struct Failure {const char* operation;HRESULT result;};
+void check(HRESULT h,const char* op){if(FAILED(h))throw Failure{op,h};}
+struct Com {void* p=nullptr;~Com(){if(p)method<Release>(p,2)(p);}};
+struct SurfaceLock {
+    void* p;Locked data{};bool locked=false;
+    SurfaceLock(void* s,const RECT* r,DWORD flags):p(s) {
+        check(method<LockFn>(p,9)(p,&data,r,flags),"lock");locked=true;
+    }
+    void close(){if(locked){locked=false;check(method<UnlockFn>(p,10)(p),"unlock");}}
+    ~SurfaceLock(){if(locked)method<UnlockFn>(p,10)(p);}
+};
+struct Block {
+    void* d;DWORD token=0;bool active=false;
+    explicit Block(void* device):d(device){
+        check(method<CreateBlock>(d,57)(d,1,&token),"capture_all_states");active=true;
+    }
+    void close(){
+        if(!active)return;
+        auto a=method<Token>(d,54)(d,token);
+        auto b=method<Token>(d,56)(d,token);active=false;
+        check(a,"restore_all_states");check(b,"delete_state_block");
+    }
+    ~Block(){if(active){method<Token>(d,54)(d,token);method<Token>(d,56)(d,token);}}
+};
+struct SceneScope {
+    void* d;bool active=false;
+    explicit SceneScope(void* device):d(device){check(method<Scene>(d,34)(d),"begin_scene");active=true;}
+    void close(){if(active){active=false;check(method<Scene>(d,35)(d),"end_scene");}}
+    ~SceneScope(){if(active)method<Scene>(d,35)(d);}
+};
+// One diagnostic line on first call and on result/dimension transitions.
+// Explicit HD experiment only; normal launches do not import this function.
+void note(const char* operation,HRESULT hr,const Desc& src,const Desc& dst,int w,int h,int y) noexcept {
+    static bool first=true;static const char* previous=nullptr;
+    static UINT lastw=0,lasth=0;static int lastmw=0,lastmh=0;static HRESULT lastHr=0;
+    if(!first&&previous==operation&&lastw==dst.width&&lasth==dst.height&&lastmw==w&&lastmh==h&&lastHr==hr)return;
+    try{
+        std::ofstream out("../state/movie-scale-test.log",first?std::ios::trunc:std::ios::app);
+        out<<"operation="<<operation<<" hr=0x"<<std::hex<<static_cast<unsigned long>(hr)<<std::dec
+           <<" source="<<src.width<<"x"<<src.height<<" format="<<src.format
+           <<" backbuffer="<<dst.width<<"x"<<dst.height<<" movie="<<w<<"x"<<h<<" source_y="<<y<<"\n";
+    }catch(...){}
+    first=false;previous=operation;lastw=dst.width;lasth=dst.height;lastmw=w;lastmh=h;lastHr=hr;
+}
+void draw_scaled(void* d,void* src,void* dst,const Desc& s,const Desc& b,int w,int h,int y) {
+    // Only the format already observed in Wine is enabled for this first
+    // game test. Other formats retain the previously validated bounded copy.
+    if(s.format!=22||b.format!=22||s.pool!=2||b.width>2048||b.height>2048||
+       w<=0||h<=0||w>640||h>480||y<0||unsigned(w)>s.width||
+       unsigned(y)>s.height||unsigned(h)>s.height-unsigned(y))
+        throw Failure{"unsupported_movie_format_or_dimensions",E_INVALIDARG};
+    Com rt;
+    check(method<Target>(d,32)(d,&rt.p),"get_render_target");
+    if(rt.p!=dst)throw Failure{"unexpected_render_target",E_FAIL};
+    constexpr unsigned tw=1024,th=512;
+    Com staging,gpu,surface;
+    check(method<CreateTexture>(d,20)(d,tw,th,1,0,22,2,&staging.p),"create_staging");
+    check(method<CreateTexture>(d,20)(d,tw,th,1,0,22,0,&gpu.p),"create_gpu_texture");
+    check(method<GetSurface>(staging.p,15)(staging.p,0,&surface.p),"get_staging_surface");
+    {
+        const RECT region{0,y,w,y+h};
+        SurfaceLock from(src,&region,0x10),to(surface.p,nullptr,0);
+        if(!from.data.bits||!to.data.bits||from.data.pitch<w*4||to.data.pitch<int(tw*4))
+            throw Failure{"invalid_pitch",E_FAIL};
+        auto* base=static_cast<unsigned char*>(to.data.bits);
+        for(unsigned row=0;row<th;++row)std::memset(base+size_t(row)*to.data.pitch,0,tw*4);
+        for(int row=0;row<h;++row) {
+            auto* in=static_cast<const unsigned char*>(from.data.bits)+size_t(row)*from.data.pitch;
+            auto* out=base+size_t(row+1)*to.data.pitch;
+            std::memcpy(out+4,in,size_t(w)*4);
+            std::memcpy(out,out+4,4);
+            std::memcpy(out+size_t(w+1)*4,out+size_t(w)*4,4);
+        }
+        std::memcpy(base,base+to.data.pitch,size_t(w+2)*4);
+        std::memcpy(base+size_t(h+1)*to.data.pitch,base+size_t(h)*to.data.pitch,size_t(w+2)*4);
+        to.close();from.close();
+    }
+    check(method<Upload>(d,29)(d,staging.p,gpu.p),"upload_texture");
+    const auto layout=movie_layout::fit(b.width,b.height,w,h);
+    const auto vertices=movie_quad::make(layout.content,w,h,tw,th);
+    Block saved(d);
+    SceneScope scene(d);
+    const Viewport viewport{0,0,b.width,b.height,0,1};
+    check(method<View>(d,40)(d,&viewport),"set_viewport");
+    for(auto p:std::array<std::array<DWORD,2>,12>{{{7,0},{14,0},{15,0},{22,1},{27,0},{28,0},
+         {52,0},{136,0},{137,0},{152,0},{168,15},{171,1}}})
+        check(method<State>(d,50)(d,p[0],p[1]),"render_state");
+    check(method<Shader>(d,76)(d,0x104),"set_fvf");
+    check(method<Shader>(d,88)(d,0),"set_pixel_shader");
+    check(method<Texture>(d,61)(d,0,gpu.p),"bind_movie_texture");
+    for(auto p:std::array<std::array<DWORD,2>,11>{{{1,2},{2,2},{4,2},{5,2},{11,0},{13,3},
+         {14,3},{16,2},{17,2},{18,0},{24,0}}})
+        check(method<Stage>(d,63)(d,0,p[0],p[1]),"texture_state");
+    check(method<Stage>(d,63)(d,1,1,1),"disable_stage_1");
+    check(method<Clear>(d,36)(d,0,nullptr,1,0xff000000,1.f,0),"clear_video_canvas");
+    check(method<Draw>(d,72)(d,5,2,vertices.data(),sizeof(movie_quad::Vertex)),"draw_movie");
+    scene.close();saved.close();
+}
+}
+extern "C" HRESULT __cdecl SpiderMan2k2FixDrawMovie(void* d,void* src,void* dst,int w,int h,int y) {
+    if(!d||!src||!dst)return E_POINTER;
+    Desc s{},b{};
+    if(FAILED(method<DescFn>(src,8)(src,&s))||FAILED(method<DescFn>(dst,8)(dst,&b)))return E_FAIL;
+    if(b.width!=640||b.height!=480) {
+        try {
+            draw_scaled(d,src,dst,s,b,w,h,y);
+            note("scaled",S_OK,s,b,w,h,y);return S_OK;
+        }catch(const Failure& e){note(e.operation,e.result,s,b,w,h,y);}
+        catch(...){note("scale_exception",E_FAIL,s,b,w,h,y);}
+    }
+    // Preserve the bounded-copy correction if the new path is unavailable.
+    RECT r{0,0,static_cast<LONG>((std::min)(s.width,b.width)),static_cast<LONG>((std::min)(s.height,b.height))};
+    const auto result=method<Copy>(d,28)(d,src,&r,1,dst,nullptr);
+    // Do not alternate failure/success lines for every fallback frame.
+    if(b.width==640&&b.height==480)note("bounded_original",result,s,b,w,h,y);
+    return result;
+}

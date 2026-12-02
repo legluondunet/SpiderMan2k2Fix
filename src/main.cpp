@@ -28,6 +28,7 @@
 #include "patch13.h"
 #include "movie_fix.h"
 #include "hd_test.h"
+#include "movie_scale_patch.h"
 #endif
 #include <memory>
 #include <functional>
@@ -1260,7 +1261,7 @@ static void runtime_abi_check(const fs::path& dll) {
     require_detail(module!=nullptr,"Cannot load bundled fix.dll; win32_error="+std::to_string(GetLastError()));
     using Abi=unsigned (__cdecl*)();
     auto abi=reinterpret_cast<Abi>(GetProcAddress(module,"SpiderMan2k2FixRuntimeAbi"));
-    const bool valid=abi && abi()==1;
+    const bool valid=abi && abi()==1 && GetProcAddress(module,"SpiderMan2k2FixDrawMovie");
     auto plan_fn=reinterpret_cast<graphics::PlanFn>(GetProcAddress(module,"SpiderMan2k2FixPlanPresentation"));
     graphics::PlanV1 actual{};
     bool graphics_ok=false;
@@ -1580,7 +1581,11 @@ public:
         movie_fix::apply(image);
         require(bytes_sha(image)==movie_fix::output_sha,"Movie test output SHA-256 mismatch");
         hd_=hd.has_value();
-        if(hd)hd_test::apply(image,*hd);
+        if(hd) {
+            hd_test::apply(image,*hd);
+            movie_scale_patch::apply(image);
+            std::cout<<"movie_scale_import_requested=1\n";
+        }
         digest_=bytes_sha(image);
         auto target=original.parent_path()/(hd_?L"SpiderMan.hd-test.exe":L"SpiderMan.movie-test.exe");
         require(!occupied(target),"Movie test file already exists; no files replaced");
@@ -1637,7 +1642,8 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
     command+=L" -w";
     SetProcessDPIAware();
     std::cout<<"launch_mode="<<(mode==NativeMode::windowed?"native_windowed":"native_borderless")
-        <<"\nruntime_loaded_in_game=0\n"
+        <<"\nruntime_import_requested="<<(hd?1:0)<<"\n"
+        <<"runtime_loaded_in_game="<<(hd?"not_observed":"0")<<"\n"
         <<"game_native_windowed_argument=1\ngraphics_aspect_applied=0\ngraphics_fps_cap_applied=0\n";
     report_launch_environment();
     std::cout<<std::flush;

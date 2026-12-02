@@ -1,5 +1,6 @@
 #include "movie_fix.h"
 #include "hd_test.h"
+#include "movie_scale_patch.h"
 int main() {
     using namespace movie_fix;
     static_assert(enabled(Policy::automatic,true));
@@ -31,5 +32,22 @@ int main() {
     std::copy(h.begin(),h.end(),baseline.begin()+hd_test::height_at+1);
     if(hd!=baseline)return 10;
     try{hd_test::apply(hd,{1280,720});return 11;}catch(const std::runtime_error&){}
+    using namespace movie_scale_patch;
+    std::vector<unsigned char> pe(image_size,0);
+    put32(pe,0x3c,0x128);put32(pe,0x1a8,0x14a9000);put32(pe,0x1ac,0x104);
+    put32(pe,0x200,0x14a9734);put32(pe,0x204,0x630);put32(pe,0x2a0,0x2030);
+    put32(pe,0x2a4,0x14a9000);put32(pe,0x2a8,0x3000);put32(pe,0x2ac,old_import);
+    std::fill_n(pe.begin()+old_import,240,0x33);
+    std::copy(movie_fix::replacement.begin(),movie_fix::replacement.end(),pe.begin()+movie_fix::offset);
+    auto malformed=pe;malformed[extra]=1;
+    auto unchanged=malformed;
+    try{movie_scale_patch::apply(malformed);return 12;}catch(const std::runtime_error&){}
+    if(malformed!=unchanged)return 13;
+    movie_scale_patch::apply(pe);
+    if(get32(pe,0x1a8)!=extra_rva||get32(pe,extra+256)!=extra_rva+0x120||
+       get32(pe,extra+0x120)!=extra_rva+0x140)return 14;
+    if(!std::equal(pe.begin()+old_import,pe.begin()+old_import+240,pe.begin()+extra))return 15;
+    if(!std::equal(stub.begin(),stub.end(),pe.begin()+movie_fix::offset))return 16;
+    try{movie_scale_patch::apply(pe);return 17;}catch(const std::runtime_error&){}
     return 0;
 }
