@@ -17,3 +17,5 @@
 ## Acceptance policy
 
 Reproduce bugs before changing behavior. Validate changes on authenticated binaries. Do not claim compatibility or imported content until tested. No release before a usable baseline exists.
+
+Managed runtime DLL updates: identical DLLs remain untouched; changed DLLs supplied by SpiderMan2k2Fix are replaced without persistent backups. All runtime DLLs are located beside game/SpiderMan.exe. Preserve unrelated original game files. Test successful replacement, identical-file handling and failure behavior before enabling runtime updates.
