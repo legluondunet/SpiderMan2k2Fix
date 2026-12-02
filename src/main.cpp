@@ -327,8 +327,27 @@ class Catalog {
                     continue;
                 }
                 auto path=prefix+filename(p+33,n,v.joliet,dir);
-                require_detail(e<=v.blocks && (l+2047)/2048<=v.blocks-e,
-                    "File extent outside volume: "+path+" extent="+std::to_string(e)+" bytes="+std::to_string(l)+" volume_blocks="+std::to_string(v.blocks));
+                const U sectors=(l+2047)/2048;
+                const bool within_volume=e<=v.blocks && sectors<=v.blocks-e;
+                if(!within_volume) {
+                    // A legacy Joliet image with zero sequence metadata may
+                    // understate its volume size. Never extend the data track,
+                    // relax directory bounds, or interpret audio as MODE1 data.
+                    const bool local_raw_file=!dir && l>0 && e>=16 &&
+                        v.joliet && v.single_volume && zero_sequence_records>0 &&
+                        disc.l.stride==2352 && e<disc.l.count && sectors<=disc.l.count-e;
+                    require_detail(local_raw_file,
+                        "File extent outside volume: "+path+" extent="+std::to_string(e)+
+                        " bytes="+std::to_string(l)+" volume_blocks="+std::to_string(v.blocks)+
+                        " data_sectors="+std::to_string(disc.l.count));
+                    // Validate every sector in the portion outside the declared
+                    // volume before treating the catalog as usable. All sectors
+                    // are checked again during hashing/extraction.
+                    for(U sector=std::max(e,v.blocks);sector<e+sectors;++sector)
+                        disc.read(sector);
+                    ++extended_file_extents;
+                    extended_end=std::max(extended_end,e+sectors);
+                }
                 require(path.size()<=4096 && entries.size()<100000,"Catalog limit exceeded");
                 require_detail(paths.insert(upper(path)).second,"Duplicate case-insensitive path: "+path);
                 entries.push_back({path,e,l,dir});
@@ -338,12 +357,13 @@ class Catalog {
     }
 public:
     std::vector<Entry> entries;
-    U zero_sequence_records=0;
+    U zero_sequence_records=0,extended_file_extents=0,extended_end=0;
     explicit Catalog(Disc& d):disc(d),v(volume(d)) {walk(v.extent,v.length,"",0);}
 };
 static void list_disc(const fs::path& path) {
     Disc disc(path); Catalog c(disc);
     if(c.zero_sequence_records) std::cerr<<"Joliet compatibility: zero_volume_sequence_records="<<c.zero_sequence_records<<"\n";
+    if(c.extended_file_extents) std::cerr<<"Joliet compatibility: extended_file_extents="<<c.extended_file_extents<<" extended_end="<<c.extended_end<<" data_sectors="<<disc.l.count<<"\n";
     for(const auto& e:c.entries) if(!e.directory) std::cout<<e.path<<"\t"<<e.length<<"\n";
 }
 using Files=std::map<std::string,Entry>;
@@ -392,6 +412,8 @@ struct MergePlan {
         Catalog ca(a),cb(b);
         if(ca.zero_sequence_records || cb.zero_sequence_records)
             std::cout<<"zero_volume_sequence_records="<<ca.zero_sequence_records+cb.zero_sequence_records<<"\n";
+        if(ca.extended_file_extents || cb.extended_file_extents)
+            std::cout<<"extended_file_extents="<<ca.extended_file_extents+cb.extended_file_extents<<"\n";
         x=setup_files(ca);y=setup_files(cb);
         ra=role(x);rb=role(y);
         require((ra==1 && rb==2)||(ra==2 && rb==1),"Expected one candidate PC CD1 and one candidate PC CD2");
@@ -875,7 +897,8 @@ static bool report_image(const fs::path& path,std::ostream& out) {
            <<"\nprimary_volume_sequence="<<v.primary_seq<<"\nselected_volume_set_size="<<v.joliet_set
            <<"\nselected_volume_sequence="<<v.joliet_seq<<"\nlocal_volume_metadata_compatible="<<v.single_volume<<"\n";
         Catalog catalog(disc);
-        out<<"zero_volume_sequence_records="<<catalog.zero_sequence_records<<"\n";
+        out<<"zero_volume_sequence_records="<<catalog.zero_sequence_records<<"\n"
+           <<"extended_file_extents="<<catalog.extended_file_extents<<"\nextended_end="<<catalog.extended_end<<"\n";
         auto setup=setup_files(catalog);
         int cd=role(setup);
         out<<"candidate_cd="<<(cd?std::to_string(cd):"unknown")<<"\n";

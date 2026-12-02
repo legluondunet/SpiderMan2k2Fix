@@ -532,3 +532,53 @@ with tempfile.TemporaryDirectory() as folder:
     (root/'bad.iso').write_bytes(bad)
     execute('--list-disc',root/'bad.iso',ok=False)
 print('Legacy zero descriptor and two-disc Joliet catalog checks passed')
+
+
+# Understated volume sizes on legacy raw Joliet images: only local file
+# extents with valid MODE1 sectors beyond the declared volume are tolerated.
+with tempfile.TemporaryDirectory() as folder:
+    root=pathlib.Path(folder)
+    payload=b'x'*18000
+    image=bytearray(catalog_image({'test.bin':payload},True))
+    # File begins at 25, extends beyond declared block 30, but fits raw track.
+    for sec in (16,17):
+        image[sec*2048+80:sec*2048+88]=dual(30,4)
+    for pos in (24*2048,24*2048+34,24*2048+68):
+        image[pos+28:pos+32]=bytes(4)
+    cue=root/'stm.cue';binfile=root/'stm.bin'
+    cue.write_text('FILE "stm.bin" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n')
+    binfile.write_bytes(raw(image))
+    p=subprocess.run([str(exe),'--list-disc',str(cue)],capture_output=True,timeout=10)
+    assert p.returncode==0 and b'test.bin\t18000' in p.stdout and b'extended_file_extents=1' in p.stderr,(p.stdout,p.stderr)
+    # Ordinary cooked ISO still enforces the declared volume boundary.
+    (root/'cooked.iso').write_bytes(image)
+    execute('--list-disc',root/'cooked.iso',ok=False)
+    # No tolerance for missing data sectors, even with zero sequence fields.
+    binfile.write_bytes(raw(image[:-2048]))
+    execute('--list-disc',cue,ok=False)
+    # Raw audio or invalid MODE1 headers in the overrun are rejected.
+    damaged=bytearray(raw(image))
+    damaged[31*2352:32*2352]=bytes(2352)
+    binfile.write_bytes(damaged)
+    execute('--list-disc',cue,ok=False)
+    # The CUE's audio boundary is authoritative even when bytes follow it.
+    binfile.write_bytes(raw(image)+bytes(2352*151))
+    cue.write_text('FILE "stm.bin" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n TRACK 02 AUDIO\n INDEX 01 00:00:32\n')
+    execute('--list-disc',cue,ok=False)
+    # A normal Joliet image without zero metadata must not get this exception.
+    strict=bytearray(image)
+    for pos in (24*2048,24*2048+34,24*2048+68):
+        strict[pos+28:pos+32]=dual(1,2)
+    binfile.write_bytes(raw(strict))
+    cue.write_text('FILE "stm.bin" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n')
+    execute('--list-disc',cue,ok=False)
+    # Directory extents outside the declared volume still fail.
+    bad=bytearray(catalog_image({'sub/test.bin':b'x'},True))
+    for pos in (24*2048,24*2048+34,24*2048+68):
+        bad[pos+28:pos+32]=bytes(4)
+    bad[24*2048+68+2:24*2048+68+10]=dual(31,4)
+    for sec in (16,17):
+        bad[sec*2048+80:sec*2048+88]=dual(30,4)
+    binfile.write_bytes(raw(bad))
+    execute('--list-disc',cue,ok=False)
+print('Legacy Joliet raw extent boundary and MODE1 validation checks passed')
