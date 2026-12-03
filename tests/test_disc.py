@@ -361,16 +361,20 @@ if sys.platform=='win32':
         two={'Setup/Data/SpiderMan.exe':fixture,'Setup/Data/movies/one.bik':b'film',
              'Setup/Data/animatic/two.bik':b'anim'}
         a.write_bytes(catalog_image(one,True));b.write_bytes(catalog_image(two,True))
-        log=root/'SpiderMan2k2Fix_installer.log'
+        installer_log=root/'SpiderMan2k2Fix_installer.log'
+        log=root/'SpiderMan2k2Fix.log'
         def run(*args,ok=True):
             p=subprocess.run([str(local),*map(str,args)],capture_output=True,timeout=30)
             assert (p.returncode==0)==ok,(args,p.returncode,p.stdout,p.stderr)
             return p.stdout.decode('utf-8').replace('\r\n','\n')
         run('--install-only',ok=False)
-        assert 'exit_code=1' in log.read_text()
+        assert 'exit_code=1' in installer_log.read_text()
+        assert not log.exists()
         run('--research-extract',a,b,dest,digest,'--portable')
         a.unlink();b.unlink()
+        installer_before=installer_log.read_bytes()
         s=run('--verify')
+        assert installer_log.read_bytes()==installer_before
         assert 'verified_files=6\n' in s and 'mutable_presence_only=1\n' in s
         assert 'reference_inventory_match=0\n' in s
         assert 'action=verify' in log.read_text() and 'action=install-only' not in log.read_text()
@@ -687,7 +691,15 @@ if sys.platform=='win32':
         assert 'game_process_started=1' not in result
         assert {str(p.relative_to(game)):p.read_bytes() for p in game.rglob('*') if p.is_file()}==before
         assert not target.exists()
+        runtime_log=root/'SpiderMan2k2Fix.log'
+        diagnostic_before=runtime_log.read_bytes()
         runtime_run(ok=False)
+        assert runtime_log.read_bytes()==diagnostic_before # Log=0
+        ini=root/'SpiderMan2k2Fix.ini'
+        ini.write_text(ini.read_text().replace('Log=0','Log=1'))
+        runtime_run(ok=False)
+        assert 'action=native-launch' in runtime_log.read_text()
+        ini.write_text(ini.read_text().replace('Log=1','Log=0'))
         for option in ('--launch-windowed','--launch-borderless','--launch-movie-fix','--launch-original','--launch-hd'):
             report=runtime_run(option,ok=False)
             assert 'game_process_started=1' not in report
@@ -699,8 +711,14 @@ if sys.platform=='win32':
         assert 'runtime_graphics_plan_abi=ok\n' in s
         payload=target.read_bytes();assert payload[:2]==b'MZ'
         stamp=target.stat().st_mtime_ns
+        installer_log=root/'SpiderMan2k2Fix_installer.log'
+        install_before=installer_log.read_bytes()
+        assert 'action=update-runtime' in installer_log.read_text()
+        assert 'action=runtime-check' in runtime_log.read_text()
+        assert 'action=update-runtime' not in runtime_log.read_text()
         assert 'runtime_dll=unchanged\n' in runtime_run('--runtime-check')
         assert target.stat().st_mtime_ns==stamp
+        assert installer_log.read_bytes()==install_before
         target.write_bytes(b'old DLL')
         assert 'runtime_dll=installed_or_updated\n' in runtime_run('--runtime-check')
         assert target.read_bytes()==payload
