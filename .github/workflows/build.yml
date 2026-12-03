@@ -1,5 +1,5 @@
 name: SpiderMan2k2Fix build
-run-name: Build x86 for ${{ inputs.target || 'Windows and Linux (Wine)' }}
+run-name: Build Windows x86
 
 on:
   push:
@@ -10,16 +10,6 @@ on:
       - 'CMakeLists.txt'
       - '.github/workflows/build.yml'
   workflow_dispatch:
-    inputs:
-      target:
-        description: Test platform (same Windows x86 executable)
-        type: choice
-        required: true
-        default: Windows and Linux (Wine)
-        options:
-          - Windows and Linux (Wine)
-          - Windows
-          - Linux (Wine)
 
 permissions:
   contents: read
