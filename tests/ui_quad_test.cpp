@@ -44,5 +44,17 @@ int main() {
     if(capture_bin(1.e20f)!=8192||capture_bin(-1.e20f)!=-8192||
        capture_bin(std::numeric_limits<float>::quiet_NaN())!=0)return 18;
     Bounds bb{};if(!bounds(q,bb)||capture_key(q,bb,true)==capture_key(q,bb,false))return 19;
+    // Real 1920x1080 Wine trace: outline must remain attached to its
+    // untransformed matte panel, while an ordinary inside frame maps.
+    for(auto& v:q){v.z=.000329175f;v.rhw=329175.f;}
+    q[0].x=q[2].x=-288;q[1].x=q[3].x=-286;
+    q[0].y=q[1].y=-432;q[2].y=q[3].y=216;
+    if(!bounds(q,bb)||!overscan_matte_outline(q,bb,1920,1080)||map(q,out,1920,1080))return 20;
+    q[0].x=q[2].x=-288;q[1].x=q[3].x=2208;
+    q[0].y=q[1].y=214;q[2].y=q[3].y=216;
+    if(!bounds(q,bb)||!overscan_matte_outline(q,bb,1920,1080)||map(q,out,1920,1080))return 21;
+    q[0].x=q[2].x=96;q[1].x=q[3].x=98;
+    q[0].y=q[1].y=60;q[2].y=q[3].y=1020;
+    if(!bounds(q,bb)||overscan_matte_outline(q,bb,1920,1080)||!map(q,out,1920,1080))return 22;
     return 0;
 }

@@ -19,7 +19,16 @@ using GetShader=HRESULT (WINAPI*)(void*,DWORD*);
 struct Viewport {DWORD x,y,width,height;float minz,maxz;};
 using GetView=HRESULT (WINAPI*)(void*,Viewport*);
 static_assert(sizeof(Viewport)==24);
-bool ui_enabled=true;
+// Keep 2D and cached native widget matrices in the same coordinate
+// system for the entire child lifetime. Read policy lazily, outside DllMain.
+bool ui_enabled() noexcept {
+    static const bool enabled=[] {
+        wchar_t value[16]{};
+        const auto n=GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_UI_MODE",value,16);
+        return !(n==8&&std::wcscmp(value,L"original")==0);
+    }();
+    return enabled;
+}
 int widget_width=0,widget_height=0;
 void log_line(const std::string& line,bool capture=false) noexcept {
     static unsigned regular_lines=0,capture_lines=0;
@@ -63,7 +72,7 @@ struct Snapshot {
         if(key.sample(focused,(GetAsyncKeyState(VK_F7)&0x8000)!=0,now)&&number<4) {
             finish();++number;quads.reset();other.reset();until=now+750;
             log_line("hud_capture=begin id="+std::to_string(number)+
-                " tick_ms="+std::to_string(now)+" ui_enabled="+(ui_enabled?"1":"0")+"\n",true);
+                " tick_ms="+std::to_string(now)+" ui_enabled="+(ui_enabled()?"1":"0")+"\n",true);
         }
     }
     bool active(ULONGLONG now) const {return until&&now<until;}
@@ -96,21 +105,17 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
     const void* chosen=vertices;
     ui_quad::Quad corrected{};
     try {
-        bool& enabled=ui_enabled;
+        const bool enabled=ui_enabled();
         static bool first=true;
-        static ui_quad::ToggleKey key;
         static ULONGLONG next_sample=0;
         static unsigned samples=0;
         DWORD pid=0;GetWindowThreadProcessId(GetForegroundWindow(),&pid);
         const bool focused=pid==GetCurrentProcessId();
-        const bool down=(GetAsyncKeyState(VK_F8)&0x8000)!=0;
         const auto now=GetTickCount64();
         snapshot.poll(focused,now);
-        const bool toggle=key.sample(focused,down,now);
-        if(toggle) {
-            enabled=!enabled;
-            log_line(std::string("ui_quad_test=toggle enabled=")+(enabled?"1":"0")+" tick_ms="+std::to_string(now)+"\n");
-        }
+        // F8 no longer changes the session policy: native menu models
+        // may keep their transform cached until the next menu construction.
+        constexpr bool toggle=false;
         DWORD fvf=0;
         Viewport v{};
         if(SUCCEEDED(method<GetShader>(d,77)(d,&fvf))&&fvf==0x144&&
@@ -166,7 +171,7 @@ extern "C" void __cdecl SpiderMan2k2FixWidgetTransform(const void* widget,const 
     std::memcpy(copy.data()+0x158,bytes+0x158,8);
     float x=0,y=0,ox=0,oy=0;
     std::memcpy(&x,copy.data()+0x3c,4);std::memcpy(&y,copy.data()+0x40,4);
-    const bool mapped=ui_enabled&&ui_quad::map_anchor(x,y,widget_width,widget_height,ox,oy);
+    const bool mapped=ui_enabled()&&ui_quad::map_anchor(x,y,widget_width,widget_height,ox,oy);
     if(mapped) {
         std::memcpy(copy.data()+0x3c,&ox,4);std::memcpy(copy.data()+0x40,&oy,4);
     }
@@ -176,7 +181,7 @@ extern "C" void __cdecl SpiderMan2k2FixWidgetTransform(const void* widget,const 
     if(samples<24&&(samples==0||x!=last_x||y!=last_y||mapped!=last_mapped)) {
         try {
             std::ostringstream line;
-            line<<"ui_widget_transform=sample enabled="<<ui_enabled<<" mapped="<<mapped
+            line<<"ui_widget_transform=sample enabled="<<ui_enabled()<<" mapped="<<mapped
                 <<" viewport="<<widget_width<<"x"<<widget_height
                 <<" original_anchor="<<x<<","<<y<<" output_anchor="<<(mapped?ox:x)<<","<<(mapped?oy:y)<<"\n";
             log_line(line.str());++samples;last_x=x;last_y=y;last_mapped=mapped;

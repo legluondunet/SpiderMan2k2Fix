@@ -76,6 +76,14 @@ int main() {
     auto saved=invalid;
     try{ui_quad_patch::apply(invalid);return 23;}catch(const std::runtime_error&){}
     if(invalid!=saved)return 24;
+    // The audio+movie image already uses a larger writable .idata span.
+    // UI imports must coexist without touching the independent audio flag.
+    auto audio_ui=pe;
+    put32(audio_ui,0x2a0,0x2400);
+    audio_ui[0x509300]=0x5a;
+    ui_quad_patch::apply(audio_ui);
+    if(get32(audio_ui,0x2a0)!=0x2400||audio_ui[0x509300]!=0x5a||
+       get32(audio_ui,extra+0x128)!=extra_rva+0x1a0)return 33;
     auto bad_other=pe;bad_other[ui_quad_patch::other_call]^=1;
     auto bad_saved=bad_other;
     try{ui_quad_patch::apply(bad_other);return 26;}catch(const std::runtime_error&){}

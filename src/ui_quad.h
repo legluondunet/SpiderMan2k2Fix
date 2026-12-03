@@ -80,6 +80,23 @@ inline bool map_anchor(float x,float y,int w,int h,float& ox,float& oy) {
     ox=(c.x+x*c.w)/w;oy=(c.y+y*c.h)/h;
     return true;
 }
+// The menu matte is drawn with oversized solid panels and separate
+// thin outline quads. Build 61 Wine capture shows the panels kept native
+// while their outlines were remapped, exposing unintended vertical lines.
+// Preserve only the observed overscan outline family, not ordinary frames.
+inline bool overscan_matte_outline(const Quad& q,const Bounds& b,int w,int h) {
+    for(const auto& v:q)
+        if(std::fabs(v.z-.000329175f)>.0000001f||
+           std::fabs(v.rhw-329175.f)>100.f)return false;
+    const auto near=[](float a,float target){return std::fabs(a-target)<=3.f;};
+    const float l=-.15f*w,r=1.15f*w;
+    const bool horizontal=b.b-b.t<=3.f&&near(b.l,l)&&near(b.r,r)&&
+        (near(b.b,.2f*h)||near(b.t,.8f*h)||near(b.t,-.4f*h)||near(b.b,1.4f*h));
+    const bool vertical=b.r-b.l<=3.f&&(near(b.l,l)||near(b.r,r))&&
+        ((near(b.t,-.4f*h)&&near(b.b,.2f*h))||
+         (near(b.t,.8f*h)&&near(b.b,1.4f*h)));
+    return horizontal||vertical;
+}
 // Candidate experiment only; ownership of this draw path must be
 // confirmed by visual A/B testing. Preserve full-frame effects and
 // edge-attached horizontal cinematic bands.
@@ -88,7 +105,7 @@ inline bool map(const Quad& in,Quad& out,int w,int h) {
     const auto canvas=graphics::fit_4_3(w,h);
     if(canvas.w==w&&canvas.h==h)return false;
     Bounds b{};
-    if(!bounds(in,b)||protected_projection_candidate(in))return false;
+    if(!bounds(in,b)||protected_projection_candidate(in)||overscan_matte_outline(in,b,w,h))return false;
     if(b.l < -float(w)||b.r > 2.f*w||b.t < -float(h)||b.b > 2.f*h)return false;
     const bool across=b.l<=.02f*w&&b.r>=.98f*w;
     if(across&&((b.t<=.02f*h&&b.b>=.98f*h)||
