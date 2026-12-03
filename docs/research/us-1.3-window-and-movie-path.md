@@ -94,3 +94,7 @@ Maintainer supplied logs for fd8a222. Five distinct movie dimensions (640x432, 6
 ## Visual confirmation
 
 Maintainer explicitly confirmed that videos are now centered and enlarged correctly in 4:3 with fd8a222. Together with the preceding runtime logs this validates the reported scaling defect on Wine at 1920x1080. Broader performance, native Windows and other display sizes remain unvalidated. Next investigate menu music loss after focus transitions (#4) without modifying the video path. First compare ordinary launch and HD launch; collect a short timestamped DirectSound trace around a single focus loss/return. Do not infer the music mechanism or restart playback without evidence.
+
+## Runtime journal integration
+
+The HD movie transition logger no longer creates `state/movie-scale-test.log`. The launcher stages an empty private trace beside the launcher, sets its path only for the launched HD process, restores its environment immediately after CreateProcess, and merges the bounded trace into the current runtime journal after child exit. The DLL opens only an existing trace file, refuses directories/reparse points, and caps successful writes at 512 transitions. The launcher owns the published SpiderMan2k2Fix.log, with no simultaneous writers. Existing legacy logs are left intact. No changes to movie rendering, audio behavior or default launch; real Wine HD validation pending. Explicit HD launch diagnostics still generate a runtime journal with Debug.Log=0.

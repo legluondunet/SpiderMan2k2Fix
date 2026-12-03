@@ -7,7 +7,8 @@
 #include "movie_scene.h"
 #include <algorithm>
 #include <cstring>
-#include <fstream>
+#include <sstream>
+#include <string>
 #include <stdexcept>
 namespace {
 template<class F> F method(void* p,unsigned i) {
@@ -79,19 +80,40 @@ struct SceneScope {
     void close(){if(active){active=false;check(method<Scene>(d,35)(d),"end_scene");}}
     ~SceneScope(){if(active)method<Scene>(d,35)(d);}
 };
-// One diagnostic line on first call and on result/dimension transitions.
-// Explicit HD experiment only; normal launches do not import this function.
+// Explicit HD test only. The launcher creates an empty private spool and
+// supplies its path in the child environment. Never open the public journal
+// or create a persistent side log inside the game.
 void note(const char* operation,HRESULT hr,const Desc& src,const Desc& dst,int w,int h,int y) noexcept {
     static bool first=true;static const char* previous=nullptr;
     static UINT lastw=0,lasth=0;static int lastmw=0,lastmh=0;static HRESULT lastHr=0;
+    static unsigned lines=0;
+    if(lines>=512)return;
     if(!first&&previous==operation&&lastw==dst.width&&lasth==dst.height&&lastmw==w&&lastmh==h&&lastHr==hr)return;
-    try{
-        std::ofstream out("../state/movie-scale-test.log",first?std::ios::trunc:std::ios::app);
-        out<<"operation="<<operation<<" hr=0x"<<std::hex<<static_cast<unsigned long>(hr)<<std::dec
-           <<" source="<<src.width<<"x"<<src.height<<" format="<<src.format
-           <<" backbuffer="<<dst.width<<"x"<<dst.height<<" movie="<<w<<"x"<<h<<" source_y="<<y<<"\n";
-    }catch(...){}
-    first=false;previous=operation;lastw=dst.width;lasth=dst.height;lastmw=w;lastmh=h;lastHr=hr;
+    try {
+        const wchar_t* key=L"SPIDERMAN2K2FIX_MOVIE_TRACE";
+        const DWORD length=GetEnvironmentVariableW(key,nullptr,0);
+        if(!length||length>32768)return;
+        std::wstring path(length,L'\0');
+        const DWORD written=GetEnvironmentVariableW(key,path.data(),length);
+        if(!written||written>=length)return;
+        path.resize(written);
+        std::ostringstream line;
+        line<<"operation="<<operation<<" hr=0x"<<std::hex<<static_cast<unsigned long>(hr)<<std::dec
+            <<" source="<<src.width<<"x"<<src.height<<" format="<<src.format
+            <<" backbuffer="<<dst.width<<"x"<<dst.height<<" movie="<<w<<"x"<<h<<" source_y="<<y<<"\n";
+        const auto bytes=line.str();
+        HANDLE file=CreateFileW(path.c_str(),FILE_APPEND_DATA,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+        if(file==INVALID_HANDLE_VALUE)return;
+        BY_HANDLE_FILE_INFORMATION info{};
+        DWORD count=0;
+        const bool ok=GetFileInformationByHandle(file,&info)&&
+            !(info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))&&
+            WriteFile(file,bytes.data(),static_cast<DWORD>(bytes.size()),&count,nullptr)&&count==bytes.size();
+        CloseHandle(file);
+        if(!ok)return;
+    }catch(...){return;}
+    ++lines;first=false;previous=operation;lastw=dst.width;lasth=dst.height;lastmw=w;lastmh=h;lastHr=hr;
 }
 movie_scene::Ownership draw_scaled(void* d,void* src,void* dst,const Desc& s,const Desc& b,int w,int h,int y) {
     // Only the format already observed in Wine is enabled for this first
