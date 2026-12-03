@@ -1,3 +1,10 @@
+#include "graphics_settings.h"
+#include <array>
+#include <cmath>
+// Reproduce the legacy Win32 header macro which broke the DLL build.
+#ifndef near
+#define near
+#endif
 #include "ui_quad.h"
 #include <limits>
 #include <cmath>
