@@ -1905,7 +1905,7 @@ public:
             movie_scale_patch::apply(image,audio_);
             if(ui_test) {
                 ui_quad_patch::apply(image);
-                std::cout<<"ui_quad_test_requested=1\nui_quad_test_initial=on\nui_quad_test_toggle=F8\n";
+                std::cout<<"ui_quad_test_requested=1\nui_quad_test_initial=on\nui_quad_test_toggle=F8\nui_widget_anchor_test_requested=1\n";
             }
             if(audio_)std::cout<<"audio_focus_hd_combined=1\n";
             std::cout<<"movie_scale_import_requested=1\n";

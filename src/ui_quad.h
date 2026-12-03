@@ -45,6 +45,15 @@ public:
         return fire;
     }
 };
+// Normalize the same centered canvas map used for 2D vertices.
+inline bool map_anchor(float x,float y,int w,int h,float& ox,float& oy) {
+    if(!std::isfinite(x)||!std::isfinite(y)||x<0||x>1||y<0||y>1||
+       w<4||h<3||w>2048||h>2048)return false;
+    const auto c=graphics::fit_4_3(w,h);
+    if(c.w==w&&c.h==h)return false;
+    ox=(c.x+x*c.w)/w;oy=(c.y+y*c.h)/h;
+    return true;
+}
 // Candidate experiment only; ownership of this draw path must be
 // confirmed by visual A/B testing. Preserve full-frame effects and
 // edge-attached horizontal cinematic bands.

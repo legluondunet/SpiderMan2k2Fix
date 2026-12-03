@@ -68,13 +68,17 @@ int main() {
     try{movie_scale_patch::apply(pe);return 17;}catch(const std::runtime_error&){}
     std::copy(ui_quad_patch::original.begin(),ui_quad_patch::original.end(),pe.begin()+ui_quad_patch::call_at);
     std::fill_n(pe.begin()+ui_quad_patch::cave,ui_quad_patch::thunk.size(),0xcc);
+    std::copy(ui_quad_patch::widget_original.begin(),ui_quad_patch::widget_original.end(),pe.begin()+ui_quad_patch::widget_call);
+    std::fill_n(pe.begin()+ui_quad_patch::widget_cave,ui_quad_patch::widget_thunk.size(),0xcc);
     auto invalid=pe;invalid[ui_quad_patch::call_at]^=1;
     auto saved=invalid;
     try{ui_quad_patch::apply(invalid);return 23;}catch(const std::runtime_error&){}
     if(invalid!=saved)return 24;
     ui_quad_patch::apply(pe);
     if(get32(pe,extra+0x120)!=extra_rva+0x140||get32(pe,extra+0x124)!=extra_rva+0x180||
-       get32(pe,extra+0x128)!=0||get32(pe,extra+240)!=extra_rva+0x170||
+       get32(pe,extra+0x128)!=extra_rva+0x1a0||get32(pe,extra+0x12c)!=0||
+       get32(pe,extra+0x178)!=extra_rva+0x1a0||get32(pe,extra+240)!=extra_rva+0x170||
+       !std::equal(ui_quad_patch::widget_thunk.begin(),ui_quad_patch::widget_thunk.end(),pe.begin()+ui_quad_patch::widget_cave)||
        !std::equal(ui_quad_patch::thunk.begin(),ui_quad_patch::thunk.end(),pe.begin()+ui_quad_patch::cave))return 25;
     return 0;
 }

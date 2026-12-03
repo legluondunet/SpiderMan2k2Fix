@@ -33,5 +33,9 @@ int main() {
        key.sample(true,false,401)||key.sample(true,true,410))return 11;
     if(key.sample(true,false,500)||key.sample(true,false,620)||
        !key.sample(true,true,621))return 12;
+    float x=0,y=0;
+    if(!map_anchor(.7f,.5f,1920,1200,x,y)||std::fabs(x-2.f/3)>.00001f||y!=.5f)return 13;
+    if(map_anchor(.7f,.5f,1600,1200,x,y)||map_anchor(-1,.5f,1920,1200,x,y))return 14;
+    if(!map_anchor(.7f,.5f,1920,1080,x,y)||std::fabs(x-.65f)>.00001f)return 15;
     return 0;
 }

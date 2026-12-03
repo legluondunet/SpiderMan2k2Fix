@@ -5,6 +5,8 @@
 #include <windows.h>
 #include "ui_quad.h"
 #include <cstring>
+#include <cwchar>
+#include <array>
 #include <sstream>
 #include <string>
 
@@ -17,6 +19,8 @@ using GetShader=HRESULT (WINAPI*)(void*,DWORD*);
 struct Viewport {DWORD x,y,width,height;float minz,maxz;};
 using GetView=HRESULT (WINAPI*)(void*,Viewport*);
 static_assert(sizeof(Viewport)==24);
+bool ui_enabled=true;
+int widget_width=0,widget_height=0;
 void log_line(const std::string& line) noexcept {
     static unsigned lines=0;
     if(lines>=128)return;
@@ -49,7 +53,8 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
     const void* chosen=vertices;
     ui_quad::Quad corrected{};
     try {
-        static bool enabled=true,first=true;
+        bool& enabled=ui_enabled;
+        static bool first=true;
         static ui_quad::ToggleKey key;
         static ULONGLONG next_sample=0;
         static unsigned samples=0;
@@ -67,6 +72,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
         if(SUCCEEDED(method<GetShader>(d,77)(d,&fvf))&&fvf==0x144&&
            SUCCEEDED(method<GetView>(d,41)(d,&v))&&v.x==0&&v.y==0&&
            v.width<=2048&&v.height<=2048) {
+            widget_width=int(v.width);widget_height=int(v.height);
             ui_quad::Quad in{};
             std::memcpy(in.data(),vertices,sizeof(in));
             ui_quad::Bounds bounds{};
@@ -87,4 +93,37 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
         }
     }catch(...) {chosen=vertices;}
     return draw(d,primitive,count,chosen,stride);
+}
+
+// The original widget transform at RVA 0x3c0720 reads only normalized x/y
+// (+0x3c/+0x40) and two depth fields (+0x158/+0x15c) from its first argument.
+// It never writes to the widget. Supply a private aligned copy of precisely
+// those inputs; keep the original orientation matrix and destination intact.
+extern "C" void __cdecl SpiderMan2k2FixWidgetTransform(const void* widget,const void* rotation,void* output) {
+    using Transform=void (__cdecl*)(const void*,const void*,void*);
+    const auto image=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    const auto original=reinterpret_cast<Transform>(image+0x3c0720);
+    if(!widget||!rotation||!output) {original(widget,rotation,output);return;}
+    const auto* bytes=static_cast<const unsigned char*>(widget);
+    alignas(4) std::array<unsigned char,0x160> copy{};
+    std::memcpy(copy.data()+0x3c,bytes+0x3c,8);
+    std::memcpy(copy.data()+0x158,bytes+0x158,8);
+    float x=0,y=0,ox=0,oy=0;
+    std::memcpy(&x,copy.data()+0x3c,4);std::memcpy(&y,copy.data()+0x40,4);
+    const bool mapped=ui_enabled&&ui_quad::map_anchor(x,y,widget_width,widget_height,ox,oy);
+    if(mapped) {
+        std::memcpy(copy.data()+0x3c,&ox,4);std::memcpy(copy.data()+0x40,&oy,4);
+    }
+    original(mapped?static_cast<const void*>(copy.data()):widget,rotation,output);
+    // Separate bounded first observations, plus samples when anchor/mode changes.
+    static unsigned samples=0;static float last_x=-10,last_y=-10;static bool last_mapped=false;
+    if(samples<24&&(samples==0||x!=last_x||y!=last_y||mapped!=last_mapped)) {
+        try {
+            std::ostringstream line;
+            line<<"ui_widget_transform=sample enabled="<<ui_enabled<<" mapped="<<mapped
+                <<" viewport="<<widget_width<<"x"<<widget_height
+                <<" original_anchor="<<x<<","<<y<<" output_anchor="<<(mapped?ox:x)<<","<<(mapped?oy:y)<<"\n";
+            log_line(line.str());++samples;last_x=x;last_y=y;last_mapped=mapped;
+        }catch(...) {}
+    }
 }
