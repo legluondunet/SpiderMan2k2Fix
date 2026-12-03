@@ -1,0 +1,36 @@
+name: D3D8 CopyRects standalone probe
+run-name: Build standalone D3D8CopyRectsProbe x86
+on:
+  push:
+    paths:
+      - 'tools/D3D8CopyRectsProbe/**'
+      - '.github/workflows/d3d8-copy-probe.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: copy-probe-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S tools/D3D8CopyRectsProbe -B probe-build -A Win32
+      - name: Build
+        run: cmake --build probe-build --config Release
+      - name: Test command-line interface
+        run: ctest --test-dir probe-build -C Release --output-on-failure
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path package
+          Copy-Item probe-build/Release/D3D8CopyRectsProbe.exe package/
+          Copy-Item tools/D3D8CopyRectsProbe/D3D8CopyRectsProbe.cpp,tools/D3D8CopyRectsProbe/CMakeLists.txt,tools/D3D8CopyRectsProbe/README.md package/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: D3D8CopyRectsProbe-win32
+          path: package/
+          if-no-files-found: error
+          retention-days: 1
