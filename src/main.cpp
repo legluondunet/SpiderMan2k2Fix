@@ -26,6 +26,7 @@
 #include <mmdeviceapi.h>
 #include <audiopolicy.h>
 #include <endpointvolume.h>
+#include <mmsystem.h>
 #include "runtime_payload.h"
 #include "graphics_settings.h"
 #include "graphics_plan.h"
@@ -1432,6 +1433,68 @@ static int diagnose_launch() {
              <<"game_process_started=0\n";
     return 0;
 }
+// Read-only media diagnosis. Do not mount, eject, play audio, modify
+// CD state, or decide whether the original game's authentication passes.
+static int diagnose_media() {
+    const auto root=executable_dir(),game=root/L"game";
+    std::cout<<"media_probe_schema=1\ngame_process_started=0\n";
+    if(verify_installation(root,true,true)!=0)return 1;
+    auto local=[&](const char* label,const fs::path& path) {
+        const bool present=regular_file(path);
+        std::cout<<label<<"_present="<<present<<"\n";
+        if(present)std::cout<<label<<"_bytes="<<fs::file_size(path)<<"\n";
+    };
+    local("local_texture_dat",game/L"texture.dat");
+    local("local_dna_movie",game/L"movies"/L"DNA.bik");
+    report_launch_environment();
+    struct Module {
+        HMODULE h=LoadLibraryExW(L"winmm.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+        ~Module(){if(h)FreeLibrary(h);}
+    } module;
+    using Send=MCIERROR (WINAPI*)(MCIDEVICEID,UINT,DWORD_PTR,DWORD_PTR);
+    auto send=module.h?reinterpret_cast<Send>(GetProcAddress(module.h,"mciSendCommandW")):nullptr;
+    if(!send){std::cout<<"media_mci=unavailable\n";return 0;}
+    DWORD previous=0;
+    if(!SetThreadErrorMode(SEM_FAILCRITICALERRORS,&previous)) {
+        std::cout<<"media_mci=error_mode_unavailable\n";return 0;
+    }
+    struct RestoreMode {DWORD mode;~RestoreMode(){SetThreadErrorMode(mode,nullptr);}} restore{previous};
+    const DWORD drives=GetLogicalDrives();
+    unsigned optical=0,opened=0,queried=0;
+    for(unsigned i=0;i<26;++i) {
+        if(!(drives&(1u<<i)))continue;
+        wchar_t drive[]={static_cast<wchar_t>(L'A'+i),L':',L'\\',0};
+        if(GetDriveTypeW(drive)!=DRIVE_CDROM)continue;
+        ++optical;
+        // Query media descriptors only; not the expected disc signature.
+        drive[2]=0;
+        MCI_OPEN_PARMSW open{};
+        open.lpstrDeviceType=MAKEINTRESOURCEW(MCI_DEVTYPE_CD_AUDIO);
+        open.lpstrElementName=drive;
+        const auto open_error=send(0,MCI_OPEN,
+            MCI_OPEN_TYPE|MCI_OPEN_TYPE_ID|MCI_OPEN_ELEMENT|MCI_OPEN_SHAREABLE|MCI_WAIT,
+            reinterpret_cast<DWORD_PTR>(&open));
+        std::cout<<"media_optical_index="<<optical<<" mci_open_error="<<open_error;
+        if(!open_error) {
+            ++opened;
+            MCI_STATUS_PARMS status{};
+            status.dwItem=MCI_STATUS_NUMBER_OF_TRACKS;
+            auto error=send(open.wDeviceID,MCI_STATUS,MCI_STATUS_ITEM|MCI_WAIT,
+                reinterpret_cast<DWORD_PTR>(&status));
+            std::cout<<" mci_track_query_error="<<error;
+            if(!error){++queried;std::cout<<" track_count="<<status.dwReturn;}
+            MCI_GENERIC_PARMS close{};
+            auto close_error=send(open.wDeviceID,MCI_CLOSE,MCI_WAIT,reinterpret_cast<DWORD_PTR>(&close));
+            std::cout<<" mci_close_error="<<close_error;
+        }
+        std::cout<<"\n";
+    }
+    std::cout<<"media_mci_optical="<<optical<<"\nmedia_mci_opened="<<opened
+             <<"\nmedia_mci_track_queries="<<queried
+             <<"\nmedia_authentication=not_tested\nmedia_probe_result=completed\n";
+    return 0;
+}
+
 // The reference original executable recognizes -w. This is a separate,
 // opt-in experiment using its own windowed mode and ordinary window-manager
 // APIs. No DLL injection, process-memory access, elevation or display-mode change.
@@ -2328,7 +2391,7 @@ static bool runtime_log_enabled() {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--probe-controller-hotplug\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--probe-controller-hotplug\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
@@ -2351,6 +2414,7 @@ static int run(const std::vector<fs::path>& args) {
         else if(args.size()==2 && args[1]=="--launch-hd") return logged_action("launch-hd",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true);});
         else if(args.size()==2 && args[1]=="--launch-original") return logged_action("launch-original",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::disabled);});
         else if(args.size()==2 && args[1]=="--launch-borderless") return logged_action("launch-borderless",[]{return native_launch(NativeMode::borderless);},false,runtime_log_enabled());
+        else if(args.size()==2 && args[1]=="--diagnose-media") return logged_action("diagnose-media",[]{return diagnose_media();});
         else if(args.size()==2 && args[1]=="--diagnose-launch") return logged_action("diagnose-launch",[]{return diagnose_launch();});
         else if(args.size()==2 && args[1]=="--runtime-check") return logged_action("runtime-check",[]{return runtime_check();});
         else if(args.size()==2 && args[1]=="--plan-install") automatic_plan();
