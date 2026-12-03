@@ -1433,6 +1433,47 @@ static int diagnose_launch() {
              <<"game_process_started=0\n";
     return 0;
 }
+// Compare original CD2 movie/animatic assets with their extracted copies.
+// This is an offline content audit, not a trace of in-game file accesses.
+static int audit_cd2_resources(const fs::path& image) {
+    const auto game=executable_dir()/L"game";
+    safe_directory(game);
+    Disc disc(image); Catalog catalog(disc);
+    const auto files=setup_files(catalog);
+    require(role(files)==2,"Expected a candidate PC CD2 image");
+    std::cout<<"cd2_resource_audit_schema=1\ngame_process_started=0\n"
+             <<"runtime_file_access_observed=0\nmedia_authentication=not_tested\n";
+    U movies=0,animatics=0,matched=0,errors=0,bytes=0;
+    for(const auto& item:files) {
+        const auto& key=item.first;
+        const auto& entry=item.second;
+        if(key.size()<5 || key.substr(key.size()-4)!=".BIK")continue;
+        if(key.compare(0,7,"MOVIES/")==0)++movies;
+        else if(key.compare(0,9,"ANIMATIC/")==0)++animatics;
+        else continue;
+        bytes+=entry.length;
+        try {
+            const auto relative=receipt_path(entry.path);
+            auto dir=game;
+            for(const auto& part:relative.parent_path()){dir/=part;safe_directory(dir);}
+            const auto local=game/relative;
+            require(regular_file(local),"Missing or unsafe local resource");
+            require(fs::file_size(local)==entry.length,"Resource size mismatch");
+            require(file_sha(local)==disc_sha(disc,entry),"Resource content mismatch");
+            ++matched;
+            std::cout<<"cd2_resource_match="<<field(entry.path)<<"\t"<<entry.length<<"\n";
+        } catch(const std::exception& e) {
+            ++errors;
+            std::cout<<"cd2_resource_error="<<field(entry.path)<<"\t"
+                     <<(dynamic_cast<const fs::filesystem_error*>(&e)?"filesystem operation failed":field(e.what()))<<"\n";
+        }
+    }
+    std::cout<<"cd2_movie_files="<<movies<<"\ncd2_animatic_files="<<animatics
+             <<"\ncd2_resource_bytes="<<bytes<<"\ncd2_resource_matches="<<matched
+             <<"\ncd2_resource_errors="<<errors
+             <<"\ncd2_resource_audit_result="<<(errors?"failed":"all_compared_resources_match")<<"\n";
+    return errors?1:0;
+}
 // Read-only media diagnosis. Do not mount, eject, play audio, modify
 // CD state, or decide whether the original game's authentication passes.
 static int diagnose_media() {
@@ -2391,7 +2432,7 @@ static bool runtime_log_enabled() {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--probe-controller-hotplug\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--audit-cd2-resources [image]\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--probe-controller-hotplug\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
@@ -2414,6 +2455,8 @@ static int run(const std::vector<fs::path>& args) {
         else if(args.size()==2 && args[1]=="--launch-hd") return logged_action("launch-hd",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true);});
         else if(args.size()==2 && args[1]=="--launch-original") return logged_action("launch-original",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::disabled);});
         else if(args.size()==2 && args[1]=="--launch-borderless") return logged_action("launch-borderless",[]{return native_launch(NativeMode::borderless);},false,runtime_log_enabled());
+        else if((args.size()==2 || args.size()==3) && args[1]=="--audit-cd2-resources")
+            return logged_action("audit-cd2-resources",[&]{return audit_cd2_resources(args.size()==3?args[2]:discover_pair(executable_dir()).second);});
         else if(args.size()==2 && args[1]=="--diagnose-media") return logged_action("diagnose-media",[]{return diagnose_media();});
         else if(args.size()==2 && args[1]=="--diagnose-launch") return logged_action("diagnose-launch",[]{return diagnose_launch();});
         else if(args.size()==2 && args[1]=="--runtime-check") return logged_action("runtime-check",[]{return runtime_check();});

@@ -682,6 +682,21 @@ if sys.platform=='win32':
             assert (p.returncode==0)==ok,(args,p.stdout,p.stderr)
             return p.stdout.decode('utf-8').replace('\r\n','\n')
         runtime_run('--research-extract',a,b,game,digest,'--portable')
+        audit=runtime_run('--audit-cd2-resources',b)
+        assert 'cd2_movie_files=1\n' in audit and 'cd2_animatic_files=1\n' in audit
+        assert 'cd2_resource_matches=2\n' in audit and 'cd2_resource_errors=0\n' in audit
+        assert 'runtime_file_access_observed=0\n' in audit and 'game_process_started=0\n' in audit
+        assert 'cd2_resource_matches=2\n' in runtime_run('--audit-cd2-resources')
+        runtime_run('--audit-cd2-resources',a,ok=False)
+        movie=game/'movies'/'one.bik'
+        movie.write_bytes(b'fail')
+        audit=runtime_run('--audit-cd2-resources',b,ok=False)
+        assert 'Resource content mismatch' in audit and 'cd2_resource_errors=1\n' in audit
+        movie.unlink()
+        audit=runtime_run('--audit-cd2-resources',b,ok=False)
+        assert 'Missing or unsafe local resource' in audit and 'cd2_resource_errors=1\n' in audit
+        movie.write_bytes(b'film')
+        assert 'cd2_resource_matches=2\n' in runtime_run('--audit-cd2-resources',b)
         a.unlink();b.unlink()
         target=game/'fix.dll'
         before={str(p.relative_to(game)):p.read_bytes() for p in game.rglob('*') if p.is_file()}

@@ -34,6 +34,10 @@ All DLLs distributed and managed by SpiderMan2k2Fix are installed directly in `g
 
 `--diagnose-launch` writes an installer diagnostic log, reports Windows/Wine and the count of optical volumes with the expected CD2 label, and validates the reference installation without launching the game or deploying a DLL. A matching label is informational, not authentication. Ordinary launch records the same environment information, elapsed game-process time and raw game exit code; the game's original media checks are unchanged. The in-game runtime and its log remain pending.
 
+### CD2 resource audit
+
+`--audit-cd2-resources [image]` compares every BIK file in the supplied candidate CD2's Setup/Data/movies and Setup/Data/animatic folders against its local copy in game/, checking size and SHA-256. With no argument, use the existing automatic disc-pair discovery. The command does not start the game, mount media, alter resources or validate the original media check. It logs to SpiderMan2k2Fix.log regardless of Debug.Log. This audit establishes local resource equality only, not whether the engine uses those files during play. Runtime file-access tracing is a separate task.
+
 ### Static executable analysis
 
 `--inspect-imports [file]` reads a PE32 x86 executable without loading or running it. By default it inspects `game/SpiderMan.exe`. The installer log records its SHA-256, known profile, static imported modules, named and ordinal imports, and Direct3D8 factory import status. Delay imports are flagged but not decoded; dynamically resolved APIs and the active renderer require separate evidence.
