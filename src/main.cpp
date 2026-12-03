@@ -1905,7 +1905,7 @@ public:
             movie_scale_patch::apply(image,audio_);
             if(ui_test) {
                 ui_quad_patch::apply(image);
-                std::cout<<"ui_quad_test_requested=1\nui_quad_test_initial=off\nui_quad_test_toggle=F8\n";
+                std::cout<<"ui_quad_test_requested=1\nui_quad_test_initial=on\nui_quad_test_toggle=F8\n";
             }
             if(audio_)std::cout<<"audio_focus_hd_combined=1\n";
             std::cout<<"movie_scale_import_requested=1\n";
@@ -1945,11 +1945,11 @@ public:
 // Pass a private per-launch trace destination only to the HD child.
 // No shared runtime log is opened by the DLL while the launcher owns it.
 class ChildTraceEnvironment {
-    static constexpr wchar_t key[]=L"SPIDERMAN2K2FIX_MOVIE_TRACE";
+    const wchar_t* key;
     std::wstring previous;
     bool had_previous=false,changed=false;
 public:
-    explicit ChildTraceEnvironment(const fs::path& path) {
+    ChildTraceEnvironment(const wchar_t* variable,const wchar_t* value):key(variable) {
         SetLastError(ERROR_SUCCESS);
         const DWORD length=GetEnvironmentVariableW(key,nullptr,0);
         had_previous=length!=0 || GetLastError()!=ERROR_ENVVAR_NOT_FOUND;
@@ -1959,7 +1959,7 @@ public:
             require(written<length,"Cannot read movie trace environment");
             previous.resize(written);
         }
-        changed=SetEnvironmentVariableW(key,path.c_str())!=0;
+        changed=SetEnvironmentVariableW(key,value)!=0;
         require(changed,"Cannot set movie trace environment");
     }
     ChildTraceEnvironment(const ChildTraceEnvironment&)=delete;
@@ -2098,8 +2098,13 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
     BOOL created=FALSE;
     DWORD create_error=0;
     {
-        std::optional<ChildTraceEnvironment> env;
-        if(hd)env.emplace(trace_file);
+        std::optional<ChildTraceEnvironment> env,aspect_env;
+        if(hd) {
+            env.emplace(L"SPIDERMAN2K2FIX_MOVIE_TRACE",trace_file.c_str());
+            const bool automatic=settings.aspect==graphics::Aspect::automatic;
+            aspect_env.emplace(L"SPIDERMAN2K2FIX_MOVIE_ASPECT",automatic?L"auto":L"4:3");
+            std::cout<<"movie_aspect_requested="<<(automatic?"auto":"4:3")<<"\n";
+        }
         created=CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,game.c_str(),&startup,&process);
         if(!created)create_error=GetLastError();
     }

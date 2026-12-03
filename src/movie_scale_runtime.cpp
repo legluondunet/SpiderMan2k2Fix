@@ -7,6 +7,7 @@
 #include "movie_scene.h"
 #include <algorithm>
 #include <cstring>
+#include <cwchar>
 #include <sstream>
 #include <string>
 #include <stdexcept>
@@ -80,6 +81,16 @@ struct SceneScope {
     void close(){if(active){active=false;check(method<Scene>(d,35)(d),"end_scene");}}
     ~SceneScope(){if(active)method<Scene>(d,35)(d);}
 };
+// The launcher passes the selected aspect policy to this child only.
+graphics::Aspect movie_aspect() noexcept {
+    static const auto mode=[] {
+        wchar_t value[8]{};
+        const DWORD n=GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_MOVIE_ASPECT",value,8);
+        return n==4&&std::wcscmp(value,L"auto")==0
+            ?graphics::Aspect::automatic:graphics::Aspect::classic;
+    }();
+    return mode;
+}
 // Explicit HD test only. The launcher creates an empty private spool and
 // supplies its path in the child environment. Never open the public journal
 // or create a persistent side log inside the game.
@@ -100,7 +111,14 @@ void note(const char* operation,HRESULT hr,const Desc& src,const Desc& dst,int w
         std::ostringstream line;
         line<<"operation="<<operation<<" hr=0x"<<std::hex<<static_cast<unsigned long>(hr)<<std::dec
             <<" source="<<src.width<<"x"<<src.height<<" format="<<src.format
-            <<" backbuffer="<<dst.width<<"x"<<dst.height<<" movie="<<w<<"x"<<h<<" source_y="<<y<<"\n";
+            <<" backbuffer="<<dst.width<<"x"<<dst.height<<" movie="<<w<<"x"<<h<<" source_y="<<y
+            <<" movie_aspect="<<(movie_aspect()==graphics::Aspect::automatic?"auto":"4:3");
+        if(dst.width&&dst.height&&w>0&&w<=640&&h>0&&h<=480) {
+            const auto layout=movie_layout::fit(dst.width,dst.height,w,h,movie_aspect());
+            line<<" destination="<<layout.content.x<<","<<layout.content.y<<","
+                <<layout.content.w<<","<<layout.content.h;
+        }
+        line<<"\n";
         const auto bytes=line.str();
         HANDLE file=CreateFileW(path.c_str(),FILE_APPEND_DATA,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
             FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
@@ -149,7 +167,7 @@ movie_scene::Ownership draw_scaled(void* d,void* src,void* dst,const Desc& s,con
         to.close();from.close();
     }
     check(method<Upload>(d,29)(d,staging.p,gpu.p),"upload_texture");
-    const auto layout=movie_layout::fit(b.width,b.height,w,h);
+    const auto layout=movie_layout::fit(b.width,b.height,w,h,movie_aspect());
     const auto vertices=movie_quad::make(layout.content,w,h,tw,th);
     Block saved(d);
     SceneScope scene(d);

@@ -24,5 +24,18 @@ int main() {
     if(q[0].x!=239.5f||q[0].y!=58.5f||q[3].x!=1679.5f||q[3].y!=1019.5f)return 8;
     if(q[0].u!=1.f/1024||q[3].u!=641.f/1024||q[3].v!=428.f/512)return 9;
     try{movie_quad::make(a.content,640,427,640,427);return 10;}catch(const std::runtime_error&){}
+    using graphics::Aspect;
+    auto wide=movie_layout::fit(1920,1200,640,277,Aspect::automatic);
+    if(wide.canvas.w!=1920||wide.canvas.h!=1200||wide.content.x!=0||
+       wide.content.y!=184||wide.content.w!=1920||wide.content.h!=831)return 11;
+    auto full=movie_layout::fit(1920,1200,640,480,Aspect::automatic);
+    if(full.content.x!=160||full.content.y||full.content.w!=1600||full.content.h!=1200)return 12;
+    auto portrait=movie_layout::fit(1080,1920,640,480,Aspect::automatic);
+    if(portrait.content.x||portrait.content.y!=555||portrait.content.w!=1080||portrait.content.h!=810)return 13;
+    auto tall=movie_layout::fit(1920,1080,320,480,Aspect::automatic);
+    if(tall.content.x!=600||tall.content.y||tall.content.w!=720||tall.content.h!=1080)return 14;
+    auto classic=movie_layout::fit(1920,1200,640,277,Aspect::classic);
+    if(classic.content.x!=160||classic.content.w!=1600||classic.content.h!=693)return 15;
+    try{movie_layout::fit(0,1200,640,277,Aspect::automatic);return 16;}catch(const std::runtime_error&){}
     return 0;
 }

@@ -49,13 +49,17 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
     const void* chosen=vertices;
     ui_quad::Quad corrected{};
     try {
-        static bool enabled=false,was_down=false,first=true;
+        static bool enabled=true,was_down=false,first=true;
         static ULONGLONG next_sample=0;
+        static unsigned samples=0;
         DWORD pid=0;GetWindowThreadProcessId(GetForegroundWindow(),&pid);
         const bool down=pid==GetCurrentProcessId()&&(GetAsyncKeyState(VK_F8)&0x8000)!=0;
         const bool toggle=down&&!was_down;
         was_down=down;
-        if(toggle)enabled=!enabled;
+        if(toggle) {
+            enabled=!enabled;
+            log_line(std::string("ui_quad_test=toggle enabled=")+(enabled?"1\n":"0\n"));
+        }
         DWORD fvf=0;
         Viewport v{};
         if(SUCCEEDED(method<GetShader>(d,77)(d,&fvf))&&fvf==0x144&&
@@ -68,13 +72,14 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             const bool mapped=enabled&&ui_quad::map(in,corrected,int(v.width),int(v.height));
             if(mapped)chosen=corrected.data();
             const auto now=GetTickCount64();
-            if(first||toggle||now>=next_sample) {
+            if(now>=next_sample||toggle) {samples=0;next_sample=now+8000;}
+            if(first||samples<4) {
                 std::ostringstream line;
                 line<<"ui_quad_test=sample enabled="<<enabled<<" toggle="<<toggle
                     <<" viewport="<<v.width<<"x"<<v.height<<" fvf=0x"<<std::hex<<fvf<<std::dec
                     <<" mapped="<<mapped<<" valid="<<valid<<" z="<<in[0].z
                     <<" rhw="<<in[0].rhw<<" bounds="<<bounds.l<<","<<bounds.t<<","<<bounds.r<<","<<bounds.b<<"\n";
-                log_line(line.str());first=false;next_sample=now+4000;
+                log_line(line.str());first=false;++samples;
             }
         }
     }catch(...) {chosen=vertices;}
