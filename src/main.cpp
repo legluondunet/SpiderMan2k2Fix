@@ -1982,6 +1982,53 @@ static void merge_movie_trace(const fs::path& path) {
     }catch(...){std::cout<<"movie_runtime_trace=unavailable\n";}
 }
 
+// Native US 1.3 custom detail preset: use the engine's own INI fields.
+// Only HD experiments select this preset until visual validation.
+static void configure_hd_quality(const fs::path& game) {
+    const auto ini=game/L"game.ini";
+    require(regular_file(ini),"HD quality configuration requires local game.ini");
+    struct Setting {const wchar_t* key;const wchar_t* value;const char* label;};
+    constexpr Setting values[]={
+        {L"GAME_DEPTH",L"32","depth"},
+        {L"DETAIL_LEVEL",L"2","detail_custom"},
+        {L"TEXTURE_MAX_SIZE",L"0","texture_max_size"},
+        {L"TEXTURE_DEPTH_16BPP",L"0","texture_depth_16bpp"},
+        {L"DYNAMIC_LIGHTING_ON",L"3","dynamic_lighting"},
+        {L"ENVMAP_ON",L"1","environment_mapping"},
+        {L"SHADOW_DETAIL",L"2","shadow_detail"}
+    };
+    auto matches=[](const fs::path& path,const Setting& setting) {
+        wchar_t value[32]{};
+        const auto n=GetPrivateProfileStringW(L"Flags",setting.key,L"",value,32,path.c_str());
+        return n>0&&n<31&&std::wstring(value)==setting.value;
+    };
+    bool changed=false;
+    for(const auto& setting:values)if(!matches(ini,setting))changed=true;
+    if(changed) {
+        const auto original_hash=file_sha(ini);
+        Stage stage(game);
+        auto staged=stage.path()/L"game.ini";
+        fs::copy_file(ini,staged);
+        require(file_sha(staged)==original_hash,"game.ini changed while staging HD quality");
+        for(const auto& setting:values)
+            require(WritePrivateProfileStringW(L"Flags",setting.key,setting.value,staged.c_str())!=0,
+                    "Cannot write staged HD quality settings");
+        WritePrivateProfileStringW(nullptr,nullptr,nullptr,staged.c_str());
+        for(const auto& setting:values)
+            require(matches(staged,setting),"Staged HD quality setting readback mismatch");
+        require(regular_file(ini)&&file_sha(ini)==original_hash,"game.ini changed while configuring HD quality");
+        require(MoveFileExW(staged.c_str(),ini.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0,
+                "Cannot publish HD quality configuration");
+        WritePrivateProfileStringW(nullptr,nullptr,nullptr,ini.c_str());
+        for(const auto& setting:values)
+            require(matches(ini,setting),"HD quality setting publication mismatch");
+    }
+    std::cout<<"hd_quality_ini="<<(changed?"updated":"unchanged")<<"\n";
+    for(const auto& setting:values)
+        std::cout<<"hd_quality_"<<setting.label<<"="<<std::stoi(std::wstring(setting.value))<<"\n";
+    std::cout<<"hd_quality_engine_verified=0\nhd_quality_menu_locked=0\n";
+}
+
 static int native_launch(NativeMode mode=NativeMode::borderless,
                          movie_fix::Policy policy=movie_fix::Policy::automatic,bool hd=false,bool trace_audio=false,bool audio_fix=false,bool local_media=true) {
     const auto root=executable_dir(), game=root/L"game";
@@ -2019,6 +2066,7 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
     if(corrected||audio_fix||local_media) {
         movie_test.prepare(exe,target,audio_fix,corrected,local_media);exe=movie_test.path();
     }
+    if(hd)configure_hd_quality(game);
     STARTUPINFOW startup{};startup.cb=sizeof(startup);
     PROCESS_INFORMATION process{};
     std::wstring command=L"\""+exe.wstring()+L"\"";

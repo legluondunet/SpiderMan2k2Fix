@@ -33,3 +33,12 @@ Prefer one verified US 1.3 engine with imported original regional localization, 
 ## Regional architecture decision gate
 
 US 1.3 is the canonical reference. Produce the exhaustive original-to-patched US file manifest before implementing regional support. Evaluate a single US 1.3 engine importing resources from owned localized editions first; fall back to regional ports if localization would overwrite gameplay corrections or is incompatible. Do not promise regional support until tested. See the migration research for the manifest and localization acceptance criteria.
+
+## Modern menus and controls (maintainer request, 2026-12-03)
+
+Native Windows HD test confirms 1920x1200 movie backbuffer, 920 stable borderless samples and 9 focus loss/return pairs. Screenshots demonstrate main menu circle stretched into an ellipse and small pause-menu labels. Targets:
+
+- Main menus and HUD: preserve 4:3 proportions independently of desktop-sized 3D rendering; correct the camera projection separately, not by stretching the entire game. Increase pause-menu text readability; maintain original visual identity.
+- Video Options: show actual active desktop resolution, read-only; enforce highest verified graphics quality and 32-bit color, make video settings read-only, remove or disable defaults/custom controls that would override policy. Do not equate reported INI resolution with measured backbuffer.
+- Input: keyboard and SDL3 controller only; suppress gameplay/menu mouse actions without interfering with Windows focus or keyboard. Remove Mouse Setup from Control Options. Rename Controller Setup to Controller, replace remapping screen with an informational controller diagram reflecting fixed default actions; choose diagrams for Xbox and Sony-style layouts as in the other fixes. No in-game rebinding on the diagram; keyboard fallback retained.
+- Keep changes version-locked. Verify the 2D and perspective draw paths and native menu action routes before patching, and validate on Windows and Wine. Establish a working controller mapping before removing native input options. Actual pause font scaling, read-only menu, mouse disable and controller integration are pending.
