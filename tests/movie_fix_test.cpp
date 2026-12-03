@@ -1,6 +1,7 @@
 #include "movie_fix.h"
 #include "hd_test.h"
 #include "movie_scale_patch.h"
+#include "ui_quad_patch.h"
 int main() {
     using namespace movie_fix;
     static_assert(enabled(Policy::automatic,true));
@@ -65,5 +66,15 @@ int main() {
     if(!std::equal(pe.begin()+old_import,pe.begin()+old_import+240,pe.begin()+extra))return 15;
     if(!std::equal(stub.begin(),stub.end(),pe.begin()+movie_fix::offset))return 16;
     try{movie_scale_patch::apply(pe);return 17;}catch(const std::runtime_error&){}
+    std::copy(ui_quad_patch::original.begin(),ui_quad_patch::original.end(),pe.begin()+ui_quad_patch::call_at);
+    std::fill_n(pe.begin()+ui_quad_patch::cave,ui_quad_patch::thunk.size(),0xcc);
+    auto invalid=pe;invalid[ui_quad_patch::call_at]^=1;
+    auto saved=invalid;
+    try{ui_quad_patch::apply(invalid);return 23;}catch(const std::runtime_error&){}
+    if(invalid!=saved)return 24;
+    ui_quad_patch::apply(pe);
+    if(get32(pe,extra+0x120)!=extra_rva+0x140||get32(pe,extra+0x124)!=extra_rva+0x180||
+       get32(pe,extra+0x128)!=0||get32(pe,extra+240)!=extra_rva+0x170||
+       !std::equal(ui_quad_patch::thunk.begin(),ui_quad_patch::thunk.end(),pe.begin()+ui_quad_patch::cave))return 25;
     return 0;
 }

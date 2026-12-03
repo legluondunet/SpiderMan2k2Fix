@@ -1,0 +1,82 @@
+// Explicit, opt-in A/B experiment at one known engine draw call.
+// No global D3D hook; no caller geometry changes when disabled.
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include "ui_quad.h"
+#include <cstring>
+#include <sstream>
+#include <string>
+
+namespace {
+template<class F> F method(void* p,unsigned i) {
+    return reinterpret_cast<F>((*static_cast<void***>(p))[i]);
+}
+using Draw=HRESULT (WINAPI*)(void*,UINT,UINT,const void*,UINT);
+using GetShader=HRESULT (WINAPI*)(void*,DWORD*);
+struct Viewport {DWORD x,y,width,height;float minz,maxz;};
+using GetView=HRESULT (WINAPI*)(void*,Viewport*);
+static_assert(sizeof(Viewport)==24);
+void log_line(const std::string& line) noexcept {
+    static unsigned lines=0;
+    if(lines>=128)return;
+    try {
+        constexpr wchar_t key[]=L"SPIDERMAN2K2FIX_MOVIE_TRACE";
+        const DWORD length=GetEnvironmentVariableW(key,nullptr,0);
+        if(!length||length>32768)return;
+        std::wstring path(length,L'\0');
+        const DWORD written=GetEnvironmentVariableW(key,path.data(),length);
+        if(!written||written>=length)return;
+        path.resize(written);
+        HANDLE file=CreateFileW(path.c_str(),FILE_APPEND_DATA,FILE_SHARE_READ,nullptr,OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+        if(file==INVALID_HANDLE_VALUE)return;
+        BY_HANDLE_FILE_INFORMATION info{};DWORD count=0;
+        const bool ok=GetFileInformationByHandle(file,&info)&&
+            !(info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))&&
+            WriteFile(file,line.data(),static_cast<DWORD>(line.size()),&count,nullptr)&&count==line.size();
+        CloseHandle(file);
+        if(ok)++lines;
+    } catch(...) {}
+}
+}
+extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT count,
+                                                    const void* vertices,UINT stride) {
+    if(!d)return E_POINTER;
+    const auto draw=method<Draw>(d,72);
+    if(primitive!=5||count!=2||stride!=sizeof(ui_quad::Vertex)||!vertices)
+        return draw(d,primitive,count,vertices,stride);
+    const void* chosen=vertices;
+    ui_quad::Quad corrected{};
+    try {
+        static bool enabled=false,was_down=false,first=true;
+        static ULONGLONG next_sample=0;
+        DWORD pid=0;GetWindowThreadProcessId(GetForegroundWindow(),&pid);
+        const bool down=pid==GetCurrentProcessId()&&(GetAsyncKeyState(VK_F8)&0x8000)!=0;
+        const bool toggle=down&&!was_down;
+        was_down=down;
+        if(toggle)enabled=!enabled;
+        DWORD fvf=0;
+        Viewport v{};
+        if(SUCCEEDED(method<GetShader>(d,77)(d,&fvf))&&fvf==0x144&&
+           SUCCEEDED(method<GetView>(d,41)(d,&v))&&v.x==0&&v.y==0&&
+           v.width<=2048&&v.height<=2048) {
+            ui_quad::Quad in{};
+            std::memcpy(in.data(),vertices,sizeof(in));
+            ui_quad::Bounds bounds{};
+            const bool valid=ui_quad::bounds(in,bounds);
+            const bool mapped=enabled&&ui_quad::map(in,corrected,int(v.width),int(v.height));
+            if(mapped)chosen=corrected.data();
+            const auto now=GetTickCount64();
+            if(first||toggle||now>=next_sample) {
+                std::ostringstream line;
+                line<<"ui_quad_test=sample enabled="<<enabled<<" toggle="<<toggle
+                    <<" viewport="<<v.width<<"x"<<v.height<<" fvf=0x"<<std::hex<<fvf<<std::dec
+                    <<" mapped="<<mapped<<" valid="<<valid<<" z="<<in[0].z
+                    <<" rhw="<<in[0].rhw<<" bounds="<<bounds.l<<","<<bounds.t<<","<<bounds.r<<","<<bounds.b<<"\n";
+                log_line(line.str());first=false;next_sample=now+4000;
+            }
+        }
+    }catch(...) {chosen=vertices;}
+    return draw(d,primitive,count,chosen,stride);
+}

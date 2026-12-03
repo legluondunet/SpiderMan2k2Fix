@@ -102,3 +102,7 @@ Extract the artifact beside the original installation media or the existing veri
 ### HD quality experiment
 
 Explicit HD launches now prepare the native US 1.3 custom detail profile in mutable `game/game.ini`: 32-bit color, no forced 16-bit textures or texture-size reduction, dynamic lighting 3, environment mapping on and shadows 2. The launcher stages the INI and checks the written keys before starting the game; other settings are retained. The change persists in game.ini and is reapplied on HD launch when necessary. It does not yet lock Video Options or prove every setting takes effect on the GPU. Native menu layout, actual displayed resolution, mouse removal and fixed controller diagram remain planned.
+
+### HD UI quad A/B experiment
+
+`--launch-ui-test` starts an explicit HD test with one candidate screen-space quad draw path instrumented. It starts with original geometry; press F8 while focused to toggle centered 4:3 geometry, and F8 again to restore the original. Only the verified US 1.3 call using a four-vertex XYZRHW diffuse TEX1 strip is considered; full-screen effects and edge cinematic bands are excluded heuristically. This path is not yet confirmed to own menus exclusively. Compare main menu, pause, HUD, world effects and cinematics. The shared runtime journal records bounded samples; regular launch and existing HD mode do not enable this experiment. No claims of a complete UI or FOV fix yet.

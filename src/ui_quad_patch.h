@@ -1,0 +1,42 @@
+#pragma once
+#include "movie_scale_patch.h"
+
+namespace ui_quad_patch {
+// Optional diagnostic/visual A/B hook, after the verified HD movie import.
+// Replace ONLY the known four-vertex D3D8 XYZRHW/TEX1 draw call.
+// All original imports and the movie entry remain in their original slots.
+inline constexpr std::size_t call_at=0x40aaa4, cave=0x40aae0;
+inline constexpr std::array<unsigned char,6> original{0xff,0x91,0x20,0x01,0,0};
+inline constexpr std::array<unsigned char,6> branch{0xe8,0x37,0,0,0,0x90};
+// Original call uses stdcall (5 arguments including device).
+// Copy arguments for the cdecl export; retain original callee cleanup.
+// Local call/pop and image-relative import reference need no relocations.
+inline constexpr std::array<unsigned char,38> thunk{
+    0xff,0x74,0x24,0x14,0xff,0x74,0x24,0x14,0xff,0x74,0x24,0x14,
+    0xff,0x74,0x24,0x14,0xff,0x74,0x24,0x14,
+    0xe8,0,0,0,0,0x58,0xff,0x90,0x6b,0x06,0x0a,0x01,
+    0x83,0xc4,0x14,0xc2,0x14,0
+};
+inline void apply(std::vector<unsigned char>& b) {
+    using namespace movie_scale_patch;
+    if(b.size()!=movie_fix::image_size||get32(b,0x1a8)!=extra_rva||
+       get32(b,extra+240)!=extra_rva+0x128||
+       get32(b,extra+0x120)!=extra_rva+0x140||
+       get32(b,extra+0x124)!=0||get32(b,extra+0x128)!=extra_rva+0x140||
+       get32(b,extra+0x12c)!=0||
+       !std::all_of(b.begin()+extra+0x170,b.begin()+extra+0x200,[](unsigned char v){return v==0;})||
+       !std::equal(original.begin(),original.end(),b.begin()+call_at)||
+       !std::all_of(b.begin()+cave,b.begin()+cave+thunk.size(),[](unsigned char v){return v==0xcc;}))
+        throw std::runtime_error("US 1.3 UI quad diagnostic layout mismatch");
+    put32(b,extra+240,extra_rva+0x170); // move ILT, extend IAT by one slot
+    put32(b,extra+0x124,extra_rva+0x180);
+    put32(b,extra+0x128,0);
+    put32(b,extra+0x170,extra_rva+0x140);
+    put32(b,extra+0x174,extra_rva+0x180);
+    constexpr char name[]="SpiderMan2k2FixDrawUiQuad";
+    std::memcpy(b.data()+extra+0x182,name,sizeof(name));
+    put32(b,0x204,extra_rva+0x12c-0x14a9734);
+    std::copy(branch.begin(),branch.end(),b.begin()+call_at);
+    std::copy(thunk.begin(),thunk.end(),b.begin()+cave);
+}
+}
