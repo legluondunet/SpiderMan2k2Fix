@@ -1817,9 +1817,9 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
 // Static PE32 import report. Never maps, loads or executes the inspected image.
 class PeImports {
     std::vector<unsigned char> data;
-    struct Section {U va,virtual_size,raw,size;};
+    struct Section {U va,virtual_size,raw,size,flags;};
     std::vector<Section> sections;
-    U headers=0, directory=0, directory_size=0, delay_directory=0;
+    U headers=0, directory=0, directory_size=0, delay_directory=0,image_base=0;
     void bounds(U off,U count) const {
         require(off<=data.size() && count<=data.size()-off,"PE field outside file");
     }
@@ -1866,7 +1866,7 @@ public:
         require(count>0 && count<=96 && optsize>=112,"Invalid PE header dimensions");
         bounds(opt,optsize);
         require(u16(opt)==0x10b,"Expected PE32 optional header");
-        headers=u32(opt+60);
+        headers=u32(opt+60);image_base=u32(opt+28);
         require(headers>=opt+optsize+count*40 && headers<=data.size(),"Invalid PE header size");
         U directories=u32(opt+92);
         require(directories<= (optsize-96)/8,"Truncated PE data directory");
@@ -1874,7 +1874,7 @@ public:
         if(directories>13)delay_directory=u32(opt+96+13*8);
         for(U i=0;i<count;++i) {
             U off=opt+optsize+i*40;
-            Section s{u32(off+12),u32(off+8),u32(off+20),u32(off+16)};
+            Section s{u32(off+12),u32(off+8),u32(off+20),u32(off+16),u32(off+36)};
             if(s.size)bounds(s.raw,s.size);
             require(s.va+std::max(s.size,s.virtual_size)<=0x100000000ULL,"PE section RVA overflow");
             sections.push_back(s);
@@ -1920,6 +1920,79 @@ public:
            <<"\nd3d8_static_import="<<d3d8<<"\ndirect3dcreate8_static_import="<<d3dcreate
            <<"\nresult=pe_import_report_ok\n";
     }
+
+    // Byte-pattern candidates, not an instruction decoder. Exact reference
+    // image only; never load it or read another process's memory.
+    void report_audio_calls(std::ostream& out) const {
+        std::map<U,std::string> slots,thunks;
+        require(directory&&directory_size>=20&&directory_size<=20*4096,"Invalid audio import directory");
+        bool terminated=false;
+        for(U pos=0;pos+20<=directory_size;pos+=20) {
+            U off=raw(directory+pos,20);
+            U lookup=u32(off),stamp=u32(off+4),forwarder=u32(off+8),dll=u32(off+12),iat=u32(off+16);
+            if(!(lookup|stamp|forwarder|dll|iat)){terminated=true;break;}
+            require(dll&&iat,"Invalid PE import descriptor");
+            auto module=upper(name(dll));
+            if(module!="BINKW32.DLL"&&module!="DSOUND.DLL")continue;
+            U table=lookup?lookup:iat;
+            bool end=false;
+            for(U i=0;i<65536;++i) {
+                U item=u32(raw(table+i*4,4));
+                if(!item){end=true;break;}
+                std::string symbol;
+                if(item&0x80000000ULL)symbol="ordinal_"+std::to_string(item&0xffff);
+                else {raw(item,2);symbol=name(item+2);}
+                U va=image_base+iat+i*4;
+                require(va<=0xffffffffULL,"IAT VA overflow");
+                slots.emplace(va,module+"!"+symbol);
+                out<<"audio_import="<<module<<"!"<<symbol<<" iat_va=0x"<<std::hex<<va<<std::dec<<"\n";
+            }
+            require(end,"Unterminated audio import table");
+        }
+        require(terminated,"Unterminated PE import descriptors");
+        // Find absolute indirect jump thunks first. Code section scanning
+        // does not assume every byte is an instruction boundary.
+        for(const auto& section:sections) {
+            if(!(section.flags&0x20000000ULL))continue;
+            const U n=std::min(section.size,section.virtual_size);
+            for(U i=0;i+6<=n;++i) {
+                U off=section.raw+i;
+                if(data[off]!=0xff||data[off+1]!=0x25)continue;
+                auto it=slots.find(u32(off+2));
+                if(it!=slots.end())thunks.emplace(image_base+section.va+i,it->second);
+            }
+        }
+        unsigned candidates=0,reported=0;
+        constexpr unsigned limit=4096;
+        for(const auto& section:sections) {
+            if(!(section.flags&0x20000000ULL))continue;
+            const U n=std::min(section.size,section.virtual_size);
+            for(U i=0;i+5<=n;++i) {
+                const U off=section.raw+i,va=image_base+section.va+i;
+                const std::string* symbol=nullptr;
+                const char* kind=nullptr;
+                if(i+6<=n&&data[off]==0xff&&(data[off+1]==0x15||data[off+1]==0x25)) {
+                    auto it=slots.find(u32(off+2));
+                    if(it!=slots.end()){symbol=&it->second;kind=data[off+1]==0x15?"indirect_call":"indirect_jump";}
+                } else if(data[off]==0xe8||data[off]==0xe9) {
+                    const U target=(va+5+u32(off+1))&0xffffffffULL;
+                    auto it=thunks.find(target);
+                    if(it!=thunks.end()){symbol=&it->second;kind=data[off]==0xe8?"relative_call_to_thunk":"relative_jump_to_thunk";}
+                }
+                if(!symbol)continue;
+                ++candidates;
+                if(reported>=limit)continue;
+                ++reported;
+                out<<"audio_call_candidate="<<*symbol<<" kind="<<kind
+                   <<" va=0x"<<std::hex<<va<<" file_offset=0x"<<off<<std::dec<<"\n";
+            }
+        }
+        out<<"audio_import_slots="<<slots.size()<<"\naudio_jump_thunks="<<thunks.size()
+           <<"\naudio_candidates="<<candidates<<"\naudio_candidates_reported="<<reported
+           <<"\naudio_candidates_truncated="<<(candidates>reported)
+           <<"\naudio_call_scan_method=byte_pattern_not_disassembly\n";
+    }
+
 };
 static int inspect_imports(const fs::path& path) {
     require(regular_file(path),"PE input must be a regular file");
@@ -1929,6 +2002,17 @@ static int inspect_imports(const fs::path& path) {
     require(file_sha(path)==hash,"PE input changed during inspection");
     std::cout<<"executable_sha256="<<hash<<"\nexecutable_profile="<<profile(hash)<<"\n";
     pe.report(std::cout);
+    return 0;
+}
+static int inspect_audio_calls() {
+    const auto path=executable_dir()/L"game"/L"SpiderMan.exe";
+    require(regular_file(path)&&fs::file_size(path)==movie_fix::image_size&&
+            file_sha(path)==patch13::exe_sha,"Audio call scan requires original US 1.3");
+    PeImports pe(path);
+    require(file_sha(path)==patch13::exe_sha,"PE input changed during inspection");
+    std::cout<<"audio_call_scan_schema=1\nexecutable_profile=PC-US-1.3\n"
+             <<"executable_sha256="<<patch13::exe_sha<<"\ngame_process_started=0\n";
+    pe.report_audio_calls(std::cout);
     return 0;
 }
 // Isolated decoder probe. Only the exact original Bink DLL and known movie
@@ -2105,7 +2189,7 @@ static void identify(const fs::path& path) {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--probe-controller-hotplug\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--inspect-audio-calls\n--probe-controller-hotplug\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
@@ -2113,6 +2197,7 @@ static int run(const std::vector<fs::path>& args) {
 #ifdef _WIN32
         else if(args.size()==1) return logged_action("native-launch",[]{return native_launch();});
         else if((args.size()==2 || args.size()==3) && args[1]=="--inspect-imports") return logged_action("inspect-imports",[&]{return inspect_imports(args.size()==3?args[2]:executable_dir()/L"game"/L"SpiderMan.exe");});
+        else if(args.size()==2 && args[1]=="--inspect-audio-calls") return logged_action("inspect-audio-calls",[]{return inspect_audio_calls();});
         else if(args.size()==2 && args[1]=="--probe-controller-hotplug") return logged_action("probe-controller-hotplug",[]{return probe_controller_hotplug();});
         else if(args.size()==2 && args[1]=="--probe-audio-focus") return logged_action("probe-audio-focus",[]{return run_audio_focus_probe();});
         else if(args.size()==2 && args[1]=="--probe-movie-scale") return logged_action("probe-movie-scale",[]{return run_d3d8_movie_scale_probe();});
