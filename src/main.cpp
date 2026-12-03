@@ -991,11 +991,15 @@ public:
     TeeBuffer(std::streambuf* x,std::streambuf* y):a(x),b(y){}
 };
 class RedirectLog {
+    // Capture the original console once; nested maintenance logs must not
+    // write their contents into the surrounding runtime journal.
+    static std::streambuf* console_out(){static auto* p=std::cout.rdbuf();return p;}
+    static std::streambuf* console_err(){static auto* p=std::cerr.rdbuf();return p;}
     std::streambuf *oldout,*olderr;
     TeeBuffer out,err;
 public:
     explicit RedirectLog(std::ostream& log):oldout(std::cout.rdbuf()),olderr(std::cerr.rdbuf()),
-        out(oldout,log.rdbuf()),err(olderr,log.rdbuf()) {
+        out(console_out(),log.rdbuf()),err(console_err(),log.rdbuf()) {
         std::cout.rdbuf(&out);std::cerr.rdbuf(&err);
     }
     ~RedirectLog() {
@@ -1003,20 +1007,21 @@ public:
         std::cout.rdbuf(oldout);std::cerr.rdbuf(olderr);
     }
 };
-static int logged_action(const char* action,const std::function<int()>& fn) {
-    auto dir=executable_dir(), final=dir/L"SpiderMan2k2Fix_installer.log";
+static int logged_action(const char* action,const std::function<int()>& fn,bool installer=false,bool enabled=true) {
+    if(!enabled)return fn();
+    auto dir=executable_dir(), final=dir/(installer?L"SpiderMan2k2Fix_installer.log":L"SpiderMan2k2Fix.log");
     auto attrs=GetFileAttributesW(final.c_str());
     require(attrs==INVALID_FILE_ATTRIBUTES || !(attrs&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)),
-        "Unsafe installer log path");
+        "Unsafe log path");
     Stage stage(dir);
-    auto temporary=stage.path()/L"installer.log";
+    auto temporary=stage.path()/L"action.log";
     std::ofstream log(temporary,std::ios::binary);
-    require(bool(log),"Cannot create installer log");
+    require(bool(log),"Cannot create action log");
     int status=1;
     {
         RedirectLog redirect(log);
         SYSTEMTIME now{};GetSystemTime(&now);
-        std::cout<<"SpiderMan2k2Fix installer log schema=1\nutc="<<now.wYear<<"-"<<now.wMonth<<"-"<<now.wDay
+        std::cout<<"SpiderMan2k2Fix "<<(installer?"installer":"runtime")<<" log schema=1\nutc="<<now.wYear<<"-"<<now.wMonth<<"-"<<now.wDay
                  <<"T"<<now.wHour<<":"<<now.wMinute<<":"<<now.wSecond<<"Z\naction="<<action<<"\n";
         try {status=fn();}
         catch(const std::exception& ex) {
@@ -1026,7 +1031,7 @@ static int logged_action(const char* action,const std::function<int()>& fn) {
     }
     log.close();
     if(!log || !MoveFileExW(temporary.c_str(),final.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
-        std::cerr<<"Warning: could not publish installer log; action exit code remains "<<status<<"\n";
+        std::cerr<<"Warning: could not publish action log; action exit code remains "<<status<<"\n";
     return status;
 }
 
@@ -1292,7 +1297,7 @@ static void runtime_abi_check(const fs::path& dll) {
     require(graphics_ok,"Bundled runtime graphics plan ABI self-test failed");
     std::cout<<"runtime_graphics_plan_abi=ok\n";
 }
-static void deploy_runtime(const fs::path& game) {
+static void deploy_runtime(const fs::path& game,bool separate_update_log=true) {
     safe_directory(game);
     require(runtime_payload_size>0 && runtime_payload_size<16*1024*1024,"Invalid bundled runtime size");
     Sha256 sha;
@@ -1308,6 +1313,7 @@ static void deploy_runtime(const fs::path& game) {
             return;
         }
     }
+    auto update=[&](){
     Stage stage(game);
     auto staged=stage.path()/L"fix.dll";
     std::ofstream out(staged,std::ios::binary|std::ios::trunc);
@@ -1321,6 +1327,12 @@ static void deploy_runtime(const fs::path& game) {
             "Cannot publish bundled fix.dll; launch refused");
     require(regular_file(target) && file_sha(target)==expected,"Published fix.dll failed verification");
     std::cout<<"runtime_dll=installed_or_updated\nruntime_abi=1\nruntime_sha256="<<expected<<"\n";
+    return 0;
+    };
+    if(separate_update_log) {
+        require(logged_action("update-runtime",update,true)==0,"Runtime installation or update failed; see installer log");
+        std::cout<<"runtime_dll=installed_or_updated\nruntime_abi=1\nruntime_sha256="<<expected<<"\n";
+    }else update();
 }
 static int runtime_check() {
     auto root=executable_dir();
@@ -1806,7 +1818,17 @@ public:
 static int native_launch(NativeMode mode=NativeMode::borderless,
                          movie_fix::Policy policy=movie_fix::Policy::automatic,bool hd=false,bool trace_audio=false,bool audio_fix=false) {
     const auto root=executable_dir(), game=root/L"game";
-    if(!occupied(game)) automatic_install();
+    const bool fresh=!occupied(game);
+    if(fresh) {
+        const int status=logged_action("automatic-install",[&]{
+            automatic_install();
+            if(verify_installation(root,true,true)!=0)return 1;
+            deploy_runtime(game,false);
+            return 0;
+        },true);
+        if(status!=0)return status;
+        std::cout<<"automatic_install=completed\n";
+    }
     if(verify_installation(root,true,true)!=0)return 1;
     const auto settings=read_graphics_settings(root);
     report_graphics_plan(settings);
@@ -1819,7 +1841,7 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
         require(hd_test::supported(*target),"HD experiment requires a primary display within 640x480..2048x2048");
         std::cout<<"hd_experiment=1\nhd_backbuffer_requested="<<target->width<<"x"<<target->height<<"\nhd_backbuffer_verified=0\n";
     }
-    deploy_runtime(game);
+    if(!fresh)deploy_runtime(game);
     auto exe=game/L"SpiderMan.exe";
     require(regular_file(exe) && file_sha(exe)==patch13::exe_sha,"US 1.3 game executable changed; launch refused");
     MovieTestImage movie_test;
@@ -2231,6 +2253,13 @@ static void identify(const fs::path& path) {
     std::cout<<"executable_sha256="<<hash<<"\nexecutable_profile="<<profile(hash)<<"\n";
 }
 #endif
+#ifdef _WIN32
+static bool runtime_log_enabled() {
+    const auto ini=executable_dir()/L"SpiderMan2k2Fix.ini";
+    if(!regular_file(ini))return false;
+    return GetPrivateProfileIntW(L"Debug",L"Log",0,ini.c_str())==1;
+}
+#endif
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
@@ -2240,7 +2269,7 @@ static int run(const std::vector<fs::path>& args) {
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
         else if(args.size()==4 && args[1]=="--plan-install") plan(args[2],args[3]);
 #ifdef _WIN32
-        else if(args.size()==1) return logged_action("native-launch",[]{return native_launch();});
+        else if(args.size()==1) return logged_action("native-launch",[]{return native_launch();},false,runtime_log_enabled());
         else if((args.size()==2 || args.size()==3) && args[1]=="--inspect-imports") return logged_action("inspect-imports",[&]{return inspect_imports(args.size()==3?args[2]:executable_dir()/L"game"/L"SpiderMan.exe");});
         else if(args.size()==2 && args[1]=="--inspect-audio-calls") return logged_action("inspect-audio-calls",[]{return inspect_audio_calls();});
         else if(args.size()==2 && args[1]=="--probe-controller-hotplug") return logged_action("probe-controller-hotplug",[]{return probe_controller_hotplug();});
@@ -2252,19 +2281,19 @@ static int run(const std::vector<fs::path>& args) {
         else if(args.size()==2 && args[1]=="--diagnose-graphics") return logged_action("diagnose-graphics",[]{return diagnose_graphics();});
         else if((args.size()==2 || (args.size()==3 && args[2]=="--hd")) && args[1]=="--diagnose-audio") return logged_action("diagnose-audio",[&]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,args.size()==3,true);});
         else if(args.size()==2 && args[1]=="--launch-audio-fix") return logged_action("launch-audio-fix",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,false,true,true);});
-        else if(args.size()==2 && args[1]=="--launch-windowed") return logged_action("launch-windowed",[]{return native_launch(NativeMode::windowed);});
+        else if(args.size()==2 && args[1]=="--launch-windowed") return logged_action("launch-windowed",[]{return native_launch(NativeMode::windowed);},false,runtime_log_enabled());
         else if(args.size()==2 && args[1]=="--launch-movie-fix") return logged_action("launch-movie-fix",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::forced);});
         else if(args.size()==2 && args[1]=="--launch-hd") return logged_action("launch-hd",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true);});
         else if(args.size()==2 && args[1]=="--launch-original") return logged_action("launch-original",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::disabled);});
-        else if(args.size()==2 && args[1]=="--launch-borderless") return logged_action("launch-borderless",[]{return native_launch(NativeMode::borderless);});
+        else if(args.size()==2 && args[1]=="--launch-borderless") return logged_action("launch-borderless",[]{return native_launch(NativeMode::borderless);},false,runtime_log_enabled());
         else if(args.size()==2 && args[1]=="--diagnose-launch") return logged_action("diagnose-launch",[]{return diagnose_launch();});
         else if(args.size()==2 && args[1]=="--runtime-check") return logged_action("runtime-check",[]{return runtime_check();});
         else if(args.size()==2 && args[1]=="--plan-install") automatic_plan();
-        else if(args.size()==2 && args[1]=="--install-only") return logged_action("install-only",[]{automatic_install();return 0;});
+        else if(args.size()==2 && args[1]=="--install-only") return logged_action("install-only",[]{automatic_install();return 0;},true);
         else if(args.size()==2 && args[1]=="--verify") return logged_action("verify",[]{return verify_installation(executable_dir());});
         else if(args.size()>=2 && args[1]=="--inspect-cd") return inspect_cd(args);
         else if(args.size()==3 && args[1]=="--identify-exe") identify(args[2]);
-        else if(args.size()==5 && args[1]=="--install-only") return logged_action("install-only-explicit",[&]{extract(args[2],args[3],args[4],reference_sha,false);return 0;});
+        else if(args.size()==5 && args[1]=="--install-only") return logged_action("install-only-explicit",[&]{extract(args[2],args[3],args[4],reference_sha,false);return 0;},true);
         // Explicit research-only extraction with a caller-provided digest. Never patches or launches.
         else if((args.size()==6 || (args.size()==7 && args[6]=="--portable")) && args[1]=="--research-extract") extract(args[2],args[3],args[4],args[5].u8string(),true,args.size()==7);
 #endif
