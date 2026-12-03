@@ -83,3 +83,10 @@ The original Bink library decodes correctly under Wine, but the game requests a 
 - `--probe-movie-copy`: independent synthetic D3D8 reproduction, no original media required.
 
 The original executable and all immutable game files remain verified on each launch. Full video regression testing and native Windows validation are still required. Internal HD rendering and FPS settings remain planning-only. See [movie research](docs/research/us-1.3-window-and-movie-path.md).
+
+
+### Download a test build (Windows / Linux)
+
+In [GitHub Actions](https://github.com/legluondunet/SpiderMan2k2Fix/actions/workflows/build.yml), select a successful **SpiderMan2k2Fix build** run and download the **SpiderMan2k2Fix-win32** artifact. If expired, use **Run workflow** and select Windows, Linux (Wine), or both as the intended test platform. This labels the run; all options build the same single Windows x86 executable because the original PC engine runs natively on Windows and through Wine/Proton on Linux. No separate native Linux game executable is produced. Automatic push builds support both; one artifact is retained for one day. CI tests are executed on Windows, not on Wine.
+
+Extract the artifact beside the original installation media or the existing verified installation. On native Windows, run SpiderMan2k2Fix.exe. On Linux, run `wine SpiderMan2k2Fix.exe`. Use a personal or explicitly authorized test system. The native Windows HD experiment is not enabled yet; the default borderless launch is available for regression testing. The original CD2 requirement remains unchanged.

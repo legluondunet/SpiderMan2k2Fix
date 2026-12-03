@@ -1,4 +1,5 @@
-name: Windows x86 diagnostic
+name: SpiderMan2k2Fix build
+run-name: Build x86 for ${{ inputs.target || 'Windows and Linux (Wine)' }}
 
 on:
   push:
@@ -9,6 +10,16 @@ on:
       - 'CMakeLists.txt'
       - '.github/workflows/build.yml'
   workflow_dispatch:
+    inputs:
+      target:
+        description: Test platform (same Windows x86 executable)
+        type: choice
+        required: true
+        default: Windows and Linux (Wine)
+        options:
+          - Windows and Linux (Wine)
+          - Windows
+          - Linux (Wine)
 
 permissions:
   contents: read
@@ -28,7 +39,8 @@ jobs:
         run: cmake --build build --config Release
       - name: Automated diagnostics and graphics math
         run: ctest --test-dir build -C Release --output-on-failure
-      - uses: actions/upload-artifact@v4
+      - name: Upload single executable for Windows and Wine
+        uses: actions/upload-artifact@v4
         with:
           name: SpiderMan2k2Fix-win32
           path: build/Release/SpiderMan2k2Fix.exe
