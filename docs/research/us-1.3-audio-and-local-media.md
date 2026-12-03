@@ -52,3 +52,7 @@ Commit d8ecd94 adds opt-in `--launch-audio-fix`. A temporary hash-locked copy pa
 ## Native Windows correction validation
 
 The maintainer confirms music resumes with `--launch-audio-fix` (build d8ecd94). The native log confirms the expected derived SHA-256, three focus losses and returns, 136/136 matching meter samples, no query errors, and a return of nonzero output after every focus return. Original executable unchanged; temporary copy removed. Game exit 13 still observed, not attributed to the correction. Wine and HD integration/regression remain pending. From the log-routing change, use SpiderMan2k2Fix.log for explicit audio diagnostics rather than the installer journal.
+
+## Combined HD and audio focus experiment
+
+`--launch-audio-fix --hd` explicitly combines the validated native audio-only experiment with the existing Wine-only HD and Bink movie corrections. Verify the complete audio-plus-bounded-movie digest before the HD transformation; the HD import extension preserves .idata virtual size 0x2400 for the audio flag at raw 0x509300, outside the movie import allocation [0x509040,0x509240). The previous HD-only path retains virtual size 0x2200. The independent original and HD-only comparison commands remain unchanged. The combined derived image uses its own temporary filename and normal verified cleanup. Explicit audio telemetry goes to SpiderMan2k2Fix.log regardless of Debug.Log. Synthetic tests exercise both header layouts and confirm flag storage is preserved. No default policy change; Wine runtime validation pending.

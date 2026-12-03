@@ -22,13 +22,15 @@ inline std::uint32_t get32(const std::vector<unsigned char>& b,std::size_t o) {
 inline void put32(std::vector<unsigned char>& b,std::size_t o,std::uint32_t v) {
     for(unsigned i=0;i<4;++i)b[o+i]=static_cast<unsigned char>(v>>(8*i));
 }
-inline void apply(std::vector<unsigned char>& b) {
+inline void apply(std::vector<unsigned char>& b,bool audio_focus=false) {
     // Caller has already verified the full original and bounded-movie hashes
-    // and applied the separately checked HD dimensions.
+    // and applied the separately checked HD dimensions. If paired audio
+    // focus is enabled, its verified flag at raw 0x509300 requires a larger
+    // writable .idata virtual size; the movie import uses [0x509040,0x509240).
     if(b.size()!=movie_fix::image_size || get32(b,0x3c)!=0x128 ||
        get32(b,0x1a8)!=0x14a9000 || get32(b,0x1ac)!=0x104 ||
        get32(b,0x200)!=0x14a9734 || get32(b,0x204)!=0x630 ||
-       get32(b,0x2a0)!=0x2030 || get32(b,0x2a4)!=0x14a9000 ||
+       get32(b,0x2a0)!=(audio_focus?0x2400u:0x2030u) || get32(b,0x2a4)!=0x14a9000 ||
        get32(b,0x2a8)!=0x3000 || get32(b,0x2ac)!=old_import ||
        !std::equal(movie_fix::replacement.begin(),movie_fix::replacement.end(),b.begin()+movie_fix::offset) ||
        !std::all_of(b.begin()+old_import+240,b.begin()+old_import+260,[](unsigned char v){return v==0;}) ||
@@ -44,7 +46,7 @@ inline void apply(std::vector<unsigned char>& b) {
     std::memcpy(b.data()+extra+0x130,dll,sizeof(dll));
     std::memcpy(b.data()+extra+0x142,name,sizeof(name));
     put32(b,0x1a8,extra_rva);put32(b,0x1ac,280);
-    put32(b,0x2a0,0x2200);
+    put32(b,0x2a0,audio_focus?0x2400u:0x2200u);
     put32(b,0x204,extra_rva+0x128-0x14a9734);
     // Movie-only call target. Keep the existing relocated device operand.
     // The local call/pop calculates the new import slot relative to image

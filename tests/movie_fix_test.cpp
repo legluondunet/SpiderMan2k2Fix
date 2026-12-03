@@ -43,6 +43,18 @@ int main() {
     auto unchanged=malformed;
     try{movie_scale_patch::apply(malformed);return 12;}catch(const std::runtime_error&){}
     if(malformed!=unchanged)return 13;
+    auto combined=pe;
+    put32(combined,0x2a0,0x2400);
+    combined[0x509300]=0x5a; // sentinel in independent audio flag storage
+    auto combined_before=combined;
+    try{movie_scale_patch::apply(combined);return 18;}catch(const std::runtime_error&){}
+    if(combined!=combined_before)return 19;
+    movie_scale_patch::apply(combined,true);
+    if(get32(combined,0x2a0)!=0x2400||combined[0x509300]!=0x5a||
+       get32(combined,0x1a8)!=extra_rva||get32(combined,extra+256)!=extra_rva+0x120)return 20;
+    auto wrong_audio=pe;
+    try{movie_scale_patch::apply(wrong_audio,true);return 21;}catch(const std::runtime_error&){}
+    if(wrong_audio!=pe)return 22;
     movie_scale_patch::apply(pe);
     if(get32(pe,0x1a8)!=extra_rva||get32(pe,extra+256)!=extra_rva+0x120||
        get32(pe,extra+0x120)!=extra_rva+0x140)return 14;
