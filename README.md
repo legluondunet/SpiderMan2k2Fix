@@ -112,3 +112,7 @@ HD movies now respect `[Graphics] AspectRatio`: `auto` fits the decoded image as
 The UI A/B trial now preserves the observed z=0/RHW=20 projection-candidate family even for in-range coordinates. F8 requires a stable release while focused before the next press; toggle records include monotonic tick time. This is a conservative diagnostic safeguard, not a confirmed classification of every engine draw path.
 
 The HD UI trial also tests a separate normalized anchor mapping for native entity widgets (animated 3D interface models), sharing the F8 state and the last observed full viewport. It leaves the original rotation matrix and widget data intact; `ui_widget_transform=sample` reports original and requested corrected anchor. Only subsequent transform calls change; this is not yet a validated fix for the spider emblem or all menu models.
+
+#### Targeted HUD comparison (HD UI trial)
+
+While standing still in gameplay, press F7 once to capture a bounded 750 ms sample of distinct HUD candidate geometry and the second native draw path. Up to four captures per session are supported. F8 toggles the existing 2D and widget alignment; press F7 again after toggling if comparing. The additional 64-byte vertex path is forwarded unchanged; its shader, stride and draw counts are observed only during captures. This diagnostic does not change the world camera, HUD sizing policy or validated menu anchor. Use screenshots with the runtime journal to identify the remaining HUD components.

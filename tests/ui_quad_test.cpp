@@ -37,5 +37,12 @@ int main() {
     if(!map_anchor(.7f,.5f,1920,1200,x,y)||std::fabs(x-2.f/3)>.00001f||y!=.5f)return 13;
     if(map_anchor(.7f,.5f,1600,1200,x,y)||map_anchor(-1,.5f,1920,1200,x,y))return 14;
     if(!map_anchor(.7f,.5f,1920,1080,x,y)||std::fabs(x-.65f)>.00001f)return 15;
+    CaptureSet<2> set;
+    CaptureKey a{1,2,3,4,0,1,0},b{1,2,3,4,0,0,0},c{2,2,3,4,0,1,0};
+    if(!set.insert(a)||set.insert(a)||!set.insert(b)||set.insert(c)||set.size()!=2)return 16;
+    set.reset();if(set.size()||!set.insert(c))return 17;
+    if(capture_bin(1.e20f)!=8192||capture_bin(-1.e20f)!=-8192||
+       capture_bin(std::numeric_limits<float>::quiet_NaN())!=0)return 18;
+    Bounds bb{};if(!bounds(q,bb)||capture_key(q,bb,true)==capture_key(q,bb,false))return 19;
     return 0;
 }

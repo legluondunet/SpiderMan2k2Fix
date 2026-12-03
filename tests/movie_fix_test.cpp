@@ -70,11 +70,18 @@ int main() {
     std::fill_n(pe.begin()+ui_quad_patch::cave,ui_quad_patch::thunk.size(),0xcc);
     std::copy(ui_quad_patch::widget_original.begin(),ui_quad_patch::widget_original.end(),pe.begin()+ui_quad_patch::widget_call);
     std::fill_n(pe.begin()+ui_quad_patch::widget_cave,ui_quad_patch::widget_thunk.size(),0xcc);
+    std::copy(ui_quad_patch::other_original.begin(),ui_quad_patch::other_original.end(),pe.begin()+ui_quad_patch::other_call);
     auto invalid=pe;invalid[ui_quad_patch::call_at]^=1;
     auto saved=invalid;
     try{ui_quad_patch::apply(invalid);return 23;}catch(const std::runtime_error&){}
     if(invalid!=saved)return 24;
+    auto bad_other=pe;bad_other[ui_quad_patch::other_call]^=1;
+    auto bad_saved=bad_other;
+    try{ui_quad_patch::apply(bad_other);return 26;}catch(const std::runtime_error&){}
+    if(bad_other!=bad_saved)return 27;
     ui_quad_patch::apply(pe);
+    if(!std::equal(ui_quad_patch::other_branch.begin(),ui_quad_patch::other_branch.end(),
+                   pe.begin()+ui_quad_patch::other_call))return 28;
     if(get32(pe,extra+0x120)!=extra_rva+0x140||get32(pe,extra+0x124)!=extra_rva+0x180||
        get32(pe,extra+0x128)!=extra_rva+0x1a0||get32(pe,extra+0x12c)!=0||
        get32(pe,extra+0x178)!=extra_rva+0x1a0||get32(pe,extra+240)!=extra_rva+0x170||

@@ -45,6 +45,32 @@ public:
         return fire;
     }
 };
+// A bounded, user-triggered HUD capture. Distinguish geometry and draw
+// families instead of repeatedly sampling the first background tiles.
+using CaptureKey=std::array<int,7>;
+template<std::size_t N> class CaptureSet {
+    std::array<CaptureKey,N> entries_{};
+    std::size_t used_=0;
+public:
+    void reset(){used_=0;}
+    std::size_t size()const{return used_;}
+    bool insert(const CaptureKey& k){
+        if(used_==N)return false;
+        for(std::size_t i=0;i<used_;++i)if(entries_[i]==k)return false;
+        entries_[used_++]=k;return true;
+    }
+};
+inline int capture_bin(float value) {
+    // All coordinates, including off-screen projected candidates, are
+    // logged only in bounded bins; never convert an unbounded float to int.
+    if(!std::isfinite(value))return 0;
+    return int((std::max)(-32768.f,(std::min)(32768.f,value))/4.f);
+}
+inline CaptureKey capture_key(const Quad& q,const Bounds& b,bool mapped) {
+    return {capture_bin(b.l),capture_bin(b.t),capture_bin(b.r),capture_bin(b.b),
+            protected_projection_candidate(q)?1:0,mapped?1:0,
+            capture_bin(q[0].z*100000.f)};
+}
 // Normalize the same centered canvas map used for 2D vertices.
 inline bool map_anchor(float x,float y,int w,int h,float& ox,float& oy) {
     if(!std::isfinite(x)||!std::isfinite(y)||x<0||x>1||y<0||y>1||

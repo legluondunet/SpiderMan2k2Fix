@@ -21,9 +21,10 @@ using GetView=HRESULT (WINAPI*)(void*,Viewport*);
 static_assert(sizeof(Viewport)==24);
 bool ui_enabled=true;
 int widget_width=0,widget_height=0;
-void log_line(const std::string& line) noexcept {
-    static unsigned lines=0;
-    if(lines>=128)return;
+void log_line(const std::string& line,bool capture=false) noexcept {
+    static unsigned regular_lines=0,capture_lines=0;
+    auto& lines=capture?capture_lines:regular_lines;
+    if(lines>=(capture?400u:128u))return;
     try {
         constexpr wchar_t key[]=L"SPIDERMAN2K2FIX_MOVIE_TRACE";
         const DWORD length=GetEnvironmentVariableW(key,nullptr,0);
@@ -43,13 +44,55 @@ void log_line(const std::string& line) noexcept {
         if(ok)++lines;
     } catch(...) {}
 }
+// Separate quotas keep world draw traffic from consuming HUD observations.
+struct Snapshot {
+    ui_quad::ToggleKey key;
+    ui_quad::CaptureSet<64> quads;
+    ui_quad::CaptureSet<16> other;
+    unsigned number=0;
+    ULONGLONG until=0;
+    void finish() {
+        if(!until)return;
+        log_line("hud_capture=end id="+std::to_string(number)+
+            " quad_samples="+std::to_string(quads.size())+
+            " other_samples="+std::to_string(other.size())+"\n",true);
+        until=0;
+    }
+    void poll(bool focused,ULONGLONG now) {
+        if(until&&(!focused||now>=until))finish();
+        if(key.sample(focused,(GetAsyncKeyState(VK_F7)&0x8000)!=0,now)&&number<4) {
+            finish();++number;quads.reset();other.reset();until=now+750;
+            log_line("hud_capture=begin id="+std::to_string(number)+
+                " tick_ms="+std::to_string(now)+" ui_enabled="+(ui_enabled?"1":"0")+"\n",true);
+        }
+    }
+    bool active(ULONGLONG now) const {return until&&now<until;}
+} snapshot;
 }
 extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT count,
                                                     const void* vertices,UINT stride) {
     if(!d)return E_POINTER;
     const auto draw=method<Draw>(d,72);
-    if(primitive!=5||count!=2||stride!=sizeof(ui_quad::Vertex)||!vertices)
+    if(primitive!=5||count!=2||stride!=sizeof(ui_quad::Vertex)||!vertices) {
+        // The second native path is observed only while capturing.
+        // Never reinterpret or transform its vertex memory.
+        if(stride==64&&snapshot.active(GetTickCount64())) {
+            try {
+                DWORD shader=0;
+                const auto hr=method<GetShader>(d,77)(d,&shader);
+                ui_quad::CaptureKey key{int(primitive),int(stride),int(count>65535?65535:count),
+                    int(shader&0xffffu),int(shader>>16),FAILED(hr)?1:0,0};
+                if(snapshot.other.insert(key)) {
+                    std::ostringstream line;
+                    line<<"hud_capture=other id="<<snapshot.number<<" primitive="<<primitive
+                        <<" count="<<count<<" stride="<<stride<<" vertex_shader=0x"<<std::hex<<shader
+                        <<" query_hr=0x"<<static_cast<unsigned long>(hr)<<std::dec<<" forwarded=1\n";
+                    log_line(line.str(),true);
+                }
+            }catch(...) {}
+        }
         return draw(d,primitive,count,vertices,stride);
+    }
     const void* chosen=vertices;
     ui_quad::Quad corrected{};
     try {
@@ -62,6 +105,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
         const bool focused=pid==GetCurrentProcessId();
         const bool down=(GetAsyncKeyState(VK_F8)&0x8000)!=0;
         const auto now=GetTickCount64();
+        snapshot.poll(focused,now);
         const bool toggle=key.sample(focused,down,now);
         if(toggle) {
             enabled=!enabled;
@@ -79,6 +123,18 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             const bool valid=ui_quad::bounds(in,bounds);
             const bool mapped=enabled&&ui_quad::map(in,corrected,int(v.width),int(v.height));
             if(mapped)chosen=corrected.data();
+            if(snapshot.active(now)&&valid&&snapshot.quads.insert(ui_quad::capture_key(in,bounds,mapped))) {
+                ui_quad::Bounds output=bounds;
+                if(mapped)ui_quad::bounds(corrected,output);
+                std::ostringstream line;
+                line<<"hud_capture=quad id="<<snapshot.number<<" viewport="<<v.width<<"x"<<v.height
+                    <<" mapped="<<mapped<<" projected="<<ui_quad::protected_projection_candidate(in)
+                    <<" z="<<in[0].z<<" rhw="<<in[0].rhw
+                    <<" input="<<bounds.l<<","<<bounds.t<<","<<bounds.r<<","<<bounds.b
+                    <<" output="<<output.l<<","<<output.t<<","<<output.r<<","<<output.b
+                    <<" uv0="<<in[0].u<<","<<in[0].v<<" uv3="<<in[3].u<<","<<in[3].v<<"\n";
+                log_line(line.str(),true);
+            }
             if(now>=next_sample||toggle) {samples=0;next_sample=now+8000;}
             if(first||samples<4) {
                 std::ostringstream line;
