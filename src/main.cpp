@@ -2001,7 +2001,7 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
     report_graphics_plan(settings);
     std::optional<hd_test::Size> target;
     if(hd) {
-        require(running_under_wine(),"HD experiment currently validated for Wine testing only");
+        std::cout<<"hd_experiment_platform="<<(running_under_wine()?"wine":"windows_native")<<"\n";
         DEVMODEW display{};display.dmSize=sizeof(display);
         require(EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&display)!=0,"Cannot read primary display mode");
         target=hd_test::Size{display.dmPelsWidth,display.dmPelsHeight};
@@ -2012,8 +2012,9 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
     auto exe=game/L"SpiderMan.exe";
     require(regular_file(exe) && file_sha(exe)==patch13::exe_sha,"US 1.3 game executable changed; launch refused");
     MovieTestImage movie_test;
-    const bool corrected=movie_fix::enabled(policy,running_under_wine());
+    const bool corrected=movie_fix::enabled(policy,running_under_wine(),hd);
     std::cout<<"movie_fix_policy="<<movie_fix::policy_name(policy)<<"\nmovie_fix_applied="<<corrected<<"\n";
+    if(hd)std::cout<<"movie_fix_required_by_hd=1\n";
     std::cout<<"local_media_fix_requested="<<local_media<<"\n";
     if(corrected||audio_fix||local_media) {
         movie_test.prepare(exe,target,audio_fix,corrected,local_media);exe=movie_test.path();

@@ -7,6 +7,10 @@ int main() {
     static_assert(!enabled(Policy::automatic,false));
     static_assert(!enabled(Policy::disabled,true) && !enabled(Policy::disabled,false));
     static_assert(enabled(Policy::forced,true) && enabled(Policy::forced,false));
+    static_assert(enabled(Policy::automatic,false,true));
+    static_assert(enabled(Policy::automatic,true,true));
+    static_assert(!enabled(Policy::disabled,false,true));
+    static_assert(!enabled(Policy::disabled,true,true));
     std::vector<unsigned char> data(image_size,0x55);
     std::copy(original.begin(),original.end(),data.begin()+offset);
     auto before=data;

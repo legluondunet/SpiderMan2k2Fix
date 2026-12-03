@@ -14,8 +14,10 @@ namespace movie_fix {
 // Native Windows video already worked in the original game. Enable the
 // validated correction automatically on Wine; native validation remains pending.
 enum class Policy { automatic, disabled, forced };
-inline constexpr bool enabled(Policy policy,bool wine) {
-    return policy==Policy::forced || (policy==Policy::automatic && wine);
+// HD needs the bounded movie routine as its verified intermediate image,
+// including on native Windows. An explicit disabled policy stays disabled.
+inline constexpr bool enabled(Policy policy,bool wine,bool hd=false) {
+    return policy==Policy::forced || (policy==Policy::automatic && (wine || hd));
 }
 inline constexpr const char* policy_name(Policy policy) {
     return policy==Policy::automatic?"auto":policy==Policy::disabled?"disabled":"forced";
