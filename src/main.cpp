@@ -24,6 +24,7 @@
 #include "graphics_plan.h"
 #include "window_observations.h"
 #include "d3d8_probe.h"
+#include "audio_focus_probe.h"
 #include "wise_levels.h"
 #include "patch13.h"
 #include "movie_fix.h"
@@ -1871,7 +1872,7 @@ static void identify(const fs::path& path) {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
@@ -1879,6 +1880,7 @@ static int run(const std::vector<fs::path>& args) {
 #ifdef _WIN32
         else if(args.size()==1) return logged_action("native-launch",[]{return native_launch();});
         else if((args.size()==2 || args.size()==3) && args[1]=="--inspect-imports") return logged_action("inspect-imports",[&]{return inspect_imports(args.size()==3?args[2]:executable_dir()/L"game"/L"SpiderMan.exe");});
+        else if(args.size()==2 && args[1]=="--probe-audio-focus") return logged_action("probe-audio-focus",[]{return run_audio_focus_probe();});
         else if(args.size()==2 && args[1]=="--probe-movie-scale") return logged_action("probe-movie-scale",[]{return run_d3d8_movie_scale_probe();});
         else if(args.size()==2 && args[1]=="--probe-movie-copy") return logged_action("probe-movie-copy",[]{return run_d3d8_movie_copy_probe();});
         else if(args.size()==2 && args[1]=="--probe-bink-cpu") return logged_action("probe-bink-cpu",[]{return probe_bink_cpu();});
