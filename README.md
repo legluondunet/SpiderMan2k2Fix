@@ -116,3 +116,7 @@ The HD UI trial also tests a separate normalized anchor mapping for native entit
 #### Targeted HUD comparison (HD UI trial)
 
 While standing still in gameplay, press F7 once to capture a bounded 750 ms sample of distinct HUD candidate geometry and the second native draw path. Up to four captures per session are supported. F8 toggles the existing 2D and widget alignment; press F7 again after toggling if comparing. The additional 64-byte vertex path is forwarded unchanged; its shader, stride and draw counts are observed only during captures. This diagnostic does not change the world camera, HUD sizing policy or validated menu anchor. Use screenshots with the runtime journal to identify the remaining HUD components.
+
+#### Experimental Hor+ projection
+
+`--launch-fov-test` adds a projection-only A/B test (compare with `--launch-ui-test`) to the existing HD UI trial. Requires `[Graphics] AspectRatio=auto` and an HD aspect above 4:3 through 16:9, within the current 2048-per-dimension limit. It retains the original 4:3 vertical perspective angle and the actual display aspect, without modifying the shared degrees-to-radians constant. Culling and all menu-model alignment under the new projection remain to be verified; objects may disappear near the wider edges. F8 toggles only the existing UI correction, not the projection. No normal launch behavior changed. See the [research notes](docs/research/us-1.3-window-and-movie-path.md).

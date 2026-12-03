@@ -2,6 +2,7 @@
 #include "hd_test.h"
 #include "movie_scale_patch.h"
 #include "ui_quad_patch.h"
+#include "fov_test.h"
 int main() {
     using namespace movie_fix;
     static_assert(enabled(Policy::automatic,true));
@@ -87,5 +88,24 @@ int main() {
        get32(pe,extra+0x178)!=extra_rva+0x1a0||get32(pe,extra+240)!=extra_rva+0x170||
        !std::equal(ui_quad_patch::widget_thunk.begin(),ui_quad_patch::widget_thunk.end(),pe.begin()+ui_quad_patch::widget_cave)||
        !std::equal(ui_quad_patch::thunk.begin(),ui_quad_patch::thunk.end(),pe.begin()+ui_quad_patch::cave))return 25;
+    using graphics::Aspect;
+    static_assert(fov_test::eligible(1920,1200,Aspect::automatic));
+    static_assert(fov_test::eligible(1920,1080,Aspect::automatic));
+    static_assert(!fov_test::eligible(1600,1200,Aspect::automatic));
+    static_assert(!fov_test::eligible(1920,1200,Aspect::classic));
+    static_assert(!fov_test::eligible(2048,768,Aspect::automatic));
+    auto fov=pe;
+    std::copy(fov_test::original.begin(),fov_test::original.end(),fov.begin()+fov_test::at);
+    std::fill_n(fov.begin()+fov_test::constant_at,4,0xcc);
+    auto bad_fov=fov;bad_fov[fov_test::constant_at]=0;
+    auto bad_fov_saved=bad_fov;
+    try{fov_test::apply(bad_fov);return 29;}catch(const std::runtime_error&){}
+    if(bad_fov!=bad_fov_saved)return 30;
+    auto expected_fov=fov;
+    std::copy(fov_test::replacement.begin(),fov_test::replacement.end(),expected_fov.begin()+fov_test::at);
+    std::copy(fov_test::reference_scale.begin(),fov_test::reference_scale.end(),expected_fov.begin()+fov_test::constant_at);
+    fov_test::apply(fov);
+    if(fov!=expected_fov)return 31;
+    try{fov_test::apply(fov);return 32;}catch(const std::runtime_error&){}
     return 0;
 }
