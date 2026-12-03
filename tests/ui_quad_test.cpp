@@ -18,5 +18,20 @@ int main() {
     if(map(q,out,1920,1200))return 6;
     q[2].y=q[3].y=200;
     if(map(q,out,1920,1200))return 7;
+    // Build 57 showed this family both inside and far outside the viewport.
+    for(auto& v:q){v.z=0;v.rhw=20;}
+    q[0].x=q[2].x=1327.75f;q[1].x=q[3].x=1483.31f;
+    q[0].y=q[1].y=349.975f;q[2].y=q[3].y=505.533f;
+    if(!protected_projection_candidate(q)||map(q,out,1920,1200))return 8;
+    for(auto& v:q){v.z=.000998333f;v.rhw=998333.f;}
+    if(protected_projection_candidate(q)||!map(q,out,1920,1200))return 9;
+    ToggleKey key;
+    if(key.sample(true,true,0)||key.sample(true,false,10)||
+       key.sample(true,false,130)||!key.sample(true,true,131)||
+       key.sample(true,true,200))return 10;
+    if(key.sample(false,true,300)||key.sample(true,true,400)||
+       key.sample(true,false,401)||key.sample(true,true,410))return 11;
+    if(key.sample(true,false,500)||key.sample(true,false,620)||
+       !key.sample(true,true,621))return 12;
     return 0;
 }

@@ -18,6 +18,33 @@ inline bool bounds(const Quad& q,Bounds& b) {
     }
     return b.r>b.l&&b.b>b.t;
 }
+// Build 57 observed a separate z=0 / RHW=20 family, including quads
+// projected millions of pixels off-screen. Its ownership is not established.
+// Preserve these vertices even when their bounds happen to lie on-screen.
+inline bool protected_projection_candidate(const Quad& q) {
+    for(const auto& v:q)
+        if(v.z==0.f&&std::fabs(v.rhw-20.f)<.001f)return true;
+    return false;
+}
+// Only arm after a stable release while focused. Focus changes and a
+// held key must never be treated as a fresh diagnostic toggle.
+class ToggleKey {
+    bool armed_=false,releasing_=false;
+    std::uint64_t released_at_=0;
+public:
+    bool sample(bool focused,bool down,std::uint64_t now) {
+        if(!focused) {armed_=false;releasing_=false;return false;}
+        if(!down) {
+            if(!releasing_) {releasing_=true;released_at_=now;}
+            if(now>=released_at_&&now-released_at_>=120)armed_=true;
+            return false;
+        }
+        releasing_=false;
+        const bool fire=armed_;
+        armed_=false;
+        return fire;
+    }
+};
 // Candidate experiment only; ownership of this draw path must be
 // confirmed by visual A/B testing. Preserve full-frame effects and
 // edge-attached horizontal cinematic bands.
@@ -26,7 +53,7 @@ inline bool map(const Quad& in,Quad& out,int w,int h) {
     const auto canvas=graphics::fit_4_3(w,h);
     if(canvas.w==w&&canvas.h==h)return false;
     Bounds b{};
-    if(!bounds(in,b))return false;
+    if(!bounds(in,b)||protected_projection_candidate(in))return false;
     if(b.l < -float(w)||b.r > 2.f*w||b.t < -float(h)||b.b > 2.f*h)return false;
     const bool across=b.l<=.02f*w&&b.r>=.98f*w;
     if(across&&((b.t<=.02f*h&&b.b>=.98f*h)||
