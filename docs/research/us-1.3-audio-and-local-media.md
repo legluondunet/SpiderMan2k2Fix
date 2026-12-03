@@ -1,0 +1,24 @@
+# US 1.3 audio and local media observations
+
+## Evidence
+
+Read-only local analysis of the official updater supplied by the maintainer. The raw DEFLATE executable stream at offset 894674 was decompressed again: 5652480 bytes, SHA-256 3d465f68d1595278ec7d7026a8194aafbc517a830ec4d7110bd1a70dc60c8572, matching the supported US 1.3 baseline. Preferred PE addresses below are specific to this build.
+
+The maintainer's earlier patched inventory contains:
+- movies/: 14 BIK files, 415504864 bytes.
+- animatic/: 22 BIK files, 245282956 bytes.
+- data/audio/: 2870 files, 231854864 bytes (2356 BIK and 514 WAV).
+- data/audio/MUSIC/: 34 BIK files, 33869248 bytes, included in the preceding audio totals.
+- data/audio/LEVELS/M0MENU/: local WAV menu effects including PAUSE2.WAV, UNPAUSE2.WAV, button_confirm.wav and button_scroll.wav.
+
+This identifies local music resources but does not establish which individual track is active in the menu or whether every runtime resource lookup uses the local copies. The original executable contains the explicit CD2 prompt and imports GetDriveTypeA and mciSendCommandA. Those imports alone do not establish CDDA playback or the nature of the disc requirement. Preserve original media verification and existing access checks. No change to disc logic.
+
+## Audio focus issue (#4)
+
+Static import inspection: DSOUND.dll ordinal 1 at IAT 0x18a97f0, thunk 0x8364d8. At 0x81953c the audio initialization routine calls this thunk with null device GUID, output at 0x148522c and null outer object. At 0x81955a it calls IDirectSound vtable +0x18 with HWND from 0x1485228 and cooperative level 3 (DSSCL_EXCLUSIVE). At 0x819600 it calls vtable +0x0c (CreateSoundBuffer), descriptor size 0x24 and flags 0x81, consistent with primary buffer plus volume control. Secondary buffer creation occurs at 0x81e0f3 with descriptor from table 0x1489c14. The engine includes strings for buffer loss and DirectSound failure reporting, but no observed loss or restore failure has yet been established. The executable also imports BinkPause, BinkSetSoundOnOff and BinkSetVolume. This makes both native stream control and DirectSound buffer state relevant to the investigation; imports and initialization alone do not establish the failure mechanism.
+
+Next diagnostic on the already working HD build: short WINEDEBUG=-all,+timestamp,+dsound trace with one reproducible menu focus loss/return. Record whether menu effects still play after music disappears. Compare the ordinary non-HD launch only if needed. Inspect Play, Stop, Restore, GetStatus, buffer flags and cooperative level events around the focus transition. No global-focus flag changes, automatic restart or other audio behavior changes without runtime evidence. No new build required for this step.
+
+## Local installation (#7)
+
+The verified installer already reconstructs the local movie, animatic and audio inventory. Next establish supported local resource use, and distinguish installation-media dependencies from any access/authentication requirement. Do not treat file presence as proof of disc independence. The existing CD check is unchanged. No proprietary assets, user logs or absolute personal paths committed.
