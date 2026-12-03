@@ -23,6 +23,9 @@
 #define DIRECTINPUT_VERSION 0x0800
 #endif
 #include <dinput.h>
+#include <mmdeviceapi.h>
+#include <audiopolicy.h>
+#include <endpointvolume.h>
 #include "runtime_payload.h"
 #include "graphics_settings.h"
 #include "graphics_plan.h"
@@ -1525,13 +1528,152 @@ static void observe_or_resize_game_window(HANDLE process,DWORD pid,NativeMode mo
 }
 // Read-only observation of the owned launch throughout gameplay. No repeated
 // window positioning, focus manipulation, or assumptions about render FPS.
-static DWORD observe_game_lifetime(HANDLE process,DWORD pid) {
+
+// Opt-in, external audio-session telemetry for the actual game process.
+// Only peak/state/volume/mute metadata is queried: no audio recording,
+// endpoint changes, game memory access, injection or forced playback.
+template<class T> struct AudioProbeCom {
+    T* p=nullptr;
+    ~AudioProbeCom(){if(p)p->Release();}
+    AudioProbeCom()=default;
+    AudioProbeCom(const AudioProbeCom&)=delete;
+    AudioProbeCom& operator=(const AudioProbeCom&)=delete;
+};
+class GameAudioProbe {
+    using Init=HRESULT (WINAPI*)(LPVOID,DWORD);
+    using Uninit=void (WINAPI*)();
+    using Create=HRESULT (WINAPI*)(REFCLSID,LPUNKNOWN,DWORD,REFIID,LPVOID*);
+    HMODULE ole_=nullptr;
+    Uninit uninit_=nullptr;
+    bool initialized_=false;
+    AudioProbeCom<IMMDeviceEnumerator> devices_;
+    DWORD pid_;
+    ULONGLONG start_=GetTickCount64();
+    unsigned samples_=0,matched_samples_=0,meter_samples_=0,errors_=0,losses_=0,returns_=0;
+    bool have_focus_=false,focused_=false;
+public:
+    explicit GameAudioProbe(DWORD pid):pid_(pid) {
+        std::cout<<"game_audio_probe_schema=1\n"
+                 <<"game_audio_probe_source=render_session_metadata\n"
+                 <<"game_audio_probe_records_pcm=0\n"
+                 <<"game_audio_probe_scope=game_pid_only\n";
+        ole_=LoadLibraryExW(L"ole32.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if(!ole_){std::cout<<"game_audio_probe_init=ole32_unavailable\n";return;}
+        const auto init=reinterpret_cast<Init>(GetProcAddress(ole_,"CoInitializeEx"));
+        uninit_=reinterpret_cast<Uninit>(GetProcAddress(ole_,"CoUninitialize"));
+        const auto create=reinterpret_cast<Create>(GetProcAddress(ole_,"CoCreateInstance"));
+        if(!init||!uninit_||!create){std::cout<<"game_audio_probe_init=exports_unavailable\n";return;}
+        const HRESULT hr=init(nullptr,COINIT_MULTITHREADED);
+        if(FAILED(hr)){std::cout<<"game_audio_probe_com_hr=0x"<<std::hex<<static_cast<unsigned long>(hr)<<std::dec<<"\n";return;}
+        initialized_=true;
+        const GUID clsid={0xbcde0395,0xe52f,0x467c,{0x8e,0x3d,0xc4,0x57,0x92,0x91,0x69,0x2e}};
+        const HRESULT result=create(clsid,nullptr,CLSCTX_INPROC_SERVER,__uuidof(IMMDeviceEnumerator),
+                                     reinterpret_cast<void**>(&devices_.p));
+        std::cout<<"game_audio_probe_enumerator_hr=0x"<<std::hex<<static_cast<unsigned long>(result)<<std::dec<<"\n";
+        if(FAILED(result)&&devices_.p){devices_.p->Release();devices_.p=nullptr;}
+    }
+    ~GameAudioProbe() {
+        std::cout<<"game_audio_probe_summary samples="<<samples_
+                 <<" matched_samples="<<matched_samples_<<" meter_samples="<<meter_samples_
+                 <<" query_errors="<<errors_<<" focus_losses="<<losses_<<" focus_returns="<<returns_<<"\n";
+        if(devices_.p){devices_.p->Release();devices_.p=nullptr;}
+        if(initialized_)uninit_();
+        if(ole_)FreeLibrary(ole_);
+    }
+    void sample() {
+        DWORD foreground=0;
+        GetWindowThreadProcessId(GetForegroundWindow(),&foreground);
+        const bool focus=foreground==pid_;
+        const char* event="none";
+        if(!have_focus_){have_focus_=true;event="initial";}
+        else if(focused_!=focus){
+            if(focus){++returns_;event="return";}else{++losses_;event="loss";}
+        }
+        focused_=focus;
+        ++samples_;
+        unsigned endpoints=0,matched=0,active=0,inactive=0,expired=0,meters=0,mutes=0,volumes=0,errors=0;
+        float peak=0.0f,min_volume=1.0f,max_volume=0.0f;
+        HRESULT scan=E_NOTIMPL;
+        if(devices_.p) {
+            AudioProbeCom<IMMDeviceCollection> collection;
+            scan=devices_.p->EnumAudioEndpoints(eRender,DEVICE_STATE_ACTIVE,&collection.p);
+            UINT count=0;
+            if(SUCCEEDED(scan)&&collection.p)scan=collection.p->GetCount(&count);
+            if(SUCCEEDED(scan)&&collection.p) {
+                for(UINT i=0;i<count;++i) {
+                    AudioProbeCom<IMMDevice> device;
+                    if(FAILED(collection.p->Item(i,&device.p))||!device.p){++errors;continue;}
+                    ++endpoints;
+                    AudioProbeCom<IAudioSessionManager2> manager;
+                    if(FAILED(device.p->Activate(__uuidof(IAudioSessionManager2),CLSCTX_INPROC_SERVER,nullptr,
+                                               reinterpret_cast<void**>(&manager.p)))||!manager.p){++errors;continue;}
+                    AudioProbeCom<IAudioSessionEnumerator> list;
+                    int n=0;
+                    if(FAILED(manager.p->GetSessionEnumerator(&list.p))||!list.p||
+                       FAILED(list.p->GetCount(&n))){++errors;continue;}
+                    for(int j=0;j<n;++j) {
+                        AudioProbeCom<IAudioSessionControl> control;
+                        AudioProbeCom<IAudioSessionControl2> identity;
+                        if(FAILED(list.p->GetSession(j,&control.p))||!control.p||
+                           FAILED(control.p->QueryInterface(__uuidof(IAudioSessionControl2),
+                               reinterpret_cast<void**>(&identity.p)))||!identity.p){++errors;continue;}
+                        DWORD session_pid=0;
+                        // S_FALSE / cross-process session ownership is not a
+                        // reliable exact PID match; accept S_OK only.
+                        if(identity.p->GetProcessId(&session_pid)!=S_OK||session_pid!=pid_)continue;
+                        ++matched;
+                        AudioSessionState state{};
+                        if(SUCCEEDED(control.p->GetState(&state))){
+                            if(state==AudioSessionStateActive)++active;
+                            else if(state==AudioSessionStateInactive)++inactive;
+                            else if(state==AudioSessionStateExpired)++expired;
+                        }else ++errors;
+                        AudioProbeCom<IAudioMeterInformation> meter;
+                        float level=0.0f;
+                        if(SUCCEEDED(control.p->QueryInterface(__uuidof(IAudioMeterInformation),
+                              reinterpret_cast<void**>(&meter.p)))&&meter.p&&
+                           SUCCEEDED(meter.p->GetPeakValue(&level))){
+                            ++meters;peak=std::max(peak,level);
+                        }else ++errors;
+                        AudioProbeCom<ISimpleAudioVolume> volume;
+                        if(SUCCEEDED(control.p->QueryInterface(__uuidof(ISimpleAudioVolume),
+                              reinterpret_cast<void**>(&volume.p)))&&volume.p){
+                            BOOL muted=FALSE;float v=0.0f;
+                            if(SUCCEEDED(volume.p->GetMute(&muted))){if(muted)++mutes;}else ++errors;
+                            if(SUCCEEDED(volume.p->GetMasterVolume(&v))){
+                                ++volumes;min_volume=std::min(min_volume,v);max_volume=std::max(max_volume,v);
+                            }else ++errors;
+                        }else ++errors;
+                    }
+                }
+            }else ++errors;
+        }
+        if(matched)++matched_samples_;
+        if(meters)++meter_samples_;
+        errors_+=errors;
+        std::cout<<"game_audio_sample_ms="<<GetTickCount64()-start_
+                 <<" focus="<<focus<<" focus_event="<<event
+                 <<" scan_hr=0x"<<std::hex<<static_cast<unsigned long>(scan)<<std::dec
+                 <<" endpoints="<<endpoints<<" sessions="<<matched<<" active="<<active
+                 <<" inactive="<<inactive<<" expired="<<expired<<" meter_count="<<meters;
+        if(meters)std::cout<<" peak="<<peak;
+        else std::cout<<" peak=unavailable";
+        std::cout<<" volume_count="<<volumes<<" muted_sessions="<<mutes;
+        if(volumes)std::cout<<" min_volume="<<min_volume<<" max_volume="<<max_volume;
+        std::cout<<" query_errors="<<errors<<"\n"<<std::flush;
+    }
+};
+
+static DWORD observe_game_lifetime(HANDLE process,DWORD pid,bool trace_audio=false) {
+    std::optional<GameAudioProbe> audio;
+    if(trace_audio)audio.emplace(pid);
     graphics::WindowObservations observations;
     unsigned monitor_samples=0,full_samples=0,display_changes=0;
     unsigned prev_width=0,prev_height=0,prev_refresh=0;
     bool have_display=false;
     DWORD wait=WAIT_TIMEOUT;
     while((wait=WaitForSingleObject(process,500))==WAIT_TIMEOUT) {
+        if(audio)audio->sample();
         auto hwnd=unique_game_window(pid);
         graphics::WindowGeometry geometry{};
         if(!hwnd||IsIconic(hwnd)||!query_game_window(hwnd,geometry)) {
@@ -1617,7 +1759,7 @@ public:
     }
 };
 static int native_launch(NativeMode mode=NativeMode::borderless,
-                         movie_fix::Policy policy=movie_fix::Policy::automatic,bool hd=false) {
+                         movie_fix::Policy policy=movie_fix::Policy::automatic,bool hd=false,bool trace_audio=false) {
     const auto root=executable_dir(), game=root/L"game";
     if(!occupied(game)) automatic_install();
     if(verify_installation(root,true,true)!=0)return 1;
@@ -1662,7 +1804,7 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
     std::cout<<"game_process_started=1\n"<<std::flush;
     observe_or_resize_game_window(process.hProcess,process.dwProcessId,mode);
     std::cout<<std::flush;
-    DWORD wait=observe_game_lifetime(process.hProcess,process.dwProcessId);
+    DWORD wait=observe_game_lifetime(process.hProcess,process.dwProcessId,trace_audio);
     DWORD exit_code=0;
     const bool ok=wait==WAIT_OBJECT_0 && GetExitCodeProcess(process.hProcess,&exit_code);
     CloseHandle(process.hProcess);
@@ -1963,7 +2105,7 @@ static void identify(const fs::path& path) {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--probe-controller-hotplug\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--probe-controller-hotplug\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
@@ -1978,6 +2120,7 @@ static int run(const std::vector<fs::path>& args) {
         else if(args.size()==2 && args[1]=="--probe-bink-cpu") return logged_action("probe-bink-cpu",[]{return probe_bink_cpu();});
         else if(args.size()==2 && args[1]=="--probe-d3d8") return logged_action("probe-d3d8",[]{return run_d3d8_probe(read_graphics_settings(executable_dir()));});
         else if(args.size()==2 && args[1]=="--diagnose-graphics") return logged_action("diagnose-graphics",[]{return diagnose_graphics();});
+        else if((args.size()==2 || (args.size()==3 && args[2]=="--hd")) && args[1]=="--diagnose-audio") return logged_action("diagnose-audio",[&]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,args.size()==3,true);});
         else if(args.size()==2 && args[1]=="--launch-windowed") return logged_action("launch-windowed",[]{return native_launch(NativeMode::windowed);});
         else if(args.size()==2 && args[1]=="--launch-movie-fix") return logged_action("launch-movie-fix",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::forced);});
         else if(args.size()==2 && args[1]=="--launch-hd") return logged_action("launch-hd",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true);});
