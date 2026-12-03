@@ -1714,19 +1714,64 @@ static DWORD observe_game_lifetime(HANDLE process,DWORD pid,bool trace_audio=fal
 }
 // Keep the verified original executable and its receipt unchanged. The
 // derived file is opt-in and never replaces an existing path.
+
+// US 1.3, explicit test only. The original WM_ACTIVATEAPP loss path
+// pauses all sounds, but the D3D_OK return path skips the matching resume.
+// Track our own outstanding focus pause in verified writable .idata padding.
+// All new branches and the flag address are image-relative (no new relocations).
+static void apply_audio_focus_test(std::vector<unsigned char>& image) {
+    require(image.size()==movie_fix::image_size,"Audio focus test image size mismatch");
+    auto replace=[&](size_t offset,const std::vector<unsigned char>& before,
+                     const std::vector<unsigned char>& after) {
+        require(before.size()==after.size()&&offset<=image.size()&&
+                before.size()<=image.size()-offset,"Audio focus test patch bounds");
+        require(std::equal(before.begin(),before.end(),image.begin()+offset),
+                "Audio focus test original bytes mismatch");
+        std::copy(after.begin(),after.end(),image.begin()+offset);
+    };
+    require(image[0x509300]==0,"Audio focus test flag storage mismatch");
+    replace(0x2a0,{0x30,0x20,0,0},{0x00,0x24,0,0});
+    replace(0x42f6ae,{0xe8,0x85,0xd1,0xbd,0xff},{0xe8,0x6d,0xf1,0xfe,0xff});
+    replace(0x401db9,{0xe9,0x17,0x72,0xc0,0xff},{0xe9,0x20,0,0,0});
+    // 0x81e820: on focus loss, acquire one pause contribution only.
+    replace(0x41e820,std::vector<unsigned char>(28,0xcc),{
+        0xe8,0,0,0,0,0x5a,0x80,0xba,0xdb,0xca,0x08,0x01,0,0x75,0x0c,
+        0xc6,0x82,0xdb,0xca,0x08,0x01,0x01,0xe9,0xfd,0xdf,0xbe,0xff,0xc3});
+    // 0x801dbe: D3D_OK only, resume if a focus pause is pending.
+    // 0x801dde: preserve the old reset-tail resume, clearing our flag.
+    std::vector<unsigned char> padding(50,0xcc);
+    padding[0]=0xc3;padding[1]=0x90;
+    replace(0x401dbe,padding,{
+        0x85,0xc0,0x75,0x1b,0xe8,0,0,0,0,0x5a,
+        0x80,0xba,0x39,0x95,0x0a,0x01,0,0x74,0x0c,
+        0xc6,0x82,0x39,0x95,0x0a,0x01,0,0xe9,0xf8,0x71,0xc0,0xff,0xc3,
+        0xe8,0,0,0,0,0x5a,0xc6,0x82,0x1d,0x95,0x0a,0x01,0,
+        0xe9,0xe5,0x71,0xc0,0xff});
+}
+
 class MovieTestImage {
     fs::path path_;
     std::string digest_;
-    bool hd_=false;
+    bool hd_=false,audio_=false;
 public:
     MovieTestImage()=default;
     MovieTestImage(const MovieTestImage&)=delete;
     MovieTestImage& operator=(const MovieTestImage&)=delete;
-    void prepare(const fs::path& original,std::optional<hd_test::Size> hd={}) {
+    void prepare(const fs::path& original,std::optional<hd_test::Size> hd={},bool audio=false,bool correct_movie=true) {
         auto image=read_exact(original,static_cast<unsigned>(movie_fix::image_size));
         require(bytes_sha(image)==patch13::exe_sha,"Movie test requires exact official US 1.3");
-        movie_fix::apply(image);
-        require(bytes_sha(image)==movie_fix::output_sha,"Movie test output SHA-256 mismatch");
+        if(correct_movie) {
+            movie_fix::apply(image);
+            require(bytes_sha(image)==movie_fix::output_sha,"Movie test output SHA-256 mismatch");
+        }
+        audio_=audio;
+        require(!audio_||!hd,"Audio focus test and HD experiment are separate");
+        if(audio_) {
+            apply_audio_focus_test(image);
+            const char* expected=correct_movie?"4117e7aee1b067d52981bf351cfc11474957ee90b5d4f0b58392ac166c5b4029":"32ec572600c68740e50afe8c6927871a0811fb56e88f24c8a13790031f012bec";
+            require(bytes_sha(image)==expected,"Audio focus test output SHA-256 mismatch");
+            std::cout<<"audio_focus_test_applied=1\naudio_focus_test_scope=paired_focus_resume_on_d3d_ok\n";
+        }
         hd_=hd.has_value();
         if(hd) {
             hd_test::apply(image,*hd);
@@ -1734,7 +1779,7 @@ public:
             std::cout<<"movie_scale_import_requested=1\n";
         }
         digest_=bytes_sha(image);
-        auto target=original.parent_path()/(hd_?L"SpiderMan.hd-test.exe":L"SpiderMan.movie-test.exe");
+        auto target=original.parent_path()/(audio_?L"SpiderMan.audio-test.exe":hd_?L"SpiderMan.hd-test.exe":L"SpiderMan.movie-test.exe");
         require(!occupied(target),"Movie test file already exists; no files replaced");
         Stage stage(original.parent_path());
         auto staged=stage.path()/L"movie-test.exe";
@@ -1755,11 +1800,11 @@ public:
                 std::cout<<"movie_test_cleanup=removed\n";return;
             }
         } catch(...) {}
-        std::cerr<<"movie_test_cleanup=not_removed; inspect "<<(hd_?"SpiderMan.hd-test.exe":"SpiderMan.movie-test.exe")<<" before retry\n";
+        std::cerr<<"movie_test_cleanup=not_removed; inspect "<<(audio_?"SpiderMan.audio-test.exe":hd_?"SpiderMan.hd-test.exe":"SpiderMan.movie-test.exe")<<" before retry\n";
     }
 };
 static int native_launch(NativeMode mode=NativeMode::borderless,
-                         movie_fix::Policy policy=movie_fix::Policy::automatic,bool hd=false,bool trace_audio=false) {
+                         movie_fix::Policy policy=movie_fix::Policy::automatic,bool hd=false,bool trace_audio=false,bool audio_fix=false) {
     const auto root=executable_dir(), game=root/L"game";
     if(!occupied(game)) automatic_install();
     if(verify_installation(root,true,true)!=0)return 1;
@@ -1780,8 +1825,8 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
     MovieTestImage movie_test;
     const bool corrected=movie_fix::enabled(policy,running_under_wine());
     std::cout<<"movie_fix_policy="<<movie_fix::policy_name(policy)<<"\nmovie_fix_applied="<<corrected<<"\n";
-    if(corrected) {
-        movie_test.prepare(exe,target);exe=movie_test.path();
+    if(corrected||audio_fix) {
+        movie_test.prepare(exe,target,audio_fix,corrected);exe=movie_test.path();
     }
     STARTUPINFOW startup{};startup.cb=sizeof(startup);
     PROCESS_INFORMATION process{};
@@ -2189,7 +2234,7 @@ static void identify(const fs::path& path) {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--inspect-audio-calls\n--probe-controller-hotplug\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix\n--inspect-audio-calls\n--probe-controller-hotplug\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
@@ -2206,6 +2251,7 @@ static int run(const std::vector<fs::path>& args) {
         else if(args.size()==2 && args[1]=="--probe-d3d8") return logged_action("probe-d3d8",[]{return run_d3d8_probe(read_graphics_settings(executable_dir()));});
         else if(args.size()==2 && args[1]=="--diagnose-graphics") return logged_action("diagnose-graphics",[]{return diagnose_graphics();});
         else if((args.size()==2 || (args.size()==3 && args[2]=="--hd")) && args[1]=="--diagnose-audio") return logged_action("diagnose-audio",[&]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,args.size()==3,true);});
+        else if(args.size()==2 && args[1]=="--launch-audio-fix") return logged_action("launch-audio-fix",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,false,true,true);});
         else if(args.size()==2 && args[1]=="--launch-windowed") return logged_action("launch-windowed",[]{return native_launch(NativeMode::windowed);});
         else if(args.size()==2 && args[1]=="--launch-movie-fix") return logged_action("launch-movie-fix",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::forced);});
         else if(args.size()==2 && args[1]=="--launch-hd") return logged_action("launch-hd",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true);});
