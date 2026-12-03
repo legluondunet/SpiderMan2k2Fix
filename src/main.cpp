@@ -19,6 +19,10 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <bcrypt.h>
+#ifndef DIRECTINPUT_VERSION
+#define DIRECTINPUT_VERSION 0x0800
+#endif
+#include <dinput.h>
 #include "runtime_payload.h"
 #include "graphics_settings.h"
 #include "graphics_plan.h"
@@ -1864,6 +1868,93 @@ static int probe_bink_cpu() {
     return 0;
 }
 
+
+struct HotplugDevices {
+    std::array<GUID,64> ids{};
+    unsigned count=0;
+    bool truncated=false;
+};
+static BOOL CALLBACK hotplug_enum_callback(const DIDEVICEINSTANCEW* instance,void* context) {
+    auto& devices=*static_cast<HotplugDevices*>(context);
+    if(devices.count==devices.ids.size()){devices.truncated=true;return DIENUM_STOP;}
+    devices.ids[devices.count++]=instance->guidInstance;
+    return DIENUM_CONTINUE;
+}
+
+// Standalone DirectInput8 device-lifetime observation. No original game or
+// input-state capture; this is not a reproduction of the engine's input loop.
+static int probe_controller_hotplug() {
+    struct Module {
+        HMODULE h;
+        ~Module(){if(h)FreeLibrary(h);}
+    } module{LoadLibraryExW(L"dinput8.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32)};
+    require(module.h!=nullptr,"System DirectInput8 unavailable");
+    using Factory=HRESULT (WINAPI*)(HINSTANCE,DWORD,REFIID,LPVOID*,LPUNKNOWN);
+    auto create=reinterpret_cast<Factory>(GetProcAddress(module.h,"DirectInput8Create"));
+    require(create!=nullptr,"DirectInput8Create unavailable");
+    const GUID iid={0xbf798031,0x483a,0x4da2,{0xaa,0x99,0x5d,0x64,0xed,0x36,0x97,0x00}};
+    struct Input {
+        IDirectInput8W* p=nullptr;
+        ~Input(){if(p)p->Release();}
+    } input;
+    const HRESULT init=create(GetModuleHandleW(nullptr),DIRECTINPUT_VERSION,iid,
+        reinterpret_cast<void**>(&input.p),nullptr);
+    std::cout<<"controller_probe=directinput8_device_lifetime\n"
+             <<"game_process_started=0\ninput_state_captured=0\n"
+             <<"factory_hr=0x"<<std::hex<<static_cast<unsigned long>(init)<<std::dec<<"\n";
+    require(SUCCEEDED(init)&&input.p,"DirectInput8Create failed");
+    struct HeldDevice {
+        IDirectInputDevice8W* p=nullptr;
+        ~HeldDevice(){if(p)p->Release();}
+    } held;
+    GUID tracked{};
+    bool tracking=false,was_attached=false,saw_detach=false,saw_return=false;
+    unsigned enumerations=0,errors=0;
+    const auto start=GetTickCount64();
+    std::cout<<"Connect one controller, disconnect it, then reconnect it. Test lasts 45 seconds.\n"<<std::flush;
+    while(GetTickCount64()-start<45000) {
+        HotplugDevices devices;
+        // A noncapturing lambda may use the wrong calling convention on x86.
+        const HRESULT en=input.p->EnumDevices(DI8DEVCLASS_GAMECTRL,
+            hotplug_enum_callback,&devices,DIEDFL_ATTACHEDONLY);
+        ++enumerations;
+        if(FAILED(en))++errors;
+        if(!tracking&&SUCCEEDED(en)&&devices.count) {
+            tracked=devices.ids[0];
+            const HRESULT hr=input.p->CreateDevice(tracked,&held.p,nullptr);
+            std::cout<<"initial_create_hr=0x"<<std::hex<<static_cast<unsigned long>(hr)<<std::dec<<"\n";
+            if(SUCCEEDED(hr)&&held.p){tracking=true;was_attached=true;}
+            else ++errors;
+        }
+        bool attached=false;
+        if(tracking&&SUCCEEDED(en)&&!devices.truncated) {
+            for(unsigned i=0;i<devices.count;++i)
+                if(IsEqualGUID(devices.ids[i],tracked))attached=true;
+            if(was_attached&&!attached)saw_detach=true;
+            if(!was_attached&&attached&&saw_detach)saw_return=true;
+            was_attached=attached;
+        }
+        std::cout<<"sample_ms="<<GetTickCount64()-start
+                 <<" enum_hr=0x"<<std::hex<<static_cast<unsigned long>(en)<<std::dec
+                 <<" attached_count="<<devices.count<<" enum_truncated="<<devices.truncated;
+        if(tracking) {
+            DIDEVCAPS caps{};caps.dwSize=sizeof(caps);
+            const HRESULT status=input.p->GetDeviceStatus(tracked);
+            const HRESULT cap=held.p->GetCapabilities(&caps);
+            std::cout<<" tracked_present="<<(SUCCEEDED(en)&&!devices.truncated?(attached?1:0):-1)
+                     <<" device_status_hr=0x"<<std::hex<<static_cast<unsigned long>(status)
+                     <<" held_caps_hr=0x"<<static_cast<unsigned long>(cap)<<std::dec;
+        }
+        std::cout<<"\n"<<std::flush;
+        Sleep(500);
+    }
+    std::cout<<"tracked_device="<<tracking<<" detach_observed="<<saw_detach
+             <<" same_guid_return_observed="<<saw_return
+             <<" enumerations="<<enumerations<<" enumeration_or_create_errors="<<errors
+             <<"\ncontroller_probe_result=completed\n";
+    return 0;
+}
+
 static void identify(const fs::path& path) {
     auto hash=file_sha(path);
     std::cout<<"executable_sha256="<<hash<<"\nexecutable_profile="<<profile(hash)<<"\n";
@@ -1872,7 +1963,7 @@ static void identify(const fs::path& path) {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--probe-controller-hotplug\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
@@ -1880,6 +1971,7 @@ static int run(const std::vector<fs::path>& args) {
 #ifdef _WIN32
         else if(args.size()==1) return logged_action("native-launch",[]{return native_launch();});
         else if((args.size()==2 || args.size()==3) && args[1]=="--inspect-imports") return logged_action("inspect-imports",[&]{return inspect_imports(args.size()==3?args[2]:executable_dir()/L"game"/L"SpiderMan.exe");});
+        else if(args.size()==2 && args[1]=="--probe-controller-hotplug") return logged_action("probe-controller-hotplug",[]{return probe_controller_hotplug();});
         else if(args.size()==2 && args[1]=="--probe-audio-focus") return logged_action("probe-audio-focus",[]{return run_audio_focus_probe();});
         else if(args.size()==2 && args[1]=="--probe-movie-scale") return logged_action("probe-movie-scale",[]{return run_d3d8_movie_scale_probe();});
         else if(args.size()==2 && args[1]=="--probe-movie-copy") return logged_action("probe-movie-copy",[]{return run_d3d8_movie_copy_probe();});
