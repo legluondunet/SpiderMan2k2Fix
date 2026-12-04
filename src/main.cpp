@@ -40,6 +40,7 @@
 #include "movie_scale_patch.h"
 #include "ui_quad_patch.h"
 #include "fov_test.h"
+#include "menu_resources.h"
 #endif
 #include <memory>
 #include <functional>
@@ -2329,6 +2330,28 @@ static int inspect_imports(const fs::path& path) {
     pe.report(std::cout);
     return 0;
 }
+static int inspect_menu_resources(const std::vector<fs::path>& paths) {
+    std::cout<<"menu_resource_scan_schema=1\nscan_mode=literal_ascii_read_only\ngame_process_started=0\n";
+    for(std::size_t i=0;i<paths.size();++i) {
+        const auto& path=paths[i];
+        require(regular_file(path),"Menu resource input must be a regular file");
+        const auto size=fs::file_size(path);
+        require(size<=menu_resources::max_bytes,"Menu resource input exceeds scan limit");
+        std::ifstream in(path,std::ios::binary);
+        require(bool(in),"Cannot open menu resource");
+        const auto report=menu_resources::scan(in);
+        require(report.bytes==size&&fs::file_size(path)==size,"Resource size changed during scan");
+        std::cout<<"package_index="<<i+1<<" name="<<path.filename().u8string()<<" bytes="<<report.bytes<<"\n";
+        for(std::size_t j=0;j<menu_resources::markers.size();++j) {
+            const auto& hit=report.hits[j];
+            std::cout<<"marker="<<menu_resources::markers[j]<<" count="<<hit.count<<" offsets=";
+            for(std::size_t k=0;k<hit.stored;++k)std::cout<<(k?",":"")<<hit.first[k];
+            std::cout<<"\n";
+        }
+    }
+    std::cout<<"scan_complete=1\nabsence_is_not_proof=1\n";
+    return 0;
+}
 static int inspect_audio_calls() {
     const auto path=executable_dir()/L"game"/L"SpiderMan.exe";
     require(regular_file(path)&&fs::file_size(path)==movie_fix::image_size&&
@@ -2521,7 +2544,7 @@ static bool runtime_log_enabled() {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--audit-cd2-resources [image]\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--launch-ui-test [--original-ui]\n--launch-fov-test [--original-ui]\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--probe-controller-hotplug\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--audit-cd2-resources [image]\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--launch-ui-test [--original-ui]\n--launch-fov-test [--original-ui]\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--inspect-menu-resources [package]\n--probe-controller-hotplug\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
@@ -2529,6 +2552,11 @@ static int run(const std::vector<fs::path>& args) {
 #ifdef _WIN32
         else if(args.size()==1) return logged_action("native-launch",[]{return native_launch();},false,runtime_log_enabled());
         else if((args.size()==2 || args.size()==3) && args[1]=="--inspect-imports") return logged_action("inspect-imports",[&]{return inspect_imports(args.size()==3?args[2]:executable_dir()/L"game"/L"SpiderMan.exe");});
+        else if((args.size()==2||args.size()==3)&&args[1]=="--inspect-menu-resources") return logged_action("inspect-menu-resources",[&]{
+            if(args.size()==3)return inspect_menu_resources({args[2]});
+            const auto data=executable_dir()/L"game"/L"data";
+            return inspect_menu_resources({data/L"COMMON.pkg",data/L"bonus"/L"MENU.pkg"});
+        });
         else if(args.size()==2 && args[1]=="--inspect-audio-calls") return logged_action("inspect-audio-calls",[]{return inspect_audio_calls();});
         else if(args.size()==2 && args[1]=="--probe-controller-hotplug") return logged_action("probe-controller-hotplug",[]{return probe_controller_hotplug();});
         else if(args.size()==2 && args[1]=="--probe-audio-focus") return logged_action("probe-audio-focus",[]{return run_audio_focus_probe();});

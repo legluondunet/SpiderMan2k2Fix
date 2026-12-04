@@ -101,3 +101,8 @@ add_executable(ui_quad_test tests/ui_quad_test.cpp)
 target_compile_features(ui_quad_test PRIVATE cxx_std_17)
 target_include_directories(ui_quad_test PRIVATE src)
 add_test(NAME ui_quad COMMAND ui_quad_test)
+
+add_executable(menu_resources_test tests/menu_resources_test.cpp)
+target_compile_features(menu_resources_test PRIVATE cxx_std_17)
+target_include_directories(menu_resources_test PRIVATE src)
+add_test(NAME menu_resources COMMAND menu_resources_test)

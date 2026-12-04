@@ -157,3 +157,7 @@ Current validation: 1920x1080 under Wine and 1920x1200 under native Windows have
 #### Menu typography status
 
 The first pause-only quad scaling experiment was rejected after visual testing: the heading appeared doubled and entries did not improve sufficiently. It has been removed. The next design should operate at the native text/widget layout level, preserving whole-line centering, selection animation, all glyph layers and localization. Apply automatic canvas-relative sizing only to confirmed screens needing improvement, including pause and its submenus. Existing HUD and UI mappings remain unchanged. No general font scaling is enabled yet.
+
+#### Native menu resource research
+
+`--inspect-menu-resources [package]` scans local installed `game/data/COMMON.pkg` and `game/data/bonus/MENU.pkg` by default, or one explicitly supplied file. It records counts and at most eight byte offsets per predefined ASCII marker, case-insensitively, without extracting assets, launching the game or modifying resources. The bounded streaming scan is not a package parser: zero matches may mean binary encoding or compression, and positive matches do not establish script entry boundaries or ownership. This diagnostic is independent of Log=0 normal launches. Pause typography remains unchanged pending the research.
