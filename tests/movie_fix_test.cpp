@@ -128,8 +128,10 @@ int main() {
        get32(fov,extra+0x124)!=extra_rva+0x180||
        get32(fov,extra+0x128)!=extra_rva+0x1a0||
        get32(fov,extra+0x12c)!=extra_rva+0x1e0||
-       get32(fov,extra+0x130)!=0||get32(fov,extra+240)!=extra_rva+0x1c0||
-       get32(fov,extra+0x1d0)!=0||
+       get32(fov,extra+0x130)!=0||get32(fov,extra+240)!=extra_rva+0x1c4||
+       get32(fov,extra+0x1d4)!=0||fov[extra+0x1c0]!=0||
+       std::memcmp(fov.data()+extra+0x1a2,"SpiderMan2k2FixWidgetTransform",31)!=0||
+       get32(fov,extra+252)!=extra_rva+0x1d8||
        !std::equal(script_observer_patch::thunk.begin(),script_observer_patch::thunk.end(),fov.begin()+script_observer_patch::cave))return 36;
     // The new observer must also coexist with the independent audio flag.
     std::copy(script_observer_patch::original.begin(),script_observer_patch::original.end(),audio_ui.begin()+script_observer_patch::call_at);
