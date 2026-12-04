@@ -30,10 +30,10 @@ bool ui_enabled() noexcept {
     return enabled;
 }
 int widget_width=0,widget_height=0;
-void log_line(const std::string& line,bool capture=false) noexcept {
-    static unsigned regular_lines=0,capture_lines=0;
-    auto& lines=capture?capture_lines:regular_lines;
-    if(lines>=(capture?400u:128u))return;
+void log_line(const std::string& line,bool capture=false,bool focus=false) noexcept {
+    static unsigned regular_lines=0,capture_lines=0,focus_lines=0;
+    auto& lines=focus?focus_lines:capture?capture_lines:regular_lines;
+    if(lines>=(focus?256u:capture?400u:128u))return;
     try {
         constexpr wchar_t key[]=L"SPIDERMAN2K2FIX_MOVIE_TRACE";
         const DWORD length=GetEnvironmentVariableW(key,nullptr,0);
@@ -52,6 +52,97 @@ void log_line(const std::string& line,bool capture=false) noexcept {
         CloseHandle(file);
         if(ok)++lines;
     } catch(...) {}
+}
+// Passive in-process observation on the game window's own GUI thread.
+// No replacement WndProc, injected input, synthesized focus or audio action.
+// The statically imported DLL lives for the child process lifetime.
+struct CreationParameters {UINT adapter;DWORD type;HWND focus;DWORD flags;};
+using GetCreation=HRESULT (WINAPI*)(void*,CreationParameters*);
+HWND observed_focus_window=nullptr;
+HHOOK focus_hook=nullptr;
+unsigned focus_events=0;
+const char* focus_message(UINT m) noexcept {
+    switch(m) {
+        case WM_ACTIVATEAPP:return "WM_ACTIVATEAPP";
+        case WM_ACTIVATE:return "WM_ACTIVATE";
+        case WM_KILLFOCUS:return "WM_KILLFOCUS";
+        case WM_SETFOCUS:return "WM_SETFOCUS";
+        case WM_NCACTIVATE:return "WM_NCACTIVATE";
+        case WM_SIZE:return "WM_SIZE";
+        case WM_CANCELMODE:return "WM_CANCELMODE";
+        case WM_NCDESTROY:return "WM_NCDESTROY";
+        default:return nullptr;
+    }
+}
+LRESULT CALLBACK observe_focus_message(int code,WPARAM wp,LPARAM lp) {
+    if(code>=0&&lp) {
+        const auto& m=*reinterpret_cast<const CWPSTRUCT*>(lp);
+        if(m.hwnd==observed_focus_window) {
+            if(const auto name=focus_message(m.message)) {
+                if(focus_events<240) {
+                    ++focus_events;
+                    try {
+                        DWORD pid=0;
+                        GetWindowThreadProcessId(GetForegroundWindow(),&pid);
+                        std::ostringstream line;
+                        line<<"focus_message="<<name<<" tick_ms="<<GetTickCount64()
+                            <<" foreground_game="<<(pid==GetCurrentProcessId())
+                            <<" iconic="<<(IsIconic(m.hwnd)!=FALSE);
+                        // Only message-specific activation/size states, never input
+                        // data, window titles, or another process's identifiers.
+                        if(m.message==WM_ACTIVATEAPP||m.message==WM_NCACTIVATE)
+                            line<<" active="<<(m.wParam!=0);
+                        else if(m.message==WM_ACTIVATE)
+                            line<<" active="<<(LOWORD(m.wParam)!=WA_INACTIVE)
+                                <<" activation="<<LOWORD(m.wParam)<<" minimized="<<(HIWORD(m.wParam)!=0);
+                        else if(m.message==WM_SIZE)line<<" size_state="<<m.wParam;
+                        line<<"\n";
+                        log_line(line.str(),false,true);
+                    }catch(...) {}
+                }
+                if(m.message==WM_NCDESTROY) {
+                    const HHOOK old=focus_hook;
+                    focus_hook=nullptr;observed_focus_window=nullptr;
+                    if(old)UnhookWindowsHookEx(old);
+                    return CallNextHookEx(nullptr,code,wp,lp);
+                }
+            }
+        }
+    }
+    return CallNextHookEx(nullptr,code,wp,lp);
+}
+void ensure_focus_observer(void* d,ULONGLONG now) noexcept {
+    static ULONGLONG next_attempt=0;
+    static unsigned attempts=0;
+    if(focus_hook||now<next_attempt||attempts>=16)return;
+    next_attempt=now+1000;++attempts;
+    try {
+        CreationParameters p{};
+        const auto hr=method<GetCreation>(d,9)(d,&p);
+        DWORD pid=0;
+        const DWORD tid=SUCCEEDED(hr)&&p.focus?GetWindowThreadProcessId(p.focus,&pid):0;
+        // Limit installation to the same process AND current GUI thread:
+        // no remote hooks, no cross-thread journal writes.
+        if(!tid||pid!=GetCurrentProcessId()||tid!=GetCurrentThreadId()) {
+            std::ostringstream line;
+            line<<"focus_observer=not_installed reason=window_or_thread_unavailable"
+                <<" creation_hr=0x"<<std::hex<<static_cast<unsigned long>(hr)<<std::dec
+                <<" attempt="<<attempts<<"\n";
+            log_line(line.str(),false,true);return;
+        }
+        observed_focus_window=p.focus;
+        focus_hook=SetWindowsHookExW(WH_CALLWNDPROC,observe_focus_message,nullptr,tid);
+        const DWORD error=focus_hook?0:GetLastError();
+        if(!focus_hook){observed_focus_window=nullptr;focus_thread=0;}
+        DWORD foreground=0;
+        GetWindowThreadProcessId(GetForegroundWindow(),&foreground);
+        std::ostringstream line;
+        line<<"focus_observer="<<(focus_hook?"installed":"failed")
+            <<" scope=game_window_thread tick_ms="<<now<<" win32_error="<<error
+            <<" foreground_game="<<(foreground==GetCurrentProcessId())
+            <<" iconic="<<(IsIconic(p.focus)!=FALSE)<<"\n";
+        log_line(line.str(),false,true);
+    }catch(...) {}
 }
 // Separate quotas keep world draw traffic from consuming HUD observations.
 struct Snapshot {
@@ -112,6 +203,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
         DWORD pid=0;GetWindowThreadProcessId(GetForegroundWindow(),&pid);
         const bool focused=pid==GetCurrentProcessId();
         const auto now=GetTickCount64();
+        ensure_focus_observer(d,now);
         snapshot.poll(focused,now);
         // F8 no longer changes the session policy: native menu models
         // may keep their transform cached until the next menu construction.
