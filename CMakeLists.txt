@@ -106,3 +106,8 @@ add_executable(menu_resources_test tests/menu_resources_test.cpp)
 target_compile_features(menu_resources_test PRIVATE cxx_std_17)
 target_include_directories(menu_resources_test PRIVATE src)
 add_test(NAME menu_resources COMMAND menu_resources_test)
+
+add_executable(script_index_test tests/script_index_test.cpp)
+target_compile_features(script_index_test PRIVATE cxx_std_17)
+target_include_directories(script_index_test PRIVATE src)
+add_test(NAME script_index COMMAND script_index_test)

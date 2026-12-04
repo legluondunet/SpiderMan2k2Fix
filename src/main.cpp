@@ -41,6 +41,7 @@
 #include "ui_quad_patch.h"
 #include "fov_test.h"
 #include "menu_resources.h"
+#include "script_index.h"
 #endif
 #include <memory>
 #include <functional>
@@ -2352,6 +2353,50 @@ static int inspect_menu_resources(const std::vector<fs::path>& paths) {
     std::cout<<"scan_complete=1\nabsence_is_not_proof=1\n";
     return 0;
 }
+static int inspect_script_index(const fs::path& data) {
+    safe_directory(data);
+    std::cout<<"script_index_schema=1\nmode=read_only_metadata\ngame_process_started=0\n";
+    std::vector<fs::path> paths;
+    for(const auto& dir:{data,data/L"bonus",data/L"levels"}) {
+        if(!fs::exists(dir))continue;
+        safe_directory(dir);
+        for(const auto& item:fs::directory_iterator(dir))
+            if(upper(item.path().extension().u8string())==".PKG"&&regular_file(item.path()))paths.push_back(item.path());
+    }
+    std::sort(paths.begin(),paths.end());
+    require(!paths.empty()&&paths.size()<=512,"Unexpected package count");
+    unsigned supported=0,failed=0,found=0;
+    for(const auto& path:paths) {
+        const auto label=path.lexically_relative(data).generic_u8string();
+        try {
+            const auto size=fs::file_size(path);
+            std::ifstream in(path,std::ios::binary);
+            require(bool(in),"Cannot open package");
+            const auto entries=script_index::index(in,size);
+            ++supported;
+            unsigned scripts=0;
+            for(const auto& e:entries) {
+                if(!script_index::suffix(e.name,".sx")&&!script_index::suffix(e.name,".sxl")&&!script_index::suffix(e.name,".scn"))continue;
+                std::cout<<"resource package="<<label<<" entry="<<e.name<<" offset="<<e.offset<<" size="<<e.size<<"\n";
+                if(!script_index::suffix(e.name,".sx"))continue;
+                ++scripts;
+                try {
+                    require(e.size<=8*1024*1024,"SX exceeds metadata limit");
+                    std::string bytes(static_cast<std::size_t>(e.size),'\0');
+                    script_index::read_at(in,e.offset,bytes.data(),bytes.size());
+                    const auto desc=script_index::describe(bytes);
+                    std::cout<<"sx package="<<label<<" entry="<<e.name<<" strings="<<desc.strings<<" objects="<<desc.objects
+                             <<" pause_object="<<desc.pause_object<<" pause_literal="<<desc.pause_literal<<"\n";
+                    if(desc.pause_object)++found;
+                }catch(const std::exception& e){++failed;std::cout<<"sx_error package="<<label<<" reason="<<e.what()<<"\n";}
+            }
+            std::cout<<"package_index_ok="<<label<<" entries="<<entries.size()<<" sx_count="<<scripts<<"\n";
+        }catch(const std::exception& e){++failed;std::cout<<"package_index_error="<<label<<" reason="<<e.what()<<"\n";}
+    }
+    std::cout<<"packages="<<paths.size()<<" supported_indexes="<<supported<<" errors="<<failed
+             <<" pause_object_matches="<<found<<"\nscan_complete=1\nabsence_is_not_proof=1\n";
+    return failed?1:0;
+}
 static int inspect_audio_calls() {
     const auto path=executable_dir()/L"game"/L"SpiderMan.exe";
     require(regular_file(path)&&fs::file_size(path)==movie_fix::image_size&&
@@ -2544,7 +2589,7 @@ static bool runtime_log_enabled() {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--audit-cd2-resources [image]\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--launch-ui-test [--original-ui]\n--launch-fov-test [--original-ui]\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--inspect-menu-resources [package]\n--probe-controller-hotplug\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--audit-cd2-resources [image]\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--launch-ui-test [--original-ui]\n--launch-fov-test [--original-ui]\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--inspect-menu-resources [package]\n--inspect-script-index\n--probe-controller-hotplug\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
@@ -2552,6 +2597,7 @@ static int run(const std::vector<fs::path>& args) {
 #ifdef _WIN32
         else if(args.size()==1) return logged_action("native-launch",[]{return native_launch();},false,runtime_log_enabled());
         else if((args.size()==2 || args.size()==3) && args[1]=="--inspect-imports") return logged_action("inspect-imports",[&]{return inspect_imports(args.size()==3?args[2]:executable_dir()/L"game"/L"SpiderMan.exe");});
+        else if(args.size()==2&&args[1]=="--inspect-script-index") return logged_action("inspect-script-index",[]{return inspect_script_index(executable_dir()/L"game"/L"data");});
         else if((args.size()==2||args.size()==3)&&args[1]=="--inspect-menu-resources") return logged_action("inspect-menu-resources",[&]{
             if(args.size()==3)return inspect_menu_resources({args[2]});
             const auto data=executable_dir()/L"game"/L"data";

@@ -161,3 +161,5 @@ The first pause-only quad scaling experiment was rejected after visual testing: 
 #### Native menu resource research
 
 `--inspect-menu-resources [package]` scans local installed `game/data/COMMON.pkg` and `game/data/bonus/MENU.pkg` by default, or one explicitly supplied file. It records counts and at most eight byte offsets per predefined ASCII marker, case-insensitively, without extracting assets, launching the game or modifying resources. The bounded streaming scan is not a package parser: zero matches may mean binary encoding or compression, and positive matches do not establish script entry boundaries or ownership. This diagnostic is independent of Log=0 normal launches. Pause typography remains unchanged pending the research.
+
+`--inspect-script-index` inventories the observed v8 package indexes in installed data/, data/bonus/ and data/levels/. It reads only indexes and bounded .SX metadata, records .SX/.SXL/.SCN locations, and distinguishes an exact pause_menu object from a substring match. Unsupported layouts or metadata are explicitly reported. No extraction, game launch or modification. This is a research diagnostic, not a general package decoder.
