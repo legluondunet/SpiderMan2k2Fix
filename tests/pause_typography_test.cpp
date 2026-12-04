@@ -2,6 +2,16 @@
 #include <vector>
 int main() {
     using namespace pause_typography;
+    // Pin the approved second-trial values independently of the rule table.
+    static_assert(normal_new==0x3fe66666 && pulse_new==0x40200000 && title_new==0x403e147b);
+    unsigned titles=0,ordinary=0,peaks=0;
+    for(const auto& rule:rules) {
+        if(rule.old_bits==0x400ccccd&&rule.new_bits==0x403e147b)++titles;
+        else if(rule.old_bits==0x3f99999a&&rule.new_bits==0x3fe66666)++ordinary;
+        else if(rule.old_bits==0x40000000&&rule.new_bits==0x40200000)++peaks;
+        else return 13;
+    }
+    if(titles!=2||ordinary!=42||peaks!=13)return 14;
     // Synthetic code has the same verified function lengths and literal
     // positions, but no original game code or assets. Fill other words
     // with zero-mode instructions; give each function a link operand.

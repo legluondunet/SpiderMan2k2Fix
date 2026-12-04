@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <limits>
 namespace pause_typography {
-inline constexpr std::uint32_t normal=0x3f99999a,normal_new=0x3fc00000,
-    pulse=0x40000000,pulse_new=0x400ccccd,title=0x400ccccd,title_new=0x4028f5c3;
+inline constexpr std::uint32_t normal=0x3f99999a,normal_new=0x3fe66666,
+    pulse=0x40000000,pulse_new=0x40200000,title=0x400ccccd,title_new=0x403e147b;
 struct Rule {std::size_t fn,offset;std::uint32_t old_bits,new_bits;};
 inline constexpr auto rules=[] {
     std::array<Rule,57> out{};
