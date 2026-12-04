@@ -63,5 +63,32 @@ int main() {
     q[0].x=q[2].x=96;q[1].x=q[3].x=98;
     q[0].y=q[1].y=60;q[2].y=q[3].y=1020;
     if(!bounds(q,bb)||overscan_matte_outline(q,bb,1920,1080)||!map(q,out,1920,1080))return 22;
+    // Capture classification is independent of the mapping decision.
+    Quad glyph{{{900,420,.00033f,330000.f,0xffffffff,.2f,.3f},
+                {920,420,.00033f,330000.f,0xffffffff,.24f,.3f},
+                {900,450,.00033f,330000.f,0xffffffff,.2f,.38f},
+                {920,450,.00033f,330000.f,0xffffffff,.24f,.38f}}};
+    if(!bounds(glyph,bb)||capture_family(glyph,bb,1920,1080)!=CaptureFamily::atlas_candidate)return 23;
+    const auto akey=capture_key(glyph,bb,true,1);
+    if(akey==capture_key(glyph,bb,true,2))return 24;
+    glyph[0].u+=.01f;
+    if(akey==capture_key(glyph,bb,true,1))return 25;
+    CaptureBuckets buckets;
+    for(int i=0;i<40;++i) {
+        CaptureKey k{};k[0]=i;
+        if(!buckets.insert(CaptureFamily::atlas_candidate,k))return 26;
+    }
+    CaptureKey extra{};extra[0]=40;
+    if(buckets.insert(CaptureFamily::atlas_candidate,extra)||
+       !buckets.insert(CaptureFamily::small,extra)||
+       !buckets.insert(CaptureFamily::projected,extra)||
+       !buckets.insert(CaptureFamily::large,extra)||buckets.size()!=43)return 27;
+    buckets.reset();if(buckets.size()!=0)return 28;
+    TextureTokens tokens;
+    if(tokens.token(0)!=0||tokens.token(100)!=1||tokens.token(200)!=2||
+       tokens.token(100)!=1)return 29;
+    tokens.reset();if(tokens.token(200)!=1)return 30;
+    for(std::uintptr_t i=1;i<=63;++i)if(tokens.token(i)!=int(i+1))return 31;
+    if(tokens.token(500)!=-1||tokens.token(200)!=1)return 32;
     return 0;
 }

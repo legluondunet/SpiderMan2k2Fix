@@ -47,7 +47,7 @@ public:
 };
 // A bounded, user-triggered HUD capture. Distinguish geometry and draw
 // families instead of repeatedly sampling the first background tiles.
-using CaptureKey=std::array<int,7>;
+using CaptureKey=std::array<int,12>;
 template<std::size_t N> class CaptureSet {
     std::array<CaptureKey,N> entries_{};
     std::size_t used_=0;
@@ -66,11 +66,70 @@ inline int capture_bin(float value) {
     if(!std::isfinite(value))return 0;
     return int((std::max)(-32768.f,(std::min)(32768.f,value))/4.f);
 }
-inline CaptureKey capture_key(const Quad& q,const Bounds& b,bool mapped) {
+inline int uv_bin(float v) {
+    if(!std::isfinite(v))return 0;
+    return int((std::max)(-32.f,(std::min)(32.f,v))*1024.f);
+}
+inline CaptureKey capture_key(const Quad& q,const Bounds& b,bool mapped,int texture=0) {
     return {capture_bin(b.l),capture_bin(b.t),capture_bin(b.r),capture_bin(b.b),
             protected_projection_candidate(q)?1:0,mapped?1:0,
-            capture_bin(q[0].z*100000.f)};
+            capture_bin(q[0].z*100000.f),texture,
+            uv_bin(q[0].u),uv_bin(q[0].v),uv_bin(q[3].u),uv_bin(q[3].v)};
 }
+// Diagnostic categories, NOT ownership or rendering rules. Separate
+// quotas prevent animated glyphs and projected world effects from
+// exhausting the budget before other visible HUD elements appear.
+enum class CaptureFamily {projected,large,atlas_candidate,small};
+inline CaptureFamily capture_family(const Quad& q,const Bounds& b,int w,int h) {
+    if(protected_projection_candidate(q))return CaptureFamily::projected;
+    if(b.r-b.l>.35f*w||b.b-b.t>.35f*h)return CaptureFamily::large;
+    float ul=q[0].u,ur=ul,vt=q[0].v,vb=vt;
+    for(const auto& v:q) {
+        if(!std::isfinite(v.u)||!std::isfinite(v.v))return CaptureFamily::small;
+        ul=(std::min)(ul,v.u);ur=(std::max)(ur,v.u);
+        vt=(std::min)(vt,v.v);vb=(std::max)(vb,v.v);
+    }
+    if(b.r-b.l<=.2f*w&&b.b-b.t<=.2f*h&&
+       ur-ul>0.f&&ur-ul<=.25f&&vb-vt>0.f&&vb-vt<=.25f)
+        return CaptureFamily::atlas_candidate;
+    return CaptureFamily::small;
+}
+inline const char* family_name(CaptureFamily f) {
+    switch(f) {
+        case CaptureFamily::projected:return "projected";
+        case CaptureFamily::large:return "large";
+        case CaptureFamily::atlas_candidate:return "atlas_candidate";
+        default:return "small";
+    }
+}
+struct CaptureBuckets {
+    CaptureSet<16> projected,large;
+    CaptureSet<40> atlas;
+    CaptureSet<24> small;
+    void reset(){projected.reset();large.reset();atlas.reset();small.reset();}
+    std::size_t size()const{return projected.size()+large.size()+atlas.size()+small.size();}
+    bool insert(CaptureFamily f,const CaptureKey& k){
+        switch(f) {
+            case CaptureFamily::projected:return projected.insert(k);
+            case CaptureFamily::large:return large.insert(k);
+            case CaptureFamily::atlas_candidate:return atlas.insert(k);
+            default:return small.insert(k);
+        }
+    }
+};
+// Numeric capture-local texture tokens. No raw pointer values are logged.
+class TextureTokens {
+    std::array<std::uintptr_t,64> ids_{};
+    std::size_t used_=0;
+public:
+    void reset(){used_=0;}
+    int token(std::uintptr_t id) {
+        if(!id)return 0;
+        for(std::size_t i=0;i<used_;++i)if(ids_[i]==id)return int(i+1);
+        if(used_==ids_.size())return -1;
+        ids_[used_++]=id;return int(used_);
+    }
+};
 // Normalize the same centered canvas map used for 2D vertices.
 inline bool map_anchor(float x,float y,int w,int h,float& ox,float& oy) {
     if(!std::isfinite(x)||!std::isfinite(y)||x<0||x>1||y<0||y>1||

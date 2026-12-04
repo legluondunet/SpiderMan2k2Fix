@@ -16,6 +16,8 @@ template<class F> F method(void* p,unsigned i) {
 }
 using Draw=HRESULT (WINAPI*)(void*,UINT,UINT,const void*,UINT);
 using GetShader=HRESULT (WINAPI*)(void*,DWORD*);
+using GetTexture=HRESULT (WINAPI*)(void*,DWORD,void**);
+using ReleaseTexture=ULONG (WINAPI*)(void*);
 struct Viewport {DWORD x,y,width,height;float minz,maxz;};
 using GetView=HRESULT (WINAPI*)(void*,Viewport*);
 static_assert(sizeof(Viewport)==24);
@@ -33,7 +35,7 @@ int widget_width=0,widget_height=0;
 void log_line(const std::string& line,bool capture=false,bool focus=false) noexcept {
     static unsigned regular_lines=0,capture_lines=0,focus_lines=0;
     auto& lines=focus?focus_lines:capture?capture_lines:regular_lines;
-    if(lines>=(focus?256u:capture?400u:128u))return;
+    if(lines>=(focus?256u:capture?480u:128u))return;
     try {
         constexpr wchar_t key[]=L"SPIDERMAN2K2FIX_MOVIE_TRACE";
         const DWORD length=GetEnvironmentVariableW(key,nullptr,0);
@@ -149,7 +151,8 @@ void ensure_focus_observer(void* d,ULONGLONG now) noexcept {
 // Separate quotas keep world draw traffic from consuming HUD observations.
 struct Snapshot {
     ui_quad::ToggleKey key;
-    ui_quad::CaptureSet<64> quads;
+    ui_quad::CaptureBuckets quads;
+    ui_quad::TextureTokens textures;
     ui_quad::CaptureSet<16> other;
     unsigned number=0;
     ULONGLONG until=0;
@@ -157,18 +160,31 @@ struct Snapshot {
         if(!until)return;
         log_line("hud_capture=end id="+std::to_string(number)+
             " quad_samples="+std::to_string(quads.size())+
+            " projected_samples="+std::to_string(quads.projected.size())+
+            " large_samples="+std::to_string(quads.large.size())+
+            " atlas_samples="+std::to_string(quads.atlas.size())+
+            " small_samples="+std::to_string(quads.small.size())+
             " other_samples="+std::to_string(other.size())+"\n",true);
         until=0;
     }
     void poll(bool focused,ULONGLONG now) {
         if(until&&(!focused||now>=until))finish();
         if(key.sample(focused,(GetAsyncKeyState(VK_F7)&0x8000)!=0,now)&&number<4) {
-            finish();++number;quads.reset();other.reset();until=now+750;
+            finish();++number;quads.reset();textures.reset();other.reset();until=now+750;
             log_line("hud_capture=begin id="+std::to_string(number)+
                 " tick_ms="+std::to_string(now)+" ui_enabled="+(ui_enabled()?"1":"0")+"\n",true);
         }
     }
     bool active(ULONGLONG now) const {return until&&now<until;}
+    int texture_token(void* d) noexcept {
+        void* texture=nullptr;
+        const auto hr=method<GetTexture>(d,60)(d,0,&texture);
+        if(FAILED(hr))return -2;
+        if(!texture)return 0;
+        const int token=textures.token(reinterpret_cast<std::uintptr_t>(texture));
+        method<ReleaseTexture>(texture,2)(texture);
+        return token;
+    }
 } snapshot;
 }
 extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT count,
@@ -222,17 +238,22 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             const bool valid=ui_quad::bounds(in,bounds);
             const bool mapped=enabled&&ui_quad::map(in,corrected,int(v.width),int(v.height));
             if(mapped)chosen=corrected.data();
-            if(snapshot.active(now)&&valid&&snapshot.quads.insert(ui_quad::capture_key(in,bounds,mapped))) {
+            if(snapshot.active(now)&&valid) {
+                const auto family=ui_quad::capture_family(in,bounds,int(v.width),int(v.height));
+                const int texture=snapshot.texture_token(d);
+                if(snapshot.quads.insert(family,ui_quad::capture_key(in,bounds,mapped,texture))) {
                 ui_quad::Bounds output=bounds;
                 if(mapped)ui_quad::bounds(corrected,output);
                 std::ostringstream line;
                 line<<"hud_capture=quad id="<<snapshot.number<<" viewport="<<v.width<<"x"<<v.height
+                    <<" family="<<ui_quad::family_name(family)<<" texture="<<texture
                     <<" mapped="<<mapped<<" projected="<<ui_quad::protected_projection_candidate(in)
                     <<" z="<<in[0].z<<" rhw="<<in[0].rhw
                     <<" input="<<bounds.l<<","<<bounds.t<<","<<bounds.r<<","<<bounds.b
                     <<" output="<<output.l<<","<<output.t<<","<<output.r<<","<<output.b
                     <<" uv0="<<in[0].u<<","<<in[0].v<<" uv3="<<in[3].u<<","<<in[3].v<<"\n";
                 log_line(line.str(),true);
+                }
             }
             if(now>=next_sample||toggle) {samples=0;next_sample=now+8000;}
             if(first||samples<4) {
