@@ -90,34 +90,5 @@ int main() {
     tokens.reset();if(tokens.token(200)!=1)return 30;
     for(std::uintptr_t i=1;i<=63;++i)if(tokens.token(i)!=int(i+1))return 31;
     if(tokens.token(500)!=-1||tokens.token(200)!=1)return 32;
-    // Real capture 3 geometry, normalized across the approved sizes.
-    Quad title{{{831.77f,358.691f,.000581667f,581667.f,0xffffffff,.447266f,.0742188f},
-                {865.65f,358.691f,.000581667f,581667.f,0xffffffff,.488281f,.0742188f},
-                {831.77f,407.971f,.000581667f,581667.f,0xffffffff,.447266f,.134766f},
-                {865.65f,407.971f,.000581667f,581667.f,0xffffffff,.488281f,.134766f}}};
-    PauseSequence seq;
-    if(pause_part(title,1920,1080)!=PausePart::title||
-       seq.observe(PausePart::title)!=PausePart::none||
-       seq.observe(PausePart::backdrop)!=PausePart::none||
-       seq.observe(PausePart::title)!=PausePart::title||
-       seq.observe(PausePart::none)!=PausePart::none||
-       seq.observe(PausePart::entry)!=PausePart::none)return 33;
-    for(const auto size:std::array<std::array<int,2>,5>{{{640,480},{1280,720},{1280,1024},{1920,1080},{1920,1200}}}) {
-        const int w=size[0],h=size[1];
-        Quad scaled=title;
-        for(auto& v:scaled){v.x*=w/1920.f;v.y*=h/1080.f;}
-        if(pause_part(scaled,w,h)!=PausePart::title)return 34;
-        if(map(scaled,out,w,h))scaled=out;
-        Bounds before{},after{};
-        if(!bounds(scaled,before)||!enlarge_pause(scaled,PausePart::title,w,h)||!bounds(scaled,after))return 35;
-        const auto c=graphics::fit_4_3(w,h);
-        if(std::fabs((after.r-after.l)-(before.r-before.l)*1.25f)>.001f||
-           std::fabs((after.b-after.t)-(before.b-before.t)*1.25f)>.001f||
-           std::fabs(after.l-(c.x+c.w*.5f+(before.l-c.x-c.w*.5f)*1.25f))>.001f||
-           std::fabs(after.t+after.b-before.t-before.b)>.001f)return 36;
-    }
-    // Main menu and gameplay font depths must not be classified as pause.
-    for(auto& v:title){v.z=.000331667f;v.rhw=331667.f;}
-    if(pause_part(title,1920,1080)!=PausePart::none)return 37;
     return 0;
 }

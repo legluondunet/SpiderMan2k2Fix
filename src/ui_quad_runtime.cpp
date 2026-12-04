@@ -186,14 +186,12 @@ struct Snapshot {
         return token;
     }
 } snapshot;
-ui_quad::PauseSequence pause_sequence;
 }
 extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT count,
                                                     const void* vertices,UINT stride) {
     if(!d)return E_POINTER;
     const auto draw=method<Draw>(d,72);
     if(primitive!=5||count!=2||stride!=sizeof(ui_quad::Vertex)||!vertices) {
-        pause_sequence.reset();
         // The second native path is observed only while capturing.
         // Never reinterpret or transform its vertex memory.
         if(stride==64&&snapshot.active(GetTickCount64())) {
@@ -240,35 +238,16 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             const bool valid=ui_quad::bounds(in,bounds);
             const bool mapped=enabled&&ui_quad::map(in,corrected,int(v.width),int(v.height));
             if(mapped)chosen=corrected.data();
-            const auto part=pause_sequence.observe(enabled?
-                ui_quad::pause_part(in,int(v.width),int(v.height)):ui_quad::PausePart::none);
-            bool pause_scaled=false;
-            if(part!=ui_quad::PausePart::none) {
-                if(!mapped)corrected=in;
-                pause_scaled=ui_quad::enlarge_pause(corrected,part,int(v.width),int(v.height));
-                if(pause_scaled) {
-                    chosen=corrected.data();
-                    static unsigned pause_samples=0;
-                    if(pause_samples<16) {
-                        ++pause_samples;
-                        std::ostringstream line;
-                        line<<"pause_text_trial=scaled part="<<int(part)
-                            <<" factor="<<ui_quad::pause_scale(part)
-                            <<" viewport="<<v.width<<"x"<<v.height<<"\n";
-                        log_line(line.str(),false,true);
-                    }
-                }
-            }
             if(snapshot.active(now)&&valid) {
                 const auto family=ui_quad::capture_family(in,bounds,int(v.width),int(v.height));
                 const int texture=snapshot.texture_token(d);
                 if(snapshot.quads.insert(family,ui_quad::capture_key(in,bounds,mapped,texture))) {
                 ui_quad::Bounds output=bounds;
-                if(mapped||pause_scaled)ui_quad::bounds(corrected,output);
+                if(mapped)ui_quad::bounds(corrected,output);
                 std::ostringstream line;
                 line<<"hud_capture=quad id="<<snapshot.number<<" viewport="<<v.width<<"x"<<v.height
                     <<" family="<<ui_quad::family_name(family)<<" texture="<<texture
-                    <<" mapped="<<mapped<<" pause_scaled="<<pause_scaled<<" projected="<<ui_quad::protected_projection_candidate(in)
+                    <<" mapped="<<mapped<<" projected="<<ui_quad::protected_projection_candidate(in)
                     <<" z="<<in[0].z<<" rhw="<<in[0].rhw
                     <<" input="<<bounds.l<<","<<bounds.t<<","<<bounds.r<<","<<bounds.b
                     <<" output="<<output.l<<","<<output.t<<","<<output.r<<","<<output.b
@@ -287,8 +266,8 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     <<" rhw="<<in[0].rhw<<" bounds="<<bounds.l<<","<<bounds.t<<","<<bounds.r<<","<<bounds.b<<"\n";
                 log_line(line.str());first=false;++samples;
             }
-        } else pause_sequence.reset();
-    }catch(...) {chosen=vertices;pause_sequence.reset();}
+        }
+    }catch(...) {chosen=vertices;}
     return draw(d,primitive,count,chosen,stride);
 }
 
