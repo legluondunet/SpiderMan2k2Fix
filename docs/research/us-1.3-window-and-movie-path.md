@@ -160,3 +160,7 @@ Journal SpiderMan2k2Fix(20261204-080108).log, explicit combined FOV/UI/audio tri
 ## HUD and pause targeted capture refinement
 
 Existing F7 capture from the menu was dominated by background tiles and animated atlas quads; later successful focus/FOV tests contained no F7 capture. Avoid broad text scaling without a pause-specific draw signature. Partition the capture into four independent diagnostic families (projected, large, atlas candidate, small), with 96 total quad slots and 16 alternate-path slots per capture. Add UV and capture-local texture tokens to the deduplication key; obtain the stage-zero D3D8 texture only during a capture, releasing the acquired COM reference immediately. Tokens are local numeric observations, not asset names, and a small atlas region is not proof of glyph ownership. Geometry policy, focus observer, FOV and audio remain unchanged. Unit tests cover category classification, UV/texture distinctions, independent budgets and token reset/exhaustion. Request gameplay and pause F7 captures with screenshots before changing pause glyph scale.
+
+## Approved graphics support envelope
+
+Maintainer approved the graphics policy on 2026-12-04: maximum internal dimensions 1920x1200, supported reference formats 4:3, 5:4 (adapted 4:3), 16:9 and 16:10, no native ultrawide, proportional output scaling for higher resolutions. Automatic pause typography uses effective 4:3 canvas dimensions and preserves whole-line layout. See README for the approved scope and implementation gates. No runtime changes in this documentation commit.

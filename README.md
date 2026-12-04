@@ -132,3 +132,24 @@ The launcher additionally records `game_launch_tick_ms` for approximate correlat
 #### HUD and pause capture refinement
 
 F7 still captures 750 ms, up to four times per session. The capture now reserves independent quotas for projected quads (16), large panels (16), small atlas-like regions (40), and other small quads (24), plus the existing alternate draw path (16). Geometry and UV coordinates are deduplicated with a capture-local stage-zero texture token (0=no texture, -1=token table full, -2=query failed). Tokens are not resource names and are not comparable across captures; atlas candidates can include non-text artwork. The capture only observes these properties; rendering is unchanged. For the next test capture once during normal gameplay and once in the pause menu; include a screenshot of each. Actual pause font scaling is intentionally pending a confirmed draw family.
+
+## Approved graphics support policy (2026-12-04)
+
+Quality and stability take precedence over arbitrary native resolutions. The following reference formats define the intended support envelope, not a claim that every mode is already implemented or validated.
+
+| Display format | Reference internal render size | Intended support |
+| --- | --- | --- |
+| 4:3 | 1600x1200 | Native |
+| 5:4 | 1280x1024 | Proportional 4:3 adaptation |
+| 16:9 | 1920x1080 | Native Hor+ |
+| 16:10 | 1920x1200 | Native Hor+ |
+| 21:9 / 32:9 | Within the supported envelope | No native ultrawide rendering |
+| Higher resolutions, including 4K | Within the supported envelope | Proportional presentation scaling only |
+
+- Cap internal rendering at 1920 pixels wide and 1200 pixels high; preserve the chosen supported aspect ratio (1920x1200 is a dimensional ceiling, not a forced render mode).
+- Preserve the original 4:3 UI/HUD canvas, including text proportions, positions and alignment. The world may use Hor+ up to 16:9.
+- Scale pause-menu typography automatically in proportion to the effective 4:3 rendering canvas, not the physical desktop resolution or fixed pixel sizes. Preserve whole-line centering, line spacing, selection hierarchy and localization; do not scale individual glyphs independently of their advances. No new INI control is required.
+- Preserve movie aspect ratio; no stretching or cropping for presentation scaling. On unsupported display ratios, preserve the supported content aspect with unused margins as needed.
+- Do not expand or restructure the original engine solely to support higher native resolutions. The project limit is a quality policy, not a demonstrated absolute engine limit.
+
+Current validation: 1920x1080 under Wine and 1920x1200 under native Windows have been exercised with the experimental HD path; the combined Hor+ trial is visually validated at 1920x1080 on tested scenes. The remaining formats, native render/display separation, and automatic pause typography are implementation and acceptance tasks. Existing experimental limits remain unchanged until the new policy is implemented and tested.
