@@ -103,8 +103,9 @@ LRESULT CALLBACK observe_focus_message(int code,WPARAM wp,LPARAM lp) {
                 if(m.message==WM_NCDESTROY) {
                     const HHOOK old=focus_hook;
                     focus_hook=nullptr;observed_focus_window=nullptr;
+                    const auto result=CallNextHookEx(old,code,wp,lp);
                     if(old)UnhookWindowsHookEx(old);
-                    return CallNextHookEx(nullptr,code,wp,lp);
+                    return result;
                 }
             }
         }
@@ -127,13 +128,14 @@ void ensure_focus_observer(void* d,ULONGLONG now) noexcept {
             std::ostringstream line;
             line<<"focus_observer=not_installed reason=window_or_thread_unavailable"
                 <<" creation_hr=0x"<<std::hex<<static_cast<unsigned long>(hr)<<std::dec
-                <<" attempt="<<attempts<<"\n";
+                <<" attempt="<<attempts<<" same_process="<<(pid==GetCurrentProcessId())
+                <<" same_thread="<<(tid==GetCurrentThreadId())<<"\n";
             log_line(line.str(),false,true);return;
         }
         observed_focus_window=p.focus;
         focus_hook=SetWindowsHookExW(WH_CALLWNDPROC,observe_focus_message,nullptr,tid);
         const DWORD error=focus_hook?0:GetLastError();
-        if(!focus_hook){observed_focus_window=nullptr;focus_thread=0;}
+        if(!focus_hook)observed_focus_window=nullptr;
         DWORD foreground=0;
         GetWindowThreadProcessId(GetForegroundWindow(),&foreground);
         std::ostringstream line;

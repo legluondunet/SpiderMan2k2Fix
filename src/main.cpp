@@ -2105,6 +2105,7 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
         require(bool(trace),"Cannot close private movie trace");
     }
     auto started=GetTickCount64();
+    std::cout<<"game_launch_tick_ms="<<started<<"\n";
     BOOL created=FALSE;
     DWORD create_error=0;
     {
