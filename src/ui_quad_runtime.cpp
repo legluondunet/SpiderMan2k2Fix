@@ -372,17 +372,20 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
             if(region_ok)line<<" memory_type="<<region.Type<<" protect="<<region.Protect;
             if(read_ok) {
                 const auto matches=script_observation::find(copy.data(),copy.size(),script_sha);
-                unsigned unique=0;
+                unsigned unique=0,combat_unique=0;
                 for(std::size_t i=0;i<matches.size();++i) {
                     const auto& m=matches[i];
-                    if(m.count==1)++unique;
+                    if(m.count==1) {if(i<script_observation::pause_count)++unique;else ++combat_unique;}
                     line<<" "<<script_observation::signatures[i].name<<"="<<m.count;
                     if(m.count==1)line<<"@"<<m.offset;
                 }
-                line<<" unique_pause_functions="<<unique<<" sha256="<<script_sha(copy.data(),copy.size());
+                line<<" unique_pause_functions="<<unique<<" unique_combat_functions="<<combat_unique<<" sha256="<<script_sha(copy.data(),copy.size());
                 if(typography_enabled()) {
-                    const bool armed=unique==5&&typography_plan.prepare(copy.data(),copy.size(),reinterpret_cast<std::uintptr_t>(result),matches);
-                    line<<" typography_plan="<<(armed?"armed":"not_armed")<<" typography_literals="<<(armed?57:0);
+                    const bool armed=unique==script_observation::pause_count&&typography_plan.prepare(copy.data(),copy.size(),reinterpret_cast<std::uintptr_t>(result),matches);
+                    line<<" typography_plan="<<(armed?"armed":"not_armed")
+                        <<" typography_literals="<<(armed?pause_typography::pause_rules:0)
+                        <<" combat_plan="<<(typography_plan.combat_armed?"armed":"not_armed")
+                        <<" combat_literals="<<(typography_plan.combat_armed?pause_typography::combat_rules:0);
                 }
             }
         }

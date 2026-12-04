@@ -7,7 +7,7 @@ inline constexpr std::uint32_t normal=0x3f99999a,normal_new=0x3fe66666,
     pulse=0x40000000,pulse_new=0x40200000,title=0x400ccccd,title_new=0x403e147b;
 struct Rule {std::size_t fn,offset;std::uint32_t old_bits,new_bits;};
 inline constexpr auto rules=[] {
-    std::array<Rule,57> out{};
+    std::array<Rule,63> out{};
     std::size_t i=0;
     auto add=[&](std::size_t fn,std::size_t offset,std::uint32_t old_bits,std::uint32_t new_bits){
         out[i++]={fn,offset,old_bits,new_bits};
@@ -20,9 +20,20 @@ inline constexpr auto rules=[] {
     for(unsigned at=250;at<=514;at+=88){add(3,at,normal,normal_new);add(3,at+6,pulse,pulse_new);}
     for(unsigned at=30;at<=94;at+=32)add(4,at,normal,normal_new);
     for(unsigned at=222;at<=406;at+=92){add(4,at,normal,normal_new);add(4,at+6,pulse,pulse_new);}
+    // The title foreground is red; leave the second, darker layer intact.
+    add(0,288,0x3e74f4f6,0x3ec28f5c); // 0.239216 -> 0.38
+    // Native combat list labels, heading (both mode branches), button
+    // widget creation scale, and estimated vertical origin adjustment.
+    add(5,0,0x3f59999a,0x3fa33333); // 0.85 -> 1.275
+    add(5,256,0x3fb33333,0x3fe00000); // 1.4 -> 1.75
+    add(5,1154,0x3fb33333,0x3fe00000);
+    add(6,14,0x3f0ccccd,0x3f7d70a4); // 0.55 -> 0.99
+    add(7,24,0x3e2e147b,0x3e3c6a7f); // y: 0.17 -> 0.184
     return out;
 }();
-static_assert(rules.back().fn==4&&rules.back().offset==412);
+static_assert(rules[56].fn==4&&rules[56].offset==412);
+static_assert(rules.back().fn==7&&rules.back().offset==24);
+inline constexpr std::size_t pause_rules=58,combat_rules=5;
 inline std::uint16_t word(const unsigned char* p) noexcept {
     return static_cast<std::uint16_t>(p[0]|(unsigned(p[1])<<8));
 }
@@ -74,27 +85,32 @@ struct Guard {
 enum class Status {unrelated, rejected, applied};
 struct Decision {std::uint32_t bits;std::size_t rule;Status status;};
 struct Plan {
-    bool armed=false;
+    bool armed=false,combat_armed=false;
     std::array<Guard,script_observation::signatures.size()> guards{};
-    void clear() noexcept {armed=false;}
+    void clear() noexcept {armed=false;combat_armed=false;}
     bool prepare(const unsigned char* bytes,std::size_t size,std::uintptr_t base,
                  const script_observation::Result& matches) noexcept {
         clear();
         if(!bytes||!base||size>2*1024*1024||
            base>std::numeric_limits<std::uintptr_t>::max()-size)return false;
-        for(std::size_t i=0;i<guards.size();++i) {
-            const auto offset=matches[i].offset,length=script_observation::signatures[i].length;
-            if(matches[i].count!=1||offset>size||length>size-offset)return false;
-            for(std::size_t j=0;j<i;++j)
-                if(offset<matches[j].offset+guards[j].length&&matches[j].offset<offset+length)return false;
-            if(!guards[i].prepare(i,bytes+offset,length,base+offset))return false;
-        }
-        armed=true;return true;
+        const auto group=[&](std::size_t first,std::size_t end) noexcept {
+            for(std::size_t i=first;i<end;++i) {
+                const auto offset=matches[i].offset,length=script_observation::signatures[i].length;
+                if(matches[i].count!=1||offset>size||length>size-offset)return false;
+                for(std::size_t j=0;j<i;++j)
+                    if(offset<matches[j].offset+guards[j].length&&matches[j].offset<offset+length)return false;
+                if(!guards[i].prepare(i,bytes+offset,length,base+offset))return false;
+            }
+            return true;
+        };
+        armed=group(0,script_observation::pause_count);
+        if(armed)combat_armed=group(script_observation::pause_count,guards.size());
+        return armed;
     }
     template<class Read>
     Decision choose(std::uintptr_t ip,std::uint32_t bits,Read read) const noexcept {
-        if(!armed||(bits!=normal&&bits!=pulse&&bits!=title))return {bits,0,Status::unrelated};
-        for(std::size_t i=0;i<guards.size();++i) {
+        if(!armed)return {bits,0,Status::unrelated};
+        for(std::size_t i=0;i<(combat_armed?guards.size():script_observation::pause_count);++i) {
             const auto& g=guards[i];
             if(ip<g.start||ip-g.start>=g.length)continue;
             for(std::size_t j=0;j<rules.size();++j) {
