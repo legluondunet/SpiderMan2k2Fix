@@ -39,6 +39,7 @@
 #include "hd_test.h"
 #include "movie_scale_patch.h"
 #include "ui_quad_patch.h"
+#include "script_observer_patch.h"
 #include "fov_test.h"
 #include "menu_resources.h"
 #include "script_index.h"
@@ -1909,6 +1910,8 @@ public:
             movie_scale_patch::apply(image,audio_);
             if(ui_test) {
                 ui_quad_patch::apply(image);
+                script_observer_patch::apply(image);
+                std::cout<<"script_observer_requested=1\nscript_observer_mode=read_only\n";
                 std::cout<<"ui_quad_test_requested=1\nui_quad_test_initial="<<(original_ui?"off":"on")<<"\nui_quad_test_toggle=disabled_session_fixed\nui_widget_anchor_test_requested=1\n";
             }
             if(fov_trial) {

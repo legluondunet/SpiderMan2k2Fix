@@ -1,0 +1,38 @@
+#pragma once
+#include <array>
+#include <cstddef>
+#include <cstring>
+#include <cstdint>
+#include <string>
+namespace script_observation {
+struct Signature {const char* name;std::size_t length;const char* prefix;const char* sha;};
+inline constexpr std::array<Signature,5> signatures{{
+    {"position_buttons",3460,"061dfcff071d8800881d0c0000009800011d803f00000a04","831b325ce1a3a06858e51b0e3ae225b8731f7f261ad07bea63c4c653d85ffe15"},
+    {"kill_focus_top_level",208,"061dfcff092e00006900061dfcff071d1c00011d00000000","997a1251a7083dbfe741393e9acca1bbf97cec9291e1d1d8eef05a9ae45be9f9"},
+    {"change_focus_top_level",690,"04210400061df4ff090500003300011d00000000061cf8ff","6f1ac4b73e360edc08f2a30d59dce8ab3d4eb3ba4759d6c5bec060a6438ebcb6"},
+    {"change_focus_volume_level",582,"061df8ff092e00006900061df8ff071d3800011d00000000","bcf0907a92e09610306dd5671cbb393d8466b0674e5c3881e73c7fd67455fb1e"},
+    {"change_focus_options_level",474,"061df8ff092e00006900061df8ff071d9400011d00000000","7d48d5c72cc037130c7ba04aa179edaf918cf0f3b274f96fbb7bf5c8a204ef88"}
+}};
+inline unsigned char digit(char c) {return static_cast<unsigned char>(c<='9'?c-'0':c-'a'+10);}
+struct Match {unsigned count=0;std::size_t offset=0;};
+using Result=std::array<Match,signatures.size()>;
+template<class Hash>
+Result find(const unsigned char* bytes,std::size_t size,Hash hash) {
+    Result out{};
+    if(!bytes||size>2*1024*1024)return out;
+    for(std::size_t j=0;j<signatures.size();++j) {
+        const auto& sig=signatures[j];
+        if(size<sig.length)continue;
+        std::array<unsigned char,24> prefix{};
+        for(std::size_t i=0;i<prefix.size();++i)
+            prefix[i]=static_cast<unsigned char>((digit(sig.prefix[2*i])<<4)|digit(sig.prefix[2*i+1]));
+        for(std::size_t i=0;i<=size-sig.length;++i) {
+            if(bytes[i]!=prefix[0]||std::memcmp(bytes+i,prefix.data(),prefix.size())!=0)continue;
+            if(hash(bytes+i,sig.length)!=sig.sha)continue;
+            if(!out[j].count)out[j].offset=i;
+            ++out[j].count;
+        }
+    }
+    return out;
+}
+}

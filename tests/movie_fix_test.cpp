@@ -2,6 +2,8 @@
 #include "hd_test.h"
 #include "movie_scale_patch.h"
 #include "ui_quad_patch.h"
+#include "script_observer_patch.h"
+#include "script_observation.h"
 #include "fov_test.h"
 int main() {
     using namespace movie_fix;
@@ -115,5 +117,32 @@ int main() {
     fov_test::apply(fov);
     if(fov!=expected_fov)return 31;
     try{fov_test::apply(fov);return 32;}catch(const std::runtime_error&){}
+    std::copy(script_observer_patch::original.begin(),script_observer_patch::original.end(),fov.begin()+script_observer_patch::call_at);
+    std::fill_n(fov.begin()+script_observer_patch::cave,script_observer_patch::thunk.size(),0xcc);
+    auto bad_script=fov;bad_script[script_observer_patch::call_at]^=1;
+    auto bad_script_saved=bad_script;
+    try{script_observer_patch::apply(bad_script);return 34;}catch(const std::runtime_error&){}
+    if(bad_script!=bad_script_saved)return 35;
+    script_observer_patch::apply(fov);
+    if(get32(fov,extra+0x120)!=extra_rva+0x140||
+       get32(fov,extra+0x124)!=extra_rva+0x180||
+       get32(fov,extra+0x128)!=extra_rva+0x1a0||
+       get32(fov,extra+0x12c)!=extra_rva+0x1e0||
+       get32(fov,extra+0x130)!=0||get32(fov,extra+240)!=extra_rva+0x1c0||
+       get32(fov,extra+0x1d0)!=0||
+       !std::equal(script_observer_patch::thunk.begin(),script_observer_patch::thunk.end(),fov.begin()+script_observer_patch::cave))return 36;
+    // The new observer must also coexist with the independent audio flag.
+    std::copy(script_observer_patch::original.begin(),script_observer_patch::original.end(),audio_ui.begin()+script_observer_patch::call_at);
+    std::fill_n(audio_ui.begin()+script_observer_patch::cave,script_observer_patch::thunk.size(),0xcc);
+    script_observer_patch::apply(audio_ui);
+    if(audio_ui[0x509300]!=0x5a||get32(audio_ui,0x2a0)!=0x2400)return 37;
+    const auto& sig=script_observation::signatures[0];
+    std::vector<unsigned char> fake(sig.length+8,0);
+    for(unsigned i=0;i<24;++i)fake[i+4]=static_cast<unsigned char>((script_observation::digit(sig.prefix[2*i])<<4)|script_observation::digit(sig.prefix[2*i+1]));
+    auto no_hash=[](const unsigned char*,std::size_t){return std::string{};};
+    if(script_observation::find(fake.data(),fake.size(),no_hash)[0].count)return 38;
+    auto expected_hash=[&](const unsigned char*,std::size_t size){return size==sig.length?std::string(sig.sha):std::string{};};
+    const auto match=script_observation::find(fake.data(),fake.size(),expected_hash);
+    if(match[0].count!=1||match[0].offset!=4)return 39;
     return 0;
 }

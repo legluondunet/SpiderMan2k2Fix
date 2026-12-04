@@ -4,6 +4,9 @@
 #define NOMINMAX
 #include <windows.h>
 #include "ui_quad.h"
+#include "script_observation.h"
+#include <bcrypt.h>
+#include <vector>
 #include <cstring>
 #include <cwchar>
 #include <array>
@@ -32,10 +35,10 @@ bool ui_enabled() noexcept {
     return enabled;
 }
 int widget_width=0,widget_height=0;
-void log_line(const std::string& line,bool capture=false,bool focus=false) noexcept {
-    static unsigned regular_lines=0,capture_lines=0,focus_lines=0;
-    auto& lines=focus?focus_lines:capture?capture_lines:regular_lines;
-    if(lines>=(focus?256u:capture?480u:128u))return;
+void log_line(const std::string& line,bool capture=false,bool focus=false,bool script=false) noexcept {
+    static unsigned regular_lines=0,capture_lines=0,focus_lines=0,script_lines=0;
+    auto& lines=script?script_lines:focus?focus_lines:capture?capture_lines:regular_lines;
+    if(lines>=(script?64u:focus?256u:capture?480u:128u))return;
     try {
         constexpr wchar_t key[]=L"SPIDERMAN2K2FIX_MOVIE_TRACE";
         const DWORD length=GetEnvironmentVariableW(key,nullptr,0);
@@ -302,4 +305,71 @@ extern "C" void __cdecl SpiderMan2k2FixWidgetTransform(const void* widget,const 
             log_line(line.str());++samples;last_x=x;last_y=y;last_mapped=mapped;
         }catch(...) {}
     }
+}
+
+
+namespace {
+std::string script_sha(const unsigned char* bytes,std::size_t size) {
+    BCRYPT_ALG_HANDLE alg=nullptr;
+    BCRYPT_HASH_HANDLE hash=nullptr;
+    struct Handles {
+        BCRYPT_ALG_HANDLE& a;BCRYPT_HASH_HANDLE& h;
+        ~Handles(){if(h)BCryptDestroyHash(h);if(a)BCryptCloseAlgorithmProvider(a,0);}
+    } handles{alg,hash};
+    if(BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,nullptr,0)<0)return {};
+    DWORD object_size=0,got=0;
+    if(BCryptGetProperty(alg,BCRYPT_OBJECT_LENGTH,reinterpret_cast<PUCHAR>(&object_size),sizeof(object_size),&got,0)<0||
+       got!=sizeof(object_size)||!object_size||object_size>1024*1024)return {};
+    std::vector<unsigned char> object(object_size);
+    // Hash object buffer must outlive the native hash handle.
+    struct HashCleanup {BCRYPT_HASH_HANDLE& h;~HashCleanup(){if(h){BCryptDestroyHash(h);h=nullptr;}}} cleanup{hash};
+    unsigned char digest[32]{};
+    if(BCryptCreateHash(alg,&hash,object.data(),object_size,nullptr,0,0)<0||
+       BCryptHashData(hash,const_cast<PUCHAR>(bytes),static_cast<ULONG>(size),0)<0||
+       BCryptFinishHash(hash,digest,sizeof(digest),0)<0)return {};
+    constexpr char hex[]="0123456789abcdef";
+    std::string out;out.reserve(64);
+    for(auto byte:digest){out.push_back(hex[byte>>4]);out.push_back(hex[byte&15]);}
+    return out;
+}
+}
+extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* filename,unsigned* length) {
+    // The verified native loader is called exactly once, with its original
+    // this pointer and arguments. Only a private snapshot is inspected.
+    using Loader=void* (__thiscall*)(void*,const void*,unsigned*);
+    const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    auto result=reinterpret_cast<Loader>(base+0x3ef4f0)(manager,filename,length);
+    try {
+        static unsigned samples=0;
+        if(samples>=48)return result;
+        ++samples;
+        unsigned size=0;SIZE_T got=0;
+        const bool length_ok=length&&ReadProcessMemory(GetCurrentProcess(),length,&size,sizeof(size),&got)&&got==sizeof(size);
+        std::ostringstream line;
+        line<<"script_observer=load tick_ms="<<GetTickCount64()<<" bytes="<<size
+            <<" length_ok="<<length_ok<<" returned="<<(result!=nullptr);
+        if(result&&length_ok&&size>0&&size<=2*1024*1024) {
+            MEMORY_BASIC_INFORMATION region{};
+            const bool region_ok=VirtualQuery(result,&region,sizeof(region))==sizeof(region);
+            std::vector<unsigned char> copy(size);
+            got=0;
+            const bool read_ok=ReadProcessMemory(GetCurrentProcess(),result,copy.data(),copy.size(),&got)&&got==copy.size();
+            line<<" read_ok="<<read_ok<<" region_ok="<<region_ok;
+            if(region_ok)line<<" memory_type="<<region.Type<<" protect="<<region.Protect;
+            if(read_ok) {
+                const auto matches=script_observation::find(copy.data(),copy.size(),script_sha);
+                unsigned unique=0;
+                for(std::size_t i=0;i<matches.size();++i) {
+                    const auto& m=matches[i];
+                    if(m.count==1)++unique;
+                    line<<" "<<script_observation::signatures[i].name<<"="<<m.count;
+                    if(m.count==1)line<<"@"<<m.offset;
+                }
+                line<<" unique_pause_functions="<<unique<<" sha256="<<script_sha(copy.data(),copy.size());
+            }
+        }
+        line<<" modified=0\n";
+        log_line(line.str(),false,false,true);
+    }catch(...) {}
+    return result;
 }
