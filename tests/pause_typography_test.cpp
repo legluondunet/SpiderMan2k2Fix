@@ -1,0 +1,55 @@
+#include "pause_typography.h"
+#include <vector>
+int main() {
+    using namespace pause_typography;
+    // Synthetic code has the same verified function lengths and literal
+    // positions, but no original game code or assets. Fill other words
+    // with zero-mode instructions; give each function a link operand.
+    script_observation::Result matches{};
+    std::vector<unsigned char> data;
+    auto put=[](unsigned char* p,std::uint16_t w){p[0]=static_cast<unsigned char>(w);p[1]=static_cast<unsigned char>(w>>8);};
+    for(std::size_t i=0;i<matches.size();++i) {
+        matches[i]={1,data.size()};
+        const auto start=data.size(),length=script_observation::signatures[i].length;
+        data.resize(start+length);
+        put(data.data()+start,0x040a);
+        for(const auto& rule:rules)if(rule.fn==i) {
+            auto* p=data.data()+start+rule.offset;
+            put(p,0x1d01);put(p+2,static_cast<std::uint16_t>(rule.old_bits>>16));put(p+4,static_cast<std::uint16_t>(rule.old_bits));
+        }
+    }
+    const std::uintptr_t base=0x100000;
+    Plan p{};
+    if(!p.prepare(data.data(),data.size(),base,matches))return 1;
+    auto live=data;
+    auto read=[&](std::uintptr_t address,unsigned char* output,std::size_t size) noexcept {
+        if(address<base||address-base>live.size()||size>live.size()-(address-base))return false;
+        std::copy_n(live.data()+address-base,size,output);return true;
+    };
+    for(const auto& rule:rules) {
+        const auto ip=base+matches[rule.fn].offset+rule.offset;
+        const auto result=p.choose(ip,rule.old_bits,read);
+        if(result.status!=Status::applied||result.bits!=rule.new_bits)return 2;
+    }
+    const auto& rule=rules[0];const auto ip=base+rule.offset;
+    live[2]=0x55; // linker operand can change
+    if(p.choose(ip,rule.old_bits,read).bits!=rule.new_bits)return 3;
+    live[0]^=1; // changed opcode must fail closed
+    if(p.choose(ip,rule.old_bits,read).status!=Status::rejected)return 4;
+    live[0]^=1;
+    live[rule.offset+2]^=1; // changed literal must fail closed
+    if(p.choose(ip,rule.old_bits,read).status!=Status::rejected)return 5;
+    live=data;
+    if(p.choose(ip+2,rule.old_bits,read).status!=Status::unrelated)return 6;
+    if(p.choose(ip,normal,read).bits!=normal)return 7;
+    p.clear();
+    if(p.choose(ip,rule.old_bits,read).bits!=rule.old_bits)return 8;
+    auto ambiguous=matches;ambiguous[1].count=2;
+    if(p.prepare(data.data(),data.size(),base,ambiguous)||p.armed)return 9;
+    auto bad=data;bad[rule.offset+2]^=1;
+    if(p.prepare(bad.data(),bad.size(),base,matches)||p.armed)return 10;
+    if(!p.prepare(data.data(),data.size(),base,matches))return 11;
+    auto unreadable=[](std::uintptr_t,unsigned char*,std::size_t) noexcept {return false;};
+    if(p.choose(ip,rule.old_bits,unreadable).status!=Status::rejected)return 12;
+    return 0;
+}

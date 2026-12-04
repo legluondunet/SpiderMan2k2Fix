@@ -8,3 +8,4 @@ EXPORTS
     SpiderMan2k2FixDrawUiQuad
     SpiderMan2k2FixWidgetTransform
     SpiderMan2k2FixObserveScript
+    SpiderMan2k2FixPauseLiteral

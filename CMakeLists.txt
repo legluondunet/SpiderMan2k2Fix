@@ -111,3 +111,8 @@ add_executable(script_index_test tests/script_index_test.cpp)
 target_compile_features(script_index_test PRIVATE cxx_std_17)
 target_include_directories(script_index_test PRIVATE src)
 add_test(NAME script_index COMMAND script_index_test)
+
+add_executable(pause_typography_test tests/pause_typography_test.cpp)
+target_compile_features(pause_typography_test PRIVATE cxx_std_17)
+target_include_directories(pause_typography_test PRIVATE src)
+add_test(NAME pause_typography COMMAND pause_typography_test)

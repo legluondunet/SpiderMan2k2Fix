@@ -3,6 +3,7 @@
 #include "movie_scale_patch.h"
 #include "ui_quad_patch.h"
 #include "script_observer_patch.h"
+#include "pause_typography_patch.h"
 #include "script_observation.h"
 #include "fov_test.h"
 int main() {
@@ -146,5 +147,20 @@ int main() {
     auto expected_hash=[&](const unsigned char*,std::size_t size){return size==sig.length?std::string(sig.sha):std::string{};};
     const auto match=script_observation::find(fake.data(),fake.size(),expected_hash);
     if(match[0].count!=1||match[0].offset!=4)return 39;
+    std::copy(pause_typography_patch::original.begin(),pause_typography_patch::original.end(),audio_ui.begin()+pause_typography_patch::at);
+    std::fill_n(audio_ui.begin()+pause_typography_patch::cave,pause_typography_patch::thunk.size(),0xcc);
+    auto bad_typo=audio_ui;bad_typo[pause_typography_patch::at]^=1;
+    auto saved_typo=bad_typo;
+    try{pause_typography_patch::apply(bad_typo);return 40;}catch(const std::runtime_error&){}
+    if(bad_typo!=saved_typo)return 41;
+    auto before_typo=audio_ui;
+    pause_typography_patch::apply(audio_ui);
+    if(get32(audio_ui,extra+240)!=extra_rva+0x200||
+       get32(audio_ui,extra+0x130)!=extra_rva+0x218||
+       get32(audio_ui,extra+0x134)!=0||get32(audio_ui,extra+0x214)!=0||
+       audio_ui[0x509300]!=0x5a||get32(audio_ui,0x2a0)!=0x2400||
+       !std::equal(before_typo.begin()+extra+0x120,before_typo.begin()+extra+0x130,audio_ui.begin()+extra+0x120)||
+       !std::equal(before_typo.begin()+extra+0x1d8,before_typo.begin()+extra+0x200,audio_ui.begin()+extra+0x1d8)||
+       !std::equal(pause_typography_patch::thunk.begin(),pause_typography_patch::thunk.end(),audio_ui.begin()+pause_typography_patch::cave))return 42;
     return 0;
 }

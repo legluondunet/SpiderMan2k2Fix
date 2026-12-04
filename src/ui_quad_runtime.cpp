@@ -5,6 +5,7 @@
 #include <windows.h>
 #include "ui_quad.h"
 #include "script_observation.h"
+#include "pause_typography.h"
 #include <bcrypt.h>
 #include <vector>
 #include <cstring>
@@ -38,7 +39,7 @@ int widget_width=0,widget_height=0;
 void log_line(const std::string& line,bool capture=false,bool focus=false,bool script=false) noexcept {
     static unsigned regular_lines=0,capture_lines=0,focus_lines=0,script_lines=0;
     auto& lines=script?script_lines:focus?focus_lines:capture?capture_lines:regular_lines;
-    if(lines>=(script?64u:focus?256u:capture?480u:128u))return;
+    if(lines>=(script?160u:focus?256u:capture?480u:128u))return;
     try {
         constexpr wchar_t key[]=L"SPIDERMAN2K2FIX_MOVIE_TRACE";
         const DWORD length=GetEnvironmentVariableW(key,nullptr,0);
@@ -309,6 +310,17 @@ extern "C" void __cdecl SpiderMan2k2FixWidgetTransform(const void* widget,const 
 
 
 namespace {
+// Thread-local registration: only the most recent SXL load on this thread
+// can authorize substitutions. New loads revoke the previous plan first.
+thread_local pause_typography::Plan typography_plan{};
+thread_local std::array<bool,pause_typography::rules.size()> typography_logged{};
+bool typography_enabled() noexcept {
+    static const bool enabled=[] {
+        wchar_t value[16]{};
+        return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_TYPOGRAPHY",value,16)==5&&std::wcscmp(value,L"trial")==0;
+    }();
+    return enabled;
+}
 std::string script_sha(const unsigned char* bytes,std::size_t size) {
     BCRYPT_ALG_HANDLE alg=nullptr;
     BCRYPT_HASH_HANDLE hash=nullptr;
@@ -338,6 +350,8 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
     // this pointer and arguments. Only a private snapshot is inspected.
     using Loader=void* (__thiscall*)(void*,const void*,unsigned*);
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    typography_plan.clear();
+    typography_logged.fill(false);
     auto result=reinterpret_cast<Loader>(base+0x3ef4f0)(manager,filename,length);
     try {
         static unsigned samples=0;
@@ -366,10 +380,39 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                     if(m.count==1)line<<"@"<<m.offset;
                 }
                 line<<" unique_pause_functions="<<unique<<" sha256="<<script_sha(copy.data(),copy.size());
+                if(typography_enabled()) {
+                    const bool armed=unique==5&&typography_plan.prepare(copy.data(),copy.size(),reinterpret_cast<std::uintptr_t>(result),matches);
+                    line<<" typography_plan="<<(armed?"armed":"not_armed")<<" typography_literals="<<(armed?57:0);
+                }
             }
         }
         line<<" modified=0\n";
         log_line(line.str(),false,false,true);
     }catch(...) {}
     return result;
+}
+
+
+extern "C" std::uint32_t __cdecl SpiderMan2k2FixPauseLiteral(const void* instruction,std::uint32_t bits) noexcept {
+    // The native handler still pushes one float and advances its own stack.
+    // Only its scalar input is substituted, never the source script buffer.
+    if(!typography_enabled()||!typography_plan.armed)return bits;
+    const auto read=[](std::uintptr_t address,unsigned char* output,std::size_t size) noexcept {
+        SIZE_T got=0;
+        return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(address),output,size,&got)&&got==size;
+    };
+    const auto decision=typography_plan.choose(reinterpret_cast<std::uintptr_t>(instruction),bits,read);
+    if(decision.status!=pause_typography::Status::unrelated&&!typography_logged[decision.rule]) {
+        typography_logged[decision.rule]=true;
+        try {
+            const auto& rule=pause_typography::rules[decision.rule];
+            std::ostringstream line;
+            line<<"pause_typography="<<(decision.status==pause_typography::Status::applied?"applied":"rejected")
+                <<" function="<<script_observation::signatures[rule.fn].name<<" offset="<<rule.offset
+                <<" old_bits=0x"<<std::hex<<bits<<" result_bits=0x"<<decision.bits
+                <<" script_modified=0\n";
+            log_line(line.str(),false,false,true);
+        }catch(...) {}
+    }
+    return decision.bits;
 }
