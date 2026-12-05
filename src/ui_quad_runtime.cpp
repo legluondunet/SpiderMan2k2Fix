@@ -263,9 +263,12 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             const bool valid=ui_quad::bounds(in,bounds);
             const bool mapped=enabled&&ui_quad::map(in,corrected,int(v.width),int(v.height));
             auto frontend_width=ui_quad::FrontendWidth::none;
+            auto frontend_menu_text=ui_quad::FrontendMenuText::none;
             bool exit_seam_centered=false;
             if(valid&&mapped&&frontend_geometry_enabled()) {
                 frontend_width=ui_quad::restore_frontend_width(in,corrected,bounds,int(v.width),int(v.height));
+                if(frontend_width==ui_quad::FrontendWidth::none)
+                    frontend_menu_text=ui_quad::enlarge_frontend_menu_text(in,corrected,bounds,int(v.width),int(v.height));
                 exit_seam_centered=ui_quad::center_exit_seam(in,corrected,bounds,int(v.width),int(v.height));
             }
             if(valid&&enabled&&typography_enabled()) {
@@ -332,6 +335,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     <<" aspect_out="<<((output.b>output.t)?(output.r-output.l)/(output.b-output.t):0.f)
                     <<" diffuse=0x"<<std::hex<<in[0].diffuse<<std::dec
                     <<" frontend_width="<<(frontend_width==ui_quad::FrontendWidth::glyph?"glyph":frontend_width==ui_quad::FrontendWidth::frame?"frame":"none")
+                    <<" frontend_menu_text="<<(frontend_menu_text==ui_quad::FrontendMenuText::title?"title":frontend_menu_text==ui_quad::FrontendMenuText::entry?"entry":"none")
                     <<" exit_seam_centered="<<exit_seam_centered
                     <<" combat_width_restored="<<combat_width_restored
                     <<" combat_spacing_applied="<<combat_spacing_applied<<" combat_brightened="<<combat_brightened

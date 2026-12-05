@@ -249,5 +249,36 @@ int main() {
     for(auto& v:seam)v.y-=.35f*1080;
     if(!bounds(seam,bb)||center_exit_seam(seam,out,bb,1920,1080))return 71;
     if(center_exit_seam(seam,out,bb,1440,1080))return 72;
+    // Real F7 samples from New Game: uppercase font is distinct from
+    // Exit, and the two run anchors differ.
+    Quad menu{{{894.2f,463.501f,.000331667f,331667.f,0xffffffff,.775391f,.183594f},
+               {911.f,463.501f,.000331667f,331667.f,0xffffffff,.820312f,.183594f},
+               {894.2f,492.901f,.000331667f,331667.f,0xffffffff,.775391f,.263672f},
+               {911.f,492.901f,.000331667f,331667.f,0xffffffff,.820312f,.263672f}}};
+    if(!bounds(menu,bb)||!map(menu,out,1920,1080)||
+       enlarge_frontend_menu_text(menu,out,bb,1920,1080)!=FrontendMenuText::entry||
+       !bounds(out,before)||std::fabs(before.r-before.l-16.8f*1.4f)>.02f||
+       std::fabs(before.b-before.t-29.4f*1.4f)>.02f||
+       std::fabs(before.l-(960.f+(894.2f-960.f)*1.4f))>.02f||
+       std::fabs((before.t+before.b)-(bb.t+bb.b))>.02f)return 73;
+    auto menu_next=menu;for(auto& v:menu_next)v.x+=16.1f;
+    if(!bounds(menu_next,bb)||!map(menu_next,out,1920,1080)||
+       enlarge_frontend_menu_text(menu_next,out,bb,1920,1080)!=FrontendMenuText::entry||
+       !bounds(out,after)||std::fabs(after.l-before.l-16.1f*1.4f)>.02f)return 74;
+    Quad title{{{192,90.921f,.0000816667f,81666.8f,0xffffffff,.40625f,.183594f},
+                {225.6f,90.921f,.0000816667f,81666.8f,0xffffffff,.462891f,.183594f},
+                {192,137.961f,.0000816667f,81666.8f,0xffffffff,.40625f,.263672f},
+                {225.6f,137.961f,.0000816667f,81666.8f,0xffffffff,.462891f,.263672f}}};
+    if(!bounds(title,bb)||!map(title,out,1920,1080)||
+       enlarge_frontend_menu_text(title,out,bb,1920,1080)!=FrontendMenuText::title||
+       !bounds(out,after)||std::fabs(after.l-384.f)>.02f||
+       std::fabs(after.r-after.l-33.6f*1.4f)>.02f||after.t!=bb.t)return 75;
+    for(auto& v:letter)v.diffuse=0xffffffffu;
+    if(!bounds(letter,bb)||!map(letter,out,1920,1080)||
+       enlarge_frontend_menu_text(letter,out,bb,1920,1080)!=FrontendMenuText::none)return 76;
+    for(auto& v:menu)v.z=.000165f;
+    if(!bounds(menu,bb)||!map(menu,out,1920,1080)||
+       enlarge_frontend_menu_text(menu,out,bb,1920,1080)!=FrontendMenuText::none)return 77;
+    if(!bounds(title,bb)||enlarge_frontend_menu_text(title,out,bb,1440,1080)!=FrontendMenuText::none)return 78;
     return 0;
 }

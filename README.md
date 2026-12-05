@@ -210,3 +210,6 @@ Build 90 follow-up: withdraw the special exit vertical-outline exception at the 
 
 
 Frontend sizing follow-up: raise the shared dialog multipliers from 1.4/1.96 to 1.5/2.1 (+7.14%). Preserve the verified frontend glyph aspect and center anchor. The frame guard now accepts bounded centered native measurements after the font change and retains the 392-pixel reference width at 1080p while allowing the native height to follow text. Move only the measured long exit seam outlines upward by 5% of viewport height, preserving their native animation offsets and vertical outlines. Both changes remain experimental and do not affect classic mode. New Game/Options titles and legal artwork are not yet generalized.
+
+
+Frontend uppercase font trial: New Game F7 identifies separate title and centered-entry layers with an uppercase atlas row height of 0.080078125. Restore native glyph proportions and increase both dimensions 40% around the title's existing left anchor or the entries' center anchor. The selected entry's original animated size and row center are retained relative to the enlargement. Existing accepted Exit dialog logic has priority and is unchanged. Other screens using this measured family may benefit, but Options and other menu variants require visual validation; no claim that all frontend fonts are covered. Legal screen remains separate.

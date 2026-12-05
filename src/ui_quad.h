@@ -360,6 +360,43 @@ inline FrontendWidth restore_frontend_width(const Quad& in,Quad& out,const Bound
     for(std::size_t i=0;i<out.size();++i)out[i].x=mapped_center+(in[i].x-cx);
     return FrontendWidth::glyph;
 }
+// New Game F7: a separate uppercase atlas has a 0.080078125 UV
+// row height, not the accepted dialog's 0.06640625. Correct whole
+// text-run advances around a shared anchor; never stretch each cell
+// separately. 1.4 is a reference-based visual trial, not a native
+// engine scale. Keep the existing exit rules independent.
+enum class FrontendMenuText {none,title,entry};
+inline FrontendMenuText enlarge_frontend_menu_text(const Quad& in,Quad& out,const Bounds& b,int w,int h) {
+    if(!combat_layout_size(w,h))return FrontendMenuText::none;
+    const bool title=combat_depth(in,.0000816667f,81666.8f)&&
+        b.l>=.095f*w&&b.r<=.70f*w&&b.t>=.06f*h&&b.b<=.16f*h&&
+        b.b-b.t>=.036f*h&&b.b-b.t<=.056f*h;
+    const bool entry=combat_depth(in,.000331667f,331667.f)&&
+        b.l>=.15f*w&&b.r<=.85f*w&&b.t>=.24f*h&&b.b<=.81f*h&&
+        b.b-b.t>=.019f*h&&b.b-b.t<=.052f*h;
+    if((!title&&!entry)||b.r-b.l<=0||b.r-b.l>.075f*h)return FrontendMenuText::none;
+    float ul=in[0].u,ur=ul,vt=in[0].v,vb=vt;
+    for(const auto& v:in) {
+        if(v.diffuse!=0xffffffffu||!std::isfinite(v.u)||!std::isfinite(v.v)||
+           v.u<0||v.u>1||v.v<0||v.v>1)return FrontendMenuText::none;
+        ul=(std::min)(ul,v.u);ur=(std::max)(ur,v.u);
+        vt=(std::min)(vt,v.v);vb=(std::max)(vb,v.v);
+    }
+    const float du=ur-ul,dv=vb-vt;
+    if(du<.012f||du>.10f||std::fabs(dv-.080078125f)>.0006f)return FrontendMenuText::none;
+    const float ratio=((b.r-b.l)/(b.b-b.t))/(du/dv);
+    if(!std::isfinite(ratio)||ratio<.90f||ratio>1.15f)return FrontendMenuText::none;
+    const auto c=graphics::fit_4_3(w,h);
+    const float anchor=title?.1f*w:.5f*w;
+    const float mapped_anchor=c.x+anchor*float(c.w)/w;
+    const float y=title?b.t:(b.t+b.b)*.5f;
+    constexpr float size=1.4f;
+    for(std::size_t i=0;i<out.size();++i) {
+        out[i].x=mapped_anchor+(in[i].x-anchor)*size;
+        out[i].y=y+(in[i].y-y)*size;
+    }
+    return title?FrontendMenuText::title:FrontendMenuText::entry;
+}
 // The original exit matte seam is at 55% of screen height. Translate
 // its two thin horizontal outlines by 5% of height, preserving their
 // animated offset, native thickness, length and tint. The vertical
