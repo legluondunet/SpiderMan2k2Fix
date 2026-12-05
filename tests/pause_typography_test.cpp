@@ -28,6 +28,20 @@ int main() {
         const auto start=data.size(),length=script_observation::signatures[i].length;
         data.resize(start+length);
         put(data.data()+start,0x040a);
+        if(i==6) { // create_combo_text: linked string precedes scale literal
+            put(data.data()+start,0);
+            put(data.data()+start+4,0x1d03);
+            put(data.data()+start+6,3);
+            put(data.data()+start+8,0);
+        }
+        if(i==0) { // mode-3 operand outside combat remains protected
+            put(data.data()+start+10,0x1d03);
+            put(data.data()+start+12,3);
+        }
+        if(i==7) { // different opcode using mode 3 remains protected
+            put(data.data()+start+10,0x1603);
+            put(data.data()+start+12,3);
+        }
         for(const auto& rule:rules)if(rule.fn==i) {
             auto* p=data.data()+start+rule.offset;
             put(p,0x1d01);put(p+2,static_cast<std::uint16_t>(rule.old_bits>>16));put(p+4,static_cast<std::uint16_t>(rule.old_bits));
@@ -47,6 +61,22 @@ int main() {
         if(result.status!=Status::applied||result.bits!=rule.new_bits)return 2;
     }
     const auto& rule=rules[0];const auto ip=base+rule.offset;
+    const auto string_at=matches[6].offset+6;
+    const auto string_ip=base+matches[6].offset+14;
+    live[string_at]=0x7c;live[string_at+1]=0x12;live[string_at+2]=0x34;live[string_at+3]=0x56;
+    if(p.choose(string_ip,0x3f0ccccd,read).bits!=0x3f7d70a4)return 20;
+    live[string_at-2]^=1; // opcode is still immutable
+    if(p.choose(string_ip,0x3f0ccccd,read).reason!=Reason::function_changed)return 21;
+    live=data;
+    live[string_at+10]^=1; // targeted float still immutable
+    if(p.choose(string_ip,0x3f0ccccd,read).reason!=Reason::function_changed)return 22;
+    live=data;
+    live[12]^=1; // base pause string not exempted
+    if(p.choose(ip,rule.old_bits,read).reason!=Reason::function_changed)return 23;
+    live=data;
+    live[matches[7].offset+12]^=1; // non-push mode 3 not exempted
+    if(p.choose(base+matches[7].offset+24,0x3e2e147b,read).reason!=Reason::function_changed)return 24;
+    live=data;
     live[2]=0x55; // linker operand can change
     if(p.choose(ip,rule.old_bits,read).bits!=rule.new_bits)return 3;
     live[0]^=1; // changed opcode must fail closed

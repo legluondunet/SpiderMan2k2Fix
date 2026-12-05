@@ -45,8 +45,9 @@ struct Guard {
     std::uintptr_t start=0;
     std::size_t length=0;
     std::array<unsigned char,max_function> bytes{},fixed{};
-    // Only the four symbol-link operand modes may vary. Every opcode,
-    // extra-size word, literal, local offset and branch stays exact.
+    // Only recognized symbol-link operands may vary. For exact combat
+    // functions, also allow the resolved operand of push-string (0x1d03).
+    // All opcodes, extra-size words, floats, local offsets and branches stay exact.
     bool prepare(std::size_t fn,const unsigned char* data,std::size_t size,std::uintptr_t address) noexcept {
         start=0;length=0;
         if(!data||!address||fn>=script_observation::signatures.size()||
@@ -65,6 +66,11 @@ struct Guard {
                 (mode>=4&&mode<=7)||(mode>=15&&mode<=16)?2:0;
             if(width>size-p)return false;
             if(mode>=8&&mode<=11)std::fill_n(fixed.begin()+p,width,0);
+            // Original combat string operands are a 16-bit string-table index
+            // followed by a zero word; the VM uses the linked 32-bit value.
+            // Do not exempt other mode-3 instructions or base pause functions.
+            if(fn>=script_observation::pause_count&&w==0x1d03&&width==4&&word(data+p+2)==0)
+                std::fill_n(fixed.begin()+p,width,0);
             for(std::size_t j=0;j<rules.size();++j) {
                 const auto& rule=rules[j];
                 if(rule.fn!=fn||rule.offset!=at)continue;
