@@ -432,7 +432,9 @@ std::string script_sha(const unsigned char* bytes,std::size_t size) {
 }
 extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* filename,unsigned* length) {
     // The verified native loader is called exactly once, with its original
-    // this pointer and arguments. Only a private snapshot is inspected.
+    // this pointer and arguments. Inspect a private snapshot first; only
+    // the explicit typography experiment may adjust two verified dialog
+    // resource operands in the original loader's writable buffer.
     using Loader=void* (__thiscall*)(void*,const void*,unsigned*);
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
     typography_plan.clear();
@@ -451,6 +453,7 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
         std::ostringstream line;
         line<<"script_observer=load tick_ms="<<GetTickCount64()<<" bytes="<<size
             <<" length_ok="<<length_ok<<" returned="<<(result!=nullptr);
+        bool dialog_modified=false;
         if(result&&length_ok&&size>0&&size<=2*1024*1024) {
             MEMORY_BASIC_INFORMATION region{};
             const bool region_ok=VirtualQuery(result,&region,sizeof(region))==sizeof(region);
@@ -469,6 +472,13 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                     if(m.count==1)line<<"@"<<m.offset;
                 }
                 const auto digest=script_sha(copy.data(),copy.size());
+                auto plan_digest=digest;
+                const bool dialog_trial=typography_enabled()&&ui_enabled();
+                bool dialog_already_scaled=false;
+                if(dialog_trial&&digest==frontend_typography::dialog_scaled_sha) {
+                    dialog_already_scaled=frontend_typography::normalize_dialog_copy(copy.data(),copy.size(),digest,script_sha);
+                    if(dialog_already_scaled)plan_digest=std::string(frontend_typography::script_sha);
+                }
                 line<<" unique_pause_functions="<<unique<<" unique_combat_functions="<<combat_unique<<" unique_contrast_functions="<<contrast_unique<<" sha256="<<digest;
                 if(typography_enabled()) {
                     const bool armed=unique==script_observation::pause_count&&typography_plan.prepare(copy.data(),copy.size(),reinterpret_cast<std::uintptr_t>(result),matches);
@@ -479,13 +489,39 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                         <<" contrast_plan="<<(typography_plan.contrast_armed?"armed":"not_armed")
                         <<" contrast_literals="<<(typography_plan.contrast_armed?pause_typography::contrast_rules:0);
                     // A known frontend image and a gameplay plan are mutually exclusive.
-                    const bool frontend_armed=!armed&&frontend_plan.prepare(copy.data(),copy.size(),reinterpret_cast<std::uintptr_t>(result),digest,script_sha);
+                    const bool frontend_armed=!armed&&frontend_plan.prepare(copy.data(),copy.size(),reinterpret_cast<std::uintptr_t>(result),plan_digest,script_sha);
                     line<<" frontend_plan="<<(frontend_armed?"armed":"not_armed")
                         <<" frontend_literals="<<(frontend_armed?frontend_typography::targets.size():0);
+                    if(frontend_armed&&dialog_trial) {
+                        const char* status="guard_rejected";
+                        if(dialog_already_scaled) {
+                            status="already_scaled";dialog_modified=true;
+                        } else {
+                            const auto address=reinterpret_cast<std::uintptr_t>(result);
+                            const auto region_base=reinterpret_cast<std::uintptr_t>(region.BaseAddress);
+                            const bool writable=region_ok&&region.State==MEM_COMMIT&&
+                                (region.Protect==PAGE_READWRITE||region.Protect==PAGE_WRITECOPY)&&
+                                address>=region_base&&address-region_base<=region.RegionSize&&
+                                size<=region.RegionSize-(address-region_base);
+                            if(!writable)status="buffer_not_writable";
+                            else if(frontend_typography::scale_dialog_copy(copy.data(),copy.size(),digest,script_sha)) {
+                                auto* live=static_cast<unsigned char*>(result);
+                                // Recheck the live original operands before committing
+                                // either of the two same-length data replacements.
+                                if(frontend_typography::dialog_operands_match(live,size,false)) {
+                                    for(const auto& operand:frontend_typography::dialog_operands)
+                                        std::memcpy(live+operand.offset+2,copy.data()+operand.offset+2,4);
+                                    status="applied";dialog_modified=true;
+                                } else status="live_operand_mismatch";
+                            }
+                        }
+                        line<<" frontend_dialog_scale="<<status;
+                        if(dialog_modified)line<<" dialog_scale_normal=1.4 dialog_scale_selected=1.96";
+                    }
                 }
             }
         }
-        line<<" modified=0\n";
+        line<<" modified="<<dialog_modified<<"\n";
         log_line(line.str(),false,false,true);
     }catch(...) {}
     return result;
@@ -510,7 +546,7 @@ extern "C" std::uint32_t __cdecl SpiderMan2k2FixPauseLiteral(const void* instruc
                 line<<"frontend_typography="<<(decision.status==Status::applied?"applied":"rejected")
                     <<" function="<<frontend_typography::targets[decision.target].name
                     <<" old_bits=0x"<<std::hex<<bits<<" result_bits=0x"<<decision.bits
-                    <<" script_modified=0";
+                    <<" literal_substitution_only=1";
                 if(decision.status!=Status::applied)
                     line<<" reason="<<(decision.status==Status::original_value?"original_value":
                         decision.status==Status::unreadable?"unreadable":"function_changed");

@@ -19,6 +19,47 @@ inline constexpr std::array<Target,2> targets{{
 }};
 inline constexpr std::array<unsigned char,6> original_literal{0x01,0x1d,0xb3,0x3f,0x33,0x33};
 inline constexpr std::array<std::size_t,3> native_calls{14,24,62};
+// Exact US 1.3 dialog constructor: the shared normal/selected
+// scale multipliers are immediate arithmetic operands, not float pushes.
+// Adjust only these two values in an opt-in loaded resource. The native
+// widget measurement and window sizing routines remain responsible for layout.
+inline constexpr std::size_t dialog_constructor=192756,dialog_constructor_size=308;
+inline constexpr std::string_view dialog_constructor_sha="5e18440672b2b4e9606d7909242e904ef92270ca39e7805b71bf834a60313307";
+inline constexpr std::string_view dialog_scaled_sha="2649f482de48923f4af6c29bfb256619aacf3a35751ba261b5dd0fca5f9b0081";
+struct DialogOperand {std::size_t offset;std::array<unsigned char,6> original,scaled;};
+inline constexpr std::array<DialogOperand,2> dialog_operands{{
+    {dialog_constructor+176,{0x01,0x16,0x80,0x3f,0x00,0x00},{0x01,0x16,0xb3,0x3f,0x33,0x33}},
+    {dialog_constructor+196,{0x01,0x16,0xb3,0x3f,0x33,0x33},{0x01,0x16,0xfa,0x3f,0x48,0xe1}}
+}}; // 1.0 -> 1.4; 1.4 -> 1.96
+inline bool dialog_operands_match(const unsigned char* data,std::size_t size,bool scaled) {
+    if(!data||size!=script_size)return false;
+    for(const auto& operand:dialog_operands) {
+        const auto& expected=scaled?operand.scaled:operand.original;
+        if(!std::equal(expected.begin(),expected.end(),data+operand.offset))return false;
+    }
+    return true;
+}
+template<class Hash>
+bool scale_dialog_copy(unsigned char* data,std::size_t size,std::string_view digest,Hash hash) {
+    if(digest!=script_sha||!dialog_operands_match(data,size,false)||
+       hash(data+dialog_constructor,dialog_constructor_size)!=dialog_constructor_sha)return false;
+    for(const auto& operand:dialog_operands)
+        std::copy(operand.scaled.begin()+2,operand.scaled.end(),data+operand.offset+2);
+    if(hash(data,size)==dialog_scaled_sha)return true;
+    for(const auto& operand:dialog_operands)
+        std::copy(operand.original.begin()+2,operand.original.end(),data+operand.offset+2);
+    return false;
+}
+template<class Hash>
+bool normalize_dialog_copy(unsigned char* data,std::size_t size,std::string_view digest,Hash hash) {
+    if(digest!=dialog_scaled_sha||!dialog_operands_match(data,size,true))return false;
+    for(const auto& operand:dialog_operands)
+        std::copy(operand.original.begin()+2,operand.original.end(),data+operand.offset+2);
+    if(hash(data,size)==script_sha&&hash(data+dialog_constructor,dialog_constructor_size)==dialog_constructor_sha)return true;
+    for(const auto& operand:dialog_operands)
+        std::copy(operand.scaled.begin()+2,operand.scaled.end(),data+operand.offset+2);
+    return false;
+}
 struct Guard {
     std::uintptr_t address=0;
     std::array<unsigned char,function_size> original{};

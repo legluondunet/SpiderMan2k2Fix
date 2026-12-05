@@ -52,5 +52,33 @@ int main() {
     if(!plan.prepare(data.data(),data.size(),base,script_sha,hash))return 13;
     plan.clear();
     if(plan.armed||plan.choose(base+targets[1].offset,original_bits,read).bits!=original_bits)return 14;
+    // Synthetic guarded dialog resource: arithmetic opcode and both
+    // original values must match. A failed post-transform digest rolls back.
+    for(const auto& op:dialog_operands)
+        std::copy(op.original.begin(),op.original.end(),data.begin()+op.offset);
+    const auto dialog_hash=[&](const unsigned char* p,std::size_t size)->std::string_view {
+        if(p==data.data()+dialog_constructor&&size==dialog_constructor_size)return dialog_constructor_sha;
+        if(p!=data.data()||size!=script_size)return {};
+        if(dialog_operands_match(p,size,true))return dialog_scaled_sha;
+        if(dialog_operands_match(p,size,false))return script_sha;
+        return {};
+    };
+    const auto original=data;
+    if(scale_dialog_copy(data.data(),data.size(),"wrong",dialog_hash)||data!=original)return 15;
+    if(!scale_dialog_copy(data.data(),data.size(),script_sha,dialog_hash)||
+       !dialog_operands_match(data.data(),data.size(),true))return 16;
+    for(std::size_t i=0;i<data.size();++i) {
+        bool changed=false;for(const auto& op:dialog_operands)if(i>=op.offset+2&&i<op.offset+6)changed=true;
+        if(!changed&&data[i]!=original[i])return 17;
+    }
+    if(!normalize_dialog_copy(data.data(),data.size(),dialog_scaled_sha,dialog_hash)||data!=original)return 18;
+    const auto bad_post=[&](const unsigned char* p,std::size_t size)->std::string_view {
+        if(size==dialog_constructor_size&&p==data.data()+dialog_constructor)return dialog_constructor_sha;
+        return {};
+    };
+    if(scale_dialog_copy(data.data(),data.size(),script_sha,bad_post)||data!=original)return 19;
+    data[dialog_operands[1].offset]^=1;
+    const auto invalid=data;
+    if(scale_dialog_copy(data.data(),data.size(),script_sha,dialog_hash)||data!=invalid)return 20;
     return 0;
 }
