@@ -212,6 +212,69 @@ inline bool restore_combat_button_width(const Quad& in,Quad& mapped,const Bounds
     for(auto& v:mapped)v.x=cx+(v.x-cx)*(desired/current);
     return true;
 }
+// Build 80: preserving icon width alone leaves almost zero inter-button
+// clearance. Keep the 4:3 column anchor, but expand the advance of the
+// small glyphs within the native combo strip, including punctuation.
+// This is an opt-in combat-panel trial, not a global font spacing rule.
+inline bool combat_layout_size(int w,int h) noexcept {
+    return w>=640&&h>=480&&w<=1920&&h<=1200&&3*w>4*h&&9*w<=16*h;
+}
+inline bool combat_uniform_gray(const Quad& q) noexcept {
+    const auto c=q[0].diffuse;
+    // 0x4c/4d: original dim branch; 0x66: revised dim branch;
+    // 0x8c: previous trial; 0xaf: native available branch.
+    if(c!=0xff4c4c4cu&&c!=0xff4d4d4du&&c!=0xff666666u&&
+       c!=0xff8c8c8cu&&c!=0xffafafafu)return false;
+    for(const auto& v:q)if(v.diffuse!=c)return false;
+    return true;
+}
+inline bool combat_sequence_column(const Quad& in,const Bounds& b,int w,int h,float& anchor) {
+    if(!combat_layout_size(w,h)||!combat_depth(in,.000248333f,248333.f))return false;
+    const float row=std::round((b.t/h-.184f)/.045f);
+    if(row<0||row>13)return false;
+    const float top=(.184f+.045f*row)*h;
+    if(b.t<top-.012f*h||b.b>top+.045f*h||b.r<=b.l||b.b<=b.t||
+       b.r-b.l>.041f*h||b.b-b.t>.045f*h)return false;
+    for(const auto& v:in)
+        if(!std::isfinite(v.u)||!std::isfinite(v.v)||v.u<0||v.u>1||v.v<0||v.v>1)return false;
+    for(const float origin:{.08f*w,.5f*w}) {
+        if(b.l>=origin-2.f&&b.r<=origin+.145f*h) {
+            anchor=origin;return true;
+        }
+    }
+    return false;
+}
+inline bool spread_combat_sequence(const Quad& in,Quad& mapped,const Bounds& b,int w,int h) {
+    float anchor=0;
+    if(!combat_sequence_column(in,b,w,h,anchor)||!combat_uniform_gray(in))return false;
+    const auto c=graphics::fit_4_3(w,h);
+    const float sx=float(c.w)/w,sy=float(c.h)/h;
+    // Measured native button pitch = 43.68/1080 of screen height.
+    // Target pitch = .0425 of the effective canvas height (45.9 at 1080p).
+    const float stretch=(.0425f*sy)/((43.68f/1080.f)*sx);
+    if(stretch<=1.f||stretch>1.41f)return false;
+    const float delta=((b.l+b.r)*.5f-(anchor+.015125f*h))*sx*(stretch-1.f);
+    if(!std::isfinite(delta)||std::fabs(delta)>.045f*h)return false;
+    for(auto& v:mapped)v.x+=delta;
+    return true;
+}
+inline bool combat_attack_label(const Quad& in,const Bounds& b,int w,int h) {
+    if(!combat_layout_size(w,h)||!combat_depth(in,.000248333f,248333.f))return false;
+    if(std::fabs((b.b-b.t)-(40.8f/1080.f)*h)>1.f||b.r-b.l>.05f*h)return false;
+    const float y=b.t/h-(.184f-6.719f/1080.f);
+    const float row=std::round(y/.045f);
+    if(row<0||row>13||std::fabs(y-.045f*row)>.0015f)return false;
+    return (b.l>=.2f*w-1.f&&b.r<=.46f*w)||(b.l>=.62f*w-1.f&&b.r<=.88f*w);
+}
+inline bool brighten_combat_available(const Quad& in,Quad& mapped,const Bounds& b,int w,int h) {
+    // Match only the measured native unlocked tint, never infer unlock
+    // state from row position or change the native gameplay state.
+    if(in[0].diffuse!=0xffafafafu||!combat_uniform_gray(in))return false;
+    float anchor=0;
+    if(!combat_sequence_column(in,b,w,h,anchor)&&!combat_attack_label(in,b,w,h))return false;
+    for(auto& v:mapped)v.diffuse=0xffe6e6e6u;
+    return true;
+}
 // Candidate experiment only; ownership of this draw path must be
 // confirmed by visual A/B testing. Preserve full-frame effects and
 // edge-attached horizontal cinematic bands.

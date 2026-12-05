@@ -30,7 +30,7 @@ inline constexpr auto rules=[] {
     add(6,14,0x3f0ccccd,0x3f7d70a4); // 0.55 -> 0.99
     add(7,24,0x3e2e147b,0x3e3c6a7f); // y: 0.17 -> 0.184
     // Only the six RGB operands of the unavailable combo branch.
-    for(auto at:{76u,82u,88u,116u,122u,128u})add(9,at,0x3e99999a,0x3f0ccccd);
+    for(auto at:{76u,82u,88u,116u,122u,128u})add(9,at,0x3e99999a,0x3ecccccd); // 0.30 -> 0.40, keep stronger state contrast
     return out;
 }();
 static_assert(rules[56].fn==4&&rules[56].offset==412);

@@ -114,5 +114,42 @@ int main() {
     if(!bounds(panel,bb)||!combat_panel(panel,bb,1920,1080))return 39;
     panel[0].diffuse=0xffffffff;
     if(combat_panel(panel,bb,1920,1080))return 40;
+    // Real build 80 right-column pitch: 43.68 native, 32.76 mapped,
+    // with restored width 32.67. Target width unchanged, pitch 45.9.
+    auto left=button,right=button;
+    for(auto& v:left)v.x+=960.f-153.6f;
+    right=left;for(auto& v:right)v.x+=43.68f;
+    Bounds l{},rr{},lo{},ro{};Quad lout{},rout{};
+    if(!bounds(left,l)||!bounds(right,rr)||!map(left,lout,1920,1080)||!map(right,rout,1920,1080)||
+       !restore_combat_button_width(left,lout,l,1920,1080)||!restore_combat_button_width(right,rout,rr,1920,1080)||
+       !spread_combat_sequence(left,lout,l,1920,1080)||!spread_combat_sequence(right,rout,rr,1920,1080)||
+       !bounds(lout,lo)||!bounds(rout,ro))return 41;
+    if(std::fabs((ro.l-lo.l)-45.9f)>.02f||std::fabs((ro.l-lo.r)-13.23f)>.02f||
+       std::fabs((ro.r-ro.l)-32.67f)>.02f||lo.t!=l.t||ro.b!=rr.b)return 42;
+    // Synthetic punctuation in the same measured strip, between icons:
+    // move its center with the same advance, not its glyph dimensions.
+    auto comma=left;for(auto& v:comma) {
+        v.x=998.f+(v.x-960.f)*.2f;v.y+=3;
+        v.u=.01f+(v.u-.224609375f)*.2f;v.v=.1f+(v.v-.03125f)*.1f;
+    }
+    Bounds cb{},cbo{},cba{};Quad cout{};
+    if(!bounds(comma,cb)||!map(comma,cout,1920,1080)||!bounds(cout,cbo)||
+       !spread_combat_sequence(comma,cout,cb,1920,1080)||!bounds(cout,cba))return 43;
+    if(cba.l<=cbo.l||std::fabs((cba.r-cba.l)-(cbo.r-cbo.l))>.01f)return 44;
+    for(auto& v:left)v.diffuse=0xffafafafu;
+    if(!map(left,lout,1920,1080)||!brighten_combat_available(left,lout,l,1920,1080)||
+       lout[0].diffuse!=0xffe6e6e6u)return 45;
+    for(auto& v:left)v.diffuse=0xff666666u;
+    if(!map(left,lout,1920,1080)||brighten_combat_available(left,lout,l,1920,1080)||
+       lout[0].diffuse!=0xff666666u)return 46;
+    // Real attack-label bounds from F7; color available is synthetic.
+    Quad label{{{384,678.001f,.000248333f,248333.f,0xffafafaf,.722656f,.144531f},
+                {408.225f,678.001f,.000248333f,248333.f,0xffafafaf,.757812f,.144531f},
+                {384,718.801f,.000248333f,248333.f,0xffafafaf,.722656f,.205078f},
+                {408.225f,718.801f,.000248333f,248333.f,0xffafafaf,.757812f,.205078f}}};
+    Bounds lb{};if(!bounds(label,lb)||!map(label,out,1920,1080)||!brighten_combat_available(label,out,lb,1920,1080)||
+       spread_combat_sequence(label,out,lb,1920,1080)||out[0].diffuse!=0xffe6e6e6u)return 47;
+    for(auto& v:label)v.y-=100;
+    if(!bounds(label,lb)||!map(label,out,1920,1080)||brighten_combat_available(label,out,lb,1920,1080))return 48;
     return 0;
 }

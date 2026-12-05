@@ -14,7 +14,7 @@ int main() {
                 (rule.fn==5&&(rule.offset==256||rule.offset==1154)&&rule.old_bits==0x3fb33333&&rule.new_bits==0x3fe00000)||
                 (rule.fn==6&&rule.offset==14&&rule.old_bits==0x3f0ccccd&&rule.new_bits==0x3f7d70a4)||
                 (rule.fn==7&&rule.offset==24&&rule.old_bits==0x3e2e147b&&rule.new_bits==0x3e3c6a7f))++extra;
-        else if(rule.fn==9&&rule.old_bits==0x3e99999a&&rule.new_bits==0x3f0ccccd)++contrast;
+        else if(rule.fn==9&&rule.old_bits==0x3e99999a&&rule.new_bits==0x3ecccccd)++contrast;
         else return 13;
     }
     if(titles!=2||ordinary!=42||peaks!=13||extra!=6||contrast!=6)return 14;

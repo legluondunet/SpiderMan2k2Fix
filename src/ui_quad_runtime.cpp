@@ -37,12 +37,13 @@ bool ui_enabled() noexcept {
 }
 int widget_width=0,widget_height=0;
 bool combat_geometry_enabled() noexcept;
+bool combat_contrast_enabled() noexcept;
 thread_local bool combat_panel_seen=false;
 thread_local unsigned combat_geometry_samples=0;
 void log_line(const std::string& line,bool capture=false,bool focus=false,bool script=false) noexcept {
     static unsigned regular_lines=0,capture_lines=0,focus_lines=0,script_lines=0;
     auto& lines=script?script_lines:focus?focus_lines:capture?capture_lines:regular_lines;
-    if(lines>=(script?160u:focus?256u:capture?480u:128u))return;
+    if(lines>=(script?160u:focus?256u:capture?640u:128u))return;
     try {
         constexpr wchar_t key[]=L"SPIDERMAN2K2FIX_MOVIE_TRACE";
         const DWORD length=GetEnvironmentVariableW(key,nullptr,0);
@@ -161,6 +162,7 @@ struct Snapshot {
     ui_quad::CaptureBuckets quads;
     ui_quad::TextureTokens textures;
     ui_quad::CaptureSet<16> other;
+    ui_quad::CaptureSet<32> combat_sequence;
     unsigned number=0;
     ULONGLONG until=0;
     void finish() {
@@ -171,13 +173,14 @@ struct Snapshot {
             " large_samples="+std::to_string(quads.large.size())+
             " atlas_samples="+std::to_string(quads.atlas.size())+
             " small_samples="+std::to_string(quads.small.size())+
-            " other_samples="+std::to_string(other.size())+"\n",true);
+            " other_samples="+std::to_string(other.size())+
+            " combat_sequence_samples="+std::to_string(combat_sequence.size())+"\n",true);
         until=0;
     }
     void poll(bool focused,ULONGLONG now) {
         if(until&&(!focused||now>=until))finish();
         if(key.sample(focused,(GetAsyncKeyState(VK_F7)&0x8000)!=0,now)&&number<4) {
-            finish();++number;quads.reset();textures.reset();other.reset();until=now+750;
+            finish();++number;quads.reset();textures.reset();other.reset();combat_sequence.reset();until=now+750;
             log_line("hud_capture=begin id="+std::to_string(number)+
                 " tick_ms="+std::to_string(now)+" ui_enabled="+(ui_enabled()?"1":"0")+"\n",true);
         }
@@ -245,14 +248,18 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             ui_quad::Bounds bounds{};
             const bool valid=ui_quad::bounds(in,bounds);
             const bool mapped=enabled&&ui_quad::map(in,corrected,int(v.width),int(v.height));
-            bool combat_width_restored=false;
+            bool combat_width_restored=false,combat_spacing_applied=false,combat_brightened=false;
             if(valid&&enabled&&combat_geometry_enabled()) {
                 if(ui_quad::combat_pause_backdrop(in,bounds,int(v.width),int(v.height)))
                     combat_panel_seen=false;
                 if(ui_quad::combat_panel(in,bounds,int(v.width),int(v.height)))
                     combat_panel_seen=true;
-                if(mapped&&combat_panel_seen)
+                if(mapped&&combat_panel_seen) {
                     combat_width_restored=ui_quad::restore_combat_button_width(in,corrected,bounds,int(v.width),int(v.height));
+                    combat_spacing_applied=ui_quad::spread_combat_sequence(in,corrected,bounds,int(v.width),int(v.height));
+                    if(combat_contrast_enabled())
+                        combat_brightened=ui_quad::brighten_combat_available(in,corrected,bounds,int(v.width),int(v.height));
+                }
                 if(combat_width_restored&&combat_geometry_samples<8) {
                     ++combat_geometry_samples;
                     ui_quad::Bounds output{};
@@ -268,7 +275,25 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             if(snapshot.active(now)&&valid) {
                 const auto family=ui_quad::capture_family(in,bounds,int(v.width),int(v.height));
                 const int texture=snapshot.texture_token(d);
-                if(snapshot.quads.insert(family,ui_quad::capture_key(in,bounds,mapped,texture))) {
+                const auto key=ui_quad::capture_key(in,bounds,mapped,texture);
+                // Independent quota: the ordinary atlas capture can fill
+                // with attack label glyphs before punctuation is reached.
+                float column_anchor=0;
+                if(combat_panel_seen&&ui_quad::combat_sequence_column(in,bounds,int(v.width),int(v.height),column_anchor)&&
+                   snapshot.combat_sequence.insert(key)) {
+                    ui_quad::Bounds output=bounds;
+                    if(mapped)ui_quad::bounds(corrected,output);
+                    std::ostringstream line;
+                    line<<"combat_sequence_sample=quad id="<<snapshot.number<<" texture="<<texture
+                        <<" input="<<bounds.l<<","<<bounds.t<<","<<bounds.r<<","<<bounds.b
+                        <<" output="<<output.l<<","<<output.t<<","<<output.r<<","<<output.b
+                        <<" uv0="<<in[0].u<<","<<in[0].v<<" uv3="<<in[3].u<<","<<in[3].v
+                        <<" spacing="<<combat_spacing_applied<<" width_restored="<<combat_width_restored
+                        <<" diffuse_in=0x"<<std::hex<<in[0].diffuse<<" diffuse_out=0x"
+                        <<(mapped?corrected[0].diffuse:in[0].diffuse)<<std::dec<<"\n";
+                    log_line(line.str(),true);
+                }
+                if(snapshot.quads.insert(family,key)) {
                 ui_quad::Bounds output=bounds;
                 if(mapped)ui_quad::bounds(corrected,output);
                 std::ostringstream line;
@@ -282,7 +307,9 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     <<" aspect_in="<<(bounds.r-bounds.l)/(bounds.b-bounds.t)
                     <<" aspect_out="<<((output.b>output.t)?(output.r-output.l)/(output.b-output.t):0.f)
                     <<" diffuse=0x"<<std::hex<<in[0].diffuse<<std::dec
-                    <<" combat_width_restored="<<combat_width_restored<<"\n";
+                    <<" combat_width_restored="<<combat_width_restored
+                    <<" combat_spacing_applied="<<combat_spacing_applied<<" combat_brightened="<<combat_brightened
+                    <<" diffuse_out=0x"<<std::hex<<(mapped?corrected[0].diffuse:in[0].diffuse)<<std::dec<<"\n";
                 log_line(line.str(),true);
                 }
             }
@@ -350,6 +377,9 @@ bool typography_enabled() noexcept {
 }
 bool combat_geometry_enabled() noexcept {
     return typography_enabled()&&typography_plan.combat_armed;
+}
+bool combat_contrast_enabled() noexcept {
+    return typography_enabled()&&typography_plan.contrast_armed;
 }
 std::string script_sha(const unsigned char* bytes,std::size_t size) {
     BCRYPT_ALG_HANDLE alg=nullptr;
