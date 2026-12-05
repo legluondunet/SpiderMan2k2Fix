@@ -156,6 +156,33 @@ inline bool overscan_matte_outline(const Quad& q,const Bounds& b,int w,int h) {
          (within_tolerance(b.t,.8f*h)&&within_tolerance(b.b,1.4f*h)));
     return horizontal||vertical;
 }
+// Build 83 frontend exit confirmation: two oversized backdrop panels
+// cover [-.15w,1.15w] x [-.05h,.55h] and [.55h,1.15h].
+// The thin border is not the central confirmation box. Clip its edges
+// rather than mapping them into the visible viewport. Leave the normal
+// menu matte and ordinary widget borders unchanged.
+inline bool frontend_dialog_backdrop_outline(const Quad& q,const Bounds& b,int w,int h) {
+    if(w<640||h<480||w>1920||h>1200||3*w<=4*h||9*w>16*h)return false;
+    for(const auto& v:q)
+        if(std::fabs(v.z-.000329175f)>.0000001f||
+           std::fabs(v.rhw-329175.f)>100.f)return false;
+    const auto close=[](float a,float target){return std::fabs(a-target)<=3.f;};
+    const float l=-.15f*w,r=1.15f*w,top=-.05f*h,seam=.55f*h,bottom=1.15f*h;
+    const bool horizontal=b.b-b.t<=3.f&&close(b.l,l)&&close(b.r,r)&&
+        (close(b.t,top)||close(b.t,seam)||close(b.b,seam)||close(b.b,bottom));
+    const bool vertical=b.r-b.l<=3.f&&(close(b.l,l)||close(b.r,r))&&
+        ((close(b.t,top)&&close(b.b,seam))||(close(b.t,seam)&&close(b.b,bottom)));
+    return horizontal||vertical;
+}
+inline bool clip_frontend_dialog_outline(const Quad& in,Quad& out,const Bounds& b,int w,int h) {
+    if(!frontend_dialog_backdrop_outline(in,b,w,h))return false;
+    // Forward the original draw with its vertices outside the viewport.
+    // Avoid changing D3D blend/texture state or fabricating a draw result.
+    out=in;
+    const float dx=-2.f*w-b.r;
+    for(auto& v:out)v.x+=dx;
+    return true;
+}
 // Build 79 F7 identifies a distinct button atlas family in the combat
 // panel. Capture-local texture numbers are NOT persistent identifiers.
 // Restrict the experiment to the five observed circular atlas cells and

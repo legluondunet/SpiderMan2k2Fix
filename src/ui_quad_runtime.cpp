@@ -38,6 +38,8 @@ bool ui_enabled() noexcept {
 }
 int widget_width=0,widget_height=0;
 bool combat_geometry_enabled() noexcept;
+bool frontend_geometry_enabled() noexcept;
+thread_local unsigned frontend_outline_samples=0;
 bool combat_contrast_enabled() noexcept;
 thread_local bool combat_panel_seen=false;
 thread_local unsigned combat_geometry_samples=0;
@@ -248,7 +250,19 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             std::memcpy(in.data(),vertices,sizeof(in));
             ui_quad::Bounds bounds{};
             const bool valid=ui_quad::bounds(in,bounds);
-            const bool mapped=enabled&&ui_quad::map(in,corrected,int(v.width),int(v.height));
+            bool mapped=enabled&&ui_quad::map(in,corrected,int(v.width),int(v.height));
+            const bool frontend_outline_clipped=valid&&enabled&&frontend_geometry_enabled()&&
+                ui_quad::clip_frontend_dialog_outline(in,corrected,bounds,int(v.width),int(v.height));
+            if(frontend_outline_clipped) {
+                mapped=true;
+                if(frontend_outline_samples<8) {
+                    ++frontend_outline_samples;
+                    std::ostringstream line;
+                    line<<"frontend_dialog_outline=clipped viewport="<<v.width<<"x"<<v.height
+                        <<" input="<<bounds.l<<","<<bounds.t<<","<<bounds.r<<","<<bounds.b<<"\n";
+                    log_line(line.str(),false,false,true);
+                }
+            }
             bool combat_width_restored=false,combat_spacing_applied=false,combat_brightened=false;
             if(valid&&enabled&&combat_geometry_enabled()) {
                 if(ui_quad::combat_pause_backdrop(in,bounds,int(v.width),int(v.height)))
@@ -381,6 +395,9 @@ bool typography_enabled() noexcept {
 bool combat_geometry_enabled() noexcept {
     return typography_enabled()&&typography_plan.combat_armed;
 }
+bool frontend_geometry_enabled() noexcept {
+    return typography_enabled()&&frontend_plan.armed;
+}
 bool combat_contrast_enabled() noexcept {
     return typography_enabled()&&typography_plan.contrast_armed;
 }
@@ -417,6 +434,7 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
     typography_logged.fill(false);
     frontend_plan.clear();
     frontend_logged.fill(false);
+    frontend_outline_samples=0;
     combat_panel_seen=false;
     combat_geometry_samples=0;
     auto result=reinterpret_cast<Loader>(base+0x3ef4f0)(manager,filename,length);
