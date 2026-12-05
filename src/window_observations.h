@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include "graphics_settings.h"
 
 namespace graphics {
 struct WindowGeometry {
@@ -13,6 +14,11 @@ inline bool same_geometry(const WindowGeometry& a,const WindowGeometry& b) {
 inline bool covers_monitor(const WindowGeometry& w,long left,long top,long right,long bottom) {
     return right>left&&bottom>top&&w.left==left&&w.top==top&&w.right==right&&w.bottom==bottom&&
            w.client_w==right-left&&w.client_h==bottom-top&&!(w.style&0x00c40000u);
+}
+inline bool covers_classic_scene(const WindowGeometry& w,long left,long top,long right,long bottom) {
+    if(right-left<4||bottom-top<3)return false;
+    const auto r=fit_4_3(int(right-left),int(bottom-top));
+    return covers_monitor(w,left+r.x,top+r.y,left+r.x+r.w,top+r.y+r.h);
 }
 // Only counts transitions between available observations. An absent window
 // invalidates the last observation; do not infer focus or size while absent.

@@ -1582,7 +1582,7 @@ static void report_game_window(HWND hwnd,const char* stage) {
              <<"\ngame_window_"<<stage<<"_client="<<client.right<<"x"<<client.bottom
              <<"\ngame_window_"<<stage<<"_style=0x"<<std::hex<<style<<std::dec<<"\n";
 }
-static void observe_or_resize_game_window(HANDLE process,DWORD pid,NativeMode mode) {
+static void observe_or_resize_game_window(HANDLE process,DWORD pid,NativeMode mode,graphics::Aspect aspect) {
     HWND stable=nullptr;ULONGLONG since=0;
     const auto deadline=GetTickCount64()+20000;
     while(GetTickCount64()<deadline) {
@@ -1625,7 +1625,9 @@ static void observe_or_resize_game_window(HANDLE process,DWORD pid,NativeMode mo
             std::cout<<"game_window_experiment=style_request_refused\n";return;
         }
         const auto& m=info.rcMonitor;
-        if(!SetWindowPos(hwnd,nullptr,m.left,m.top,m.right-m.left,m.bottom-m.top,
+        const auto rect=graphics::scene(int(m.right-m.left),int(m.bottom-m.top),aspect);
+        const long x=m.left+rect.x,y=m.top+rect.y;
+        if(!SetWindowPos(hwnd,nullptr,x,y,rect.w,rect.h,
                          SWP_NOZORDER|SWP_NOACTIVATE|SWP_FRAMECHANGED|SWP_ASYNCWINDOWPOS)) {
             if(unique_game_window(pid)==hwnd) {
                 SetWindowLongPtrW(hwnd,GWL_STYLE,previous);
@@ -1640,8 +1642,12 @@ static void observe_or_resize_game_window(HANDLE process,DWORD pid,NativeMode mo
         report_game_window(hwnd,"after_request");
         graphics::WindowGeometry actual{};
         const bool full=query_game_window(hwnd,actual)&&
-                        graphics::covers_monitor(actual,m.left,m.top,m.right,m.bottom);
-        std::cout<<"game_window_experiment="<<(full?"borderless_geometry_confirmed":"borderless_geometry_not_confirmed")<<"\n";
+                        graphics::covers_monitor(actual,x,y,x+rect.w,y+rect.h);
+        if(aspect==graphics::Aspect::classic)
+            std::cout<<"game_window_experiment="<<(full?"classic_geometry_confirmed":"classic_geometry_not_confirmed")
+                     <<"\ngraphics_classic_output="<<rect.w<<"x"<<rect.h<<"\n";
+        else
+            std::cout<<"game_window_experiment="<<(full?"borderless_geometry_confirmed":"borderless_geometry_not_confirmed")<<"\n";
         // Never retry if the window manager or game declines the request.
         // This confirms window geometry only, not the D3D backbuffer or FOV.
         return;
@@ -1786,11 +1792,11 @@ public:
     }
 };
 
-static DWORD observe_game_lifetime(HANDLE process,DWORD pid,bool trace_audio=false) {
+static DWORD observe_game_lifetime(HANDLE process,DWORD pid,bool trace_audio=false,graphics::Aspect aspect=graphics::Aspect::automatic) {
     std::optional<GameAudioProbe> audio;
     if(trace_audio)audio.emplace(pid);
     graphics::WindowObservations observations;
-    unsigned monitor_samples=0,full_samples=0,display_changes=0;
+    unsigned monitor_samples=0,full_samples=0,classic_samples=0,display_changes=0;
     unsigned prev_width=0,prev_height=0,prev_refresh=0;
     bool have_display=false;
     DWORD wait=WAIT_TIMEOUT;
@@ -1813,6 +1819,7 @@ static DWORD observe_game_lifetime(HANDLE process,DWORD pid,bool trace_audio=fal
             ++monitor_samples;
             const auto& m=info.rcMonitor;
             if(graphics::covers_monitor(geometry,m.left,m.top,m.right,m.bottom))++full_samples;
+            if(aspect==graphics::Aspect::classic&&graphics::covers_classic_scene(geometry,m.left,m.top,m.right,m.bottom))++classic_samples;
             DEVMODEW display{};display.dmSize=sizeof(display);
             if(EnumDisplaySettingsW(info.szDevice,ENUM_CURRENT_SETTINGS,&display)) {
                 if(have_display&&(prev_width!=display.dmPelsWidth||prev_height!=display.dmPelsHeight||
@@ -1829,6 +1836,7 @@ static DWORD observe_game_lifetime(HANDLE process,DWORD pid,bool trace_audio=fal
              <<"\ngame_window_focus_returns_observed="<<observations.focus_returns
              <<"\ngame_window_monitor_samples="<<monitor_samples
              <<"\ngame_window_borderless_samples="<<full_samples
+             <<"\ngame_window_classic_samples="<<classic_samples
              <<"\ngame_window_display_mode_changes_observed="<<display_changes
              <<"\ngame_window_internal_backbuffer=unknown\n"
              <<"game_window_present_fps=unknown\n";
@@ -2053,7 +2061,7 @@ static void configure_hd_quality(const fs::path& game) {
 }
 
 static int native_launch(NativeMode mode=NativeMode::borderless,
-                         movie_fix::Policy policy=movie_fix::Policy::automatic,bool hd=false,bool trace_audio=false,bool audio_fix=false,bool local_media=true,bool ui_test=false,bool fov_trial=false,bool original_ui=false,bool typography_trial=false) {
+                         movie_fix::Policy policy=movie_fix::Policy::automatic,bool hd=false,bool trace_audio=false,bool audio_fix=false,bool local_media=true,bool ui_test=false,bool fov_trial=false,bool original_ui=false,bool typography_trial=false,bool force_classic=false) {
     const auto root=executable_dir(), game=root/L"game";
     const bool fresh=!occupied(game);
     if(fresh) {
@@ -2067,14 +2075,23 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
         std::cout<<"automatic_install=completed\n";
     }
     if(verify_installation(root,true,true)!=0)return 1;
-    const auto settings=read_graphics_settings(root);
+    auto settings=read_graphics_settings(root);
+    const bool classic=mode==NativeMode::borderless&&policy!=movie_fix::Policy::disabled&&
+        (force_classic||settings.aspect==graphics::Aspect::classic);
+    if(classic) {
+        require(!ui_test&&!fov_trial&&!typography_trial,"Classic reference mode excludes widescreen/UI typography trials; set AspectRatio=auto for those tests");
+        settings.aspect=graphics::Aspect::classic;
+        hd=true;
+    }
+    const auto window_aspect=classic?graphics::Aspect::classic:graphics::Aspect::automatic;
     report_graphics_plan(settings);
     std::optional<hd_test::Size> target;
     if(hd) {
         std::cout<<"hd_experiment_platform="<<(running_under_wine()?"wine":"windows_native")<<"\n";
         DEVMODEW display{};display.dmSize=sizeof(display);
         require(EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&display)!=0,"Cannot read primary display mode");
-        target=hd_test::Size{display.dmPelsWidth,display.dmPelsHeight};
+        target=classic?hd_test::Size{1600,1200}:hd_test::Size{display.dmPelsWidth,display.dmPelsHeight};
+        if(classic)std::cout<<"graphics_classic_reference=1600x1200\ngraphics_classic_original_ui=1\n";
         require(hd_test::supported(*target),"HD experiment requires a primary display within 640x480..2048x2048");
         std::cout<<"hd_experiment=1\nhd_backbuffer_requested="<<target->width<<"x"<<target->height<<"\nhd_backbuffer_verified=0\n";
     }
@@ -2138,9 +2155,9 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
     }
     CloseHandle(process.hThread);
     std::cout<<"game_process_started=1\n"<<std::flush;
-    observe_or_resize_game_window(process.hProcess,process.dwProcessId,mode);
+    observe_or_resize_game_window(process.hProcess,process.dwProcessId,mode,window_aspect);
     std::cout<<std::flush;
-    DWORD wait=observe_game_lifetime(process.hProcess,process.dwProcessId,trace_audio);
+    DWORD wait=observe_game_lifetime(process.hProcess,process.dwProcessId,trace_audio,window_aspect);
     DWORD exit_code=0;
     const bool ok=wait==WAIT_OBJECT_0 && GetExitCodeProcess(process.hProcess,&exit_code);
     CloseHandle(process.hProcess);
@@ -2599,7 +2616,7 @@ static bool runtime_log_enabled() {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--audit-cd2-resources [image]\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--launch-ui-test [--original-ui]\n--launch-fov-test [--original-ui]\n--launch-typography-test\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--inspect-menu-resources [package]\n--inspect-script-index\n--probe-controller-hotplug\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--audit-cd2-resources [image]\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--launch-classic\n--launch-ui-test [--original-ui]\n--launch-fov-test [--original-ui]\n--launch-typography-test\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--inspect-menu-resources [package]\n--inspect-script-index\n--probe-controller-hotplug\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
@@ -2628,6 +2645,7 @@ static int run(const std::vector<fs::path>& args) {
         else if(args.size()==2&&args[1]=="--launch-typography-test") return logged_action("launch-typography-test",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,false,true);});
         else if((args.size()==2||(args.size()==3&&args[2]=="--original-ui")) && args[1]=="--launch-fov-test") return logged_action("launch-fov-test",[&]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,args.size()==3);});
         else if((args.size()==2||(args.size()==3&&args[2]=="--original-ui")) && args[1]=="--launch-ui-test") return logged_action("launch-ui-test",[&]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,false,args.size()==3);});
+        else if(args.size()==2 && args[1]=="--launch-classic") return logged_action("launch-classic",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,false,false,true,false,false,false,false,true);});
         else if(args.size()==2 && args[1]=="--launch-hd") return logged_action("launch-hd",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true);});
         else if(args.size()==2 && args[1]=="--launch-original") return logged_action("launch-original",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::disabled,false,false,false,false);});
         else if(args.size()==2 && args[1]=="--launch-borderless") return logged_action("launch-borderless",[]{return native_launch(NativeMode::borderless);},false,runtime_log_enabled());

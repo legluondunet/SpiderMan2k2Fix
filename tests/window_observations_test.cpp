@@ -12,6 +12,12 @@ int main() {
     check(!covers_monitor(caption,0,0,1920,1080));
     auto mismatch=full;mismatch.client_w=640;
     check(!covers_monitor(mismatch,0,0,1920,1080));
+    WindowGeometry classic{240,0,1680,1080,1440,1080,0x80000000u};
+    check(covers_classic_scene(classic,0,0,1920,1080));
+    check(!covers_classic_scene(full,0,0,1920,1080));
+    check(covers_classic_scene({-1680,0,-240,1080,1440,1080,0x80000000u},-1920,0,0,1080));
+    check(covers_classic_scene({0,0,1600,1200,1600,1200,0x80000000u},0,0,1600,1200));
+    check(!covers_classic_scene({240,0,1680,1080,1440,1080,0x00c00000u},0,0,1920,1080));
     WindowObservations obs;
     obs.sample(full,true);obs.sample(full,false);obs.sample(full,true);
     obs.sample(mismatch,true);obs.missing();obs.sample(full,false);

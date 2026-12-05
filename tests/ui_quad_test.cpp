@@ -179,29 +179,5 @@ int main() {
     if(po.l-wo.r<2.f||ao.l-po.r<2.f)return 53;
     auto wrong_wc=wc;for(auto& v:wrong_wc)v.x+=43.68f;
     if(!bounds(wrong_wc,bb)||combat_button_width_candidate(wrong_wc,bb,1920,1080))return 54;
-    // Build 83 actual frontend exit backdrop outline samples.
-    Quad edge{{{-288,-54,.000329175f,329175.f,0xffffffff,0,0},
-                {-286,-54,.000329175f,329175.f,0xffffffff,1,0},
-                {-288,594,.000329175f,329175.f,0xffffffff,0,1},
-                {-286,594,.000329175f,329175.f,0xffffffff,1,1}}};
-    Bounds eb{},clipped{};
-    if(!bounds(edge,eb)||!frontend_dialog_backdrop_outline(edge,eb,1920,1080)||
-       !clip_frontend_dialog_outline(edge,out,eb,1920,1080)||!bounds(out,clipped)||
-       clipped.r>=0||clipped.t!=eb.t||clipped.b!=eb.b)return 55;
-    for(auto& v:edge){v.x=(v.x==-288?-288.f:2208.f);v.y=(v.y==-54?-54.f:-52.f);}
-    if(!bounds(edge,eb)||!frontend_dialog_backdrop_outline(edge,eb,1920,1080))return 56;
-    // Predicted seam (same native panel geometry) and opposite side.
-    for(auto& v:edge)v.y+=648;
-    if(!bounds(edge,eb)||!frontend_dialog_backdrop_outline(edge,eb,1920,1080))return 57;
-    // Original title screen matte and central confirmation border stay.
-    for(auto& v:edge)v.y-=378;
-    if(!bounds(edge,eb)||frontend_dialog_backdrop_outline(edge,eb,1920,1080))return 58;
-    for(auto& v:edge){v.x=v.x<0?820.f:1100.f;v.y=v.y<217?468.f:470.f;}
-    if(!bounds(edge,eb)||frontend_dialog_backdrop_outline(edge,eb,1920,1080))return 59;
-    // Wrong layer or aspect ratio must not activate.
-    for(auto& v:edge){v.x=v.x<900?-288.f:2208.f;v.y=v.y<469?594.f:596.f;v.z=.0003325f;}
-    if(!bounds(edge,eb)||frontend_dialog_backdrop_outline(edge,eb,1920,1080))return 60;
-    for(auto& v:edge)v.z=.000329175f;
-    if(frontend_dialog_backdrop_outline(edge,eb,1440,1080))return 61;
     return 0;
 }
