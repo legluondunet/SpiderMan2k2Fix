@@ -36,6 +36,9 @@ bool ui_enabled() noexcept {
     return enabled;
 }
 int widget_width=0,widget_height=0;
+bool combat_geometry_enabled() noexcept;
+thread_local bool combat_panel_seen=false;
+thread_local unsigned combat_geometry_samples=0;
 void log_line(const std::string& line,bool capture=false,bool focus=false,bool script=false) noexcept {
     static unsigned regular_lines=0,capture_lines=0,focus_lines=0,script_lines=0;
     auto& lines=script?script_lines:focus?focus_lines:capture?capture_lines:regular_lines;
@@ -196,6 +199,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
     if(!d)return E_POINTER;
     const auto draw=method<Draw>(d,72);
     if(primitive!=5||count!=2||stride!=sizeof(ui_quad::Vertex)||!vertices) {
+        if(stride==64)combat_panel_seen=false;
         // The second native path is observed only while capturing.
         // Never reinterpret or transform its vertex memory.
         if(stride==64&&snapshot.active(GetTickCount64())) {
@@ -241,6 +245,25 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             ui_quad::Bounds bounds{};
             const bool valid=ui_quad::bounds(in,bounds);
             const bool mapped=enabled&&ui_quad::map(in,corrected,int(v.width),int(v.height));
+            bool combat_width_restored=false;
+            if(valid&&enabled&&combat_geometry_enabled()) {
+                if(ui_quad::combat_pause_backdrop(in,bounds,int(v.width),int(v.height)))
+                    combat_panel_seen=false;
+                if(ui_quad::combat_panel(in,bounds,int(v.width),int(v.height)))
+                    combat_panel_seen=true;
+                if(mapped&&combat_panel_seen)
+                    combat_width_restored=ui_quad::restore_combat_button_width(in,corrected,bounds,int(v.width),int(v.height));
+                if(combat_width_restored&&combat_geometry_samples<8) {
+                    ++combat_geometry_samples;
+                    ui_quad::Bounds output{};
+                    ui_quad::bounds(corrected,output);
+                    std::ostringstream line;
+                    line<<"combat_icon_geometry=restored viewport="<<v.width<<"x"<<v.height
+                        <<" native_size="<<bounds.r-bounds.l<<","<<bounds.b-bounds.t
+                        <<" output_size="<<output.r-output.l<<","<<output.b-output.t<<"\n";
+                    log_line(line.str(),false,false,true);
+                }
+            }else combat_panel_seen=false;
             if(mapped)chosen=corrected.data();
             if(snapshot.active(now)&&valid) {
                 const auto family=ui_quad::capture_family(in,bounds,int(v.width),int(v.height));
@@ -258,7 +281,8 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     <<" uv0="<<in[0].u<<","<<in[0].v<<" uv3="<<in[3].u<<","<<in[3].v
                     <<" aspect_in="<<(bounds.r-bounds.l)/(bounds.b-bounds.t)
                     <<" aspect_out="<<((output.b>output.t)?(output.r-output.l)/(output.b-output.t):0.f)
-                    <<" diffuse=0x"<<std::hex<<in[0].diffuse<<std::dec<<"\n";
+                    <<" diffuse=0x"<<std::hex<<in[0].diffuse<<std::dec
+                    <<" combat_width_restored="<<combat_width_restored<<"\n";
                 log_line(line.str(),true);
                 }
             }
@@ -324,6 +348,9 @@ bool typography_enabled() noexcept {
     }();
     return enabled;
 }
+bool combat_geometry_enabled() noexcept {
+    return typography_enabled()&&typography_plan.combat_armed;
+}
 std::string script_sha(const unsigned char* bytes,std::size_t size) {
     BCRYPT_ALG_HANDLE alg=nullptr;
     BCRYPT_HASH_HANDLE hash=nullptr;
@@ -355,6 +382,8 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
     typography_plan.clear();
     typography_logged.fill(false);
+    combat_panel_seen=false;
+    combat_geometry_samples=0;
     auto result=reinterpret_cast<Loader>(base+0x3ef4f0)(manager,filename,length);
     try {
         static unsigned samples=0;

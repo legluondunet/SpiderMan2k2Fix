@@ -156,6 +156,62 @@ inline bool overscan_matte_outline(const Quad& q,const Bounds& b,int w,int h) {
          (within_tolerance(b.t,.8f*h)&&within_tolerance(b.b,1.4f*h)));
     return horizontal||vertical;
 }
+// Build 79 F7 identifies a distinct button atlas family in the combat
+// panel. Capture-local texture numbers are NOT persistent identifiers.
+// Restrict the experiment to the four observed circular atlas cells and
+// their native depth, size and row geometry. Never rescale letter glyphs.
+inline bool combat_depth(const Quad& q,float z,float rhw) {
+    for(const auto& v:q)
+        if(std::fabs(v.z-z)>0.0000001f||std::fabs(v.rhw-rhw)>100.f)return false;
+    return true;
+}
+inline bool combat_panel(const Quad& q,const Bounds& b,int w,int h) {
+    if(w<640||h<480||!combat_depth(q,.0003325f,332500.f))return false;
+    for(const auto& v:q)
+        if(v.diffuse!=0xff000000u||v.u!=.5f||v.v!=.5f)return false;
+    return std::fabs(b.l-.05f*w)<2.f&&std::fabs(b.r-.95f*w)<2.f&&
+           std::fabs(b.t-.05f*h)<2.f&&std::fabs(b.b-.95f*h)<2.f;
+}
+inline bool combat_pause_backdrop(const Quad& q,const Bounds& b,int w,int h) {
+    return combat_depth(q,.000665833f,665833.f)&&
+           std::fabs(b.l)<2.f&&std::fabs(b.t)<2.f&&
+           std::fabs(b.r-w)<2.f&&std::fabs(b.b-h)<2.f;
+}
+inline bool combat_round_button(const Quad& in,const Bounds& b,int w,int h) {
+    if(w<640||h<480||w>1920||h>1200||3*w<=4*h||9*w>16*h||
+       !combat_depth(in,.000248333f,248333.f))return false;
+    // The button renderer already uses approximately equal physical X/Y
+    // dimensions. Its atlas includes transparent padding, so preserve
+    // the original rectangle aspect (not a forced square rectangle).
+    if(std::fabs((b.r-b.l)-.03025f*h)>.75f||
+       std::fabs((b.b-b.t)-.033f*h)>.75f)return false;
+    const float row=(b.t/h-.184f)/.045f;
+    if(row<-.03f||row>13.03f||std::fabs(row-std::round(row))>.03f)return false;
+    const float x=b.l/w;
+    if(!((x>=.079f&&x<=.16f)||(x>=.499f&&x<=.58f)))return false;
+    float ul=in[0].u,ur=ul,vt=in[0].v,vb=vt;
+    for(const auto& v:in) {
+        if(!std::isfinite(v.u)||!std::isfinite(v.v))return false;
+        ul=(std::min)(ul,v.u);ur=(std::max)(ur,v.u);
+        vt=(std::min)(vt,v.v);vb=(std::max)(vb,v.v);
+    }
+    const auto close=[](float a,float b){return std::fabs(a-b)<.00015f;};
+    if(!close(vt,.03125f)||!close(vb,.578125f)||!close(ur-ul,.0625f))return false;
+    for(const float cell:{.15234375f,.224609375f,.296875f,.369140625f})
+        if(close(ul,cell))return true;
+    return false;
+}
+inline bool restore_combat_button_width(const Quad& in,Quad& mapped,const Bounds& b,int w,int h) {
+    if(!combat_round_button(in,b,w,h))return false;
+    Bounds out{};if(!bounds(mapped,out))return false;
+    const auto canvas=graphics::fit_4_3(w,h);
+    const float desired=(b.r-b.l)*float(canvas.h)/h;
+    const float current=out.r-out.l;
+    if(current<=0||desired<=current||desired/current>1.334f)return false;
+    const float cx=(out.l+out.r)*.5f;
+    for(auto& v:mapped)v.x=cx+(v.x-cx)*(desired/current);
+    return true;
+}
 // Candidate experiment only; ownership of this draw path must be
 // confirmed by visual A/B testing. Preserve full-frame effects and
 // edge-attached horizontal cinematic bands.

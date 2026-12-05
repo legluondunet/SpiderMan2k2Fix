@@ -90,5 +90,29 @@ int main() {
     tokens.reset();if(tokens.token(200)!=1)return 30;
     for(std::uintptr_t i=1;i<=63;++i)if(tokens.token(i)!=int(i+1))return 31;
     if(tokens.token(500)!=-1||tokens.token(200)!=1)return 32;
+    // Real F7 sample: native 32.67 x 35.64, mapped 24.50 x 35.64.
+    Quad button{{{153.6f,295.92f,.000248333f,248333.f,0xff8c8c8c,.224609375f,.03125f},
+                 {186.27f,295.92f,.000248333f,248333.f,0xff8c8c8c,.287109375f,.03125f},
+                 {153.6f,331.56f,.000248333f,248333.f,0xff8c8c8c,.224609375f,.578125f},
+                 {186.27f,331.56f,.000248333f,248333.f,0xff8c8c8c,.287109375f,.578125f}}};
+    Bounds native{},before{},after{};
+    if(!bounds(button,native)||!map(button,out,1920,1080)||!bounds(out,before))return 33;
+    if(!restore_combat_button_width(button,out,native,1920,1080)||!bounds(out,after))return 34;
+    if(std::fabs((after.r-after.l)-(native.r-native.l))>.01f||
+       std::fabs((after.l+after.r)-(before.l+before.r))>.01f||
+       after.t!=before.t||after.b!=before.b)return 35;
+    for(std::size_t i=0;i<out.size();++i)
+        if(out[i].u!=button[i].u||out[i].v!=button[i].v||out[i].diffuse!=button[i].diffuse)return 36;
+    auto wrong=button;wrong[0].u=.1f;
+    if(combat_round_button(wrong,native,1920,1080)||combat_round_button(button,native,1440,1080))return 37;
+    wrong=button;for(auto& v:wrong)v.z=.0003325f;
+    if(combat_round_button(wrong,native,1920,1080))return 38;
+    Quad panel{{{96,54,.0003325f,332500.f,0xff000000,.5f,.5f},
+                {1824,54,.0003325f,332500.f,0xff000000,.5f,.5f},
+                {96,1026,.0003325f,332500.f,0xff000000,.5f,.5f},
+                {1824,1026,.0003325f,332500.f,0xff000000,.5f,.5f}}};
+    if(!bounds(panel,bb)||!combat_panel(panel,bb,1920,1080))return 39;
+    panel[0].diffuse=0xffffffff;
+    if(combat_panel(panel,bb,1920,1080))return 40;
     return 0;
 }
