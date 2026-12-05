@@ -1866,13 +1866,57 @@ public:
                  <<"\nclassic_margins_failed="<<failed<<"\n";
     }
 };
+// Temporary z-order promotion for the confirmed classic game client only.
+// Preserve an existing topmost state and undo only our own promotion.
+class ClassicForegroundOrder {
+    HWND promoted=nullptr;
+    DWORD pid;
+    unsigned raised=0,restored=0,errors=0;
+    bool owns(HWND hwnd) const {
+        DWORD owner=0;
+        return hwnd&&IsWindow(hwnd)&&GetWindowThreadProcessId(hwnd,&owner)&&owner==pid;
+    }
+public:
+    explicit ClassicForegroundOrder(DWORD game_pid):pid(game_pid){}
+    ~ClassicForegroundOrder(){release();}
+    void release() {
+        if(!promoted)return;
+        if(!owns(promoted)){promoted=nullptr;return;}
+        if(!SetWindowPos(promoted,HWND_NOTOPMOST,0,0,0,0,
+                         SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER)) {
+            ++errors;return;
+        }
+        promoted=nullptr;++restored;
+    }
+    void update(HWND hwnd) {
+        if(promoted&&promoted!=hwnd)release();
+        if(promoted||!owns(hwnd)||GetForegroundWindow()!=hwnd)return;
+        SetLastError(ERROR_SUCCESS);
+        const auto ex=GetWindowLongPtrW(hwnd,GWL_EXSTYLE);
+        if(!ex&&GetLastError()!=ERROR_SUCCESS){++errors;return;}
+        if(ex&WS_EX_TOPMOST)return;
+        if(!SetWindowPos(hwnd,HWND_TOPMOST,0,0,0,0,
+                         SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER)) {
+            ++errors;return;
+        }
+        promoted=hwnd;++raised;
+        // Handle a focus transition that occurred during the request.
+        if(GetForegroundWindow()!=hwnd)release();
+    }
+    void report() {
+        release();
+        std::cout<<"classic_game_topmost_raise="<<raised<<"\nclassic_game_topmost_restore="<<restored
+                 <<"\nclassic_game_topmost_errors="<<errors<<"\n";
+    }
+};
 static DWORD observe_game_lifetime(HANDLE process,DWORD pid,bool trace_audio=false,graphics::Aspect aspect=graphics::Aspect::automatic) {
     std::optional<GameAudioProbe> audio;
     if(trace_audio)audio.emplace(pid);
     graphics::WindowObservations observations;
     unsigned monitor_samples=0,full_samples=0,classic_samples=0,display_changes=0;
     std::optional<ClassicMargins> margins;
-    if(aspect==graphics::Aspect::classic)margins.emplace();
+    std::optional<ClassicForegroundOrder> classic_order;
+    if(aspect==graphics::Aspect::classic){margins.emplace();classic_order.emplace(pid);}
     unsigned prev_width=0,prev_height=0,prev_refresh=0;
     bool have_display=false;
     DWORD wait=WAIT_TIMEOUT;
@@ -1883,6 +1927,7 @@ static DWORD observe_game_lifetime(HANDLE process,DWORD pid,bool trace_audio=fal
         graphics::WindowGeometry geometry{};
         if(!hwnd||IsIconic(hwnd)||!query_game_window(hwnd,geometry)) {
             if(margins)margins->hide();
+            if(classic_order)classic_order->release();
             observations.missing();continue;
         }
         DWORD foreground_pid=0;
@@ -1893,6 +1938,7 @@ static DWORD observe_game_lifetime(HANDLE process,DWORD pid,bool trace_audio=fal
             report_game_window(hwnd,"geometry_changed");
         MONITORINFOEXW info{};info.cbSize=sizeof(info);
         if(margins&&foreground_pid!=pid)margins->hide();
+        if(classic_order&&GetForegroundWindow()!=hwnd)classic_order->release();
         if(GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),
                             reinterpret_cast<MONITORINFO*>(&info))) {
             ++monitor_samples;
@@ -1901,8 +1947,13 @@ static DWORD observe_game_lifetime(HANDLE process,DWORD pid,bool trace_audio=fal
             const bool classic_ok=aspect==graphics::Aspect::classic&&graphics::covers_classic_scene(geometry,m.left,m.top,m.right,m.bottom);
             if(classic_ok)++classic_samples;
             if(margins) {
-                if(classic_ok&&foreground_pid==pid)margins->update(m);
-                else margins->hide();
+                if(classic_ok&&GetForegroundWindow()==hwnd) {
+                    margins->update(m);
+                    classic_order->update(hwnd);
+                } else {
+                    margins->hide();
+                    classic_order->release();
+                }
             }
             DEVMODEW display{};display.dmSize=sizeof(display);
             if(EnumDisplaySettingsW(info.szDevice,ENUM_CURRENT_SETTINGS,&display)) {
@@ -1911,9 +1962,13 @@ static DWORD observe_game_lifetime(HANDLE process,DWORD pid,bool trace_audio=fal
                 prev_width=display.dmPelsWidth;prev_height=display.dmPelsHeight;prev_refresh=display.dmDisplayFrequency;
                 have_display=true;
             }
-        } else if(margins)margins->hide();
+        } else {
+            if(margins)margins->hide();
+            if(classic_order)classic_order->release();
+        }
     }
     if(margins)margins->report();
+    if(classic_order)classic_order->report();
     std::cout<<"game_window_observation_samples="<<observations.samples
              <<"\ngame_window_observation_absent_samples="<<observations.absent
              <<"\ngame_window_geometry_changes="<<observations.changes
