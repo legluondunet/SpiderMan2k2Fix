@@ -156,6 +156,37 @@ inline bool overscan_matte_outline(const Quad& q,const Bounds& b,int w,int h) {
          (within_tolerance(b.t,.8f*h)&&within_tolerance(b.b,1.4f*h)));
     return horizontal||vertical;
 }
+// The classic reference retains the horizontal exit-dialog seam but
+// has no visible vertical overscan borders. Keep ONLY the verified
+// vertical outlines in their native offscreen coordinate space.
+inline bool exit_dialog_vertical_outline(const Quad& q,const Bounds& b,int w,int h) {
+    if(w<640||h<480||w>1920||h>1200||3*w<=4*h||9*w>16*h)return false;
+    for(const auto& v:q)
+        if(std::fabs(v.z-.000329175f)>.0000001f||
+           std::fabs(v.rhw-329175.f)>100.f)return false;
+    const auto close=[](float a,float b){return std::fabs(a-b)<=3.f;};
+    const float top=-.05f*h,seam=.55f*h,bottom=1.15f*h;
+    return b.r-b.l<=3.f&&(close(b.l,-.15f*w)||close(b.r,1.15f*w))&&
+        ((close(b.t,top)&&close(b.b,seam))||(close(b.t,seam)&&close(b.b,bottom)));
+}
+// Observed automatic capture anchors. These identify draw families,
+// not semantic ownership of a legal screen or dialog font.
+inline unsigned frontend_capture_anchor(const Quad& q,const Bounds& b,int w,int h) {
+    if(w<640||h<480||w>1920||h>1200||3*w<=4*h||9*w>16*h)return 0;
+    const auto close=[](float a,float b){return std::fabs(a-b)<=3.f;};
+    auto depth=[&](float z,float rhw){
+        for(const auto& v:q)if(std::fabs(v.z-z)>.0000001f||std::fabs(v.rhw-rhw)>100.f)return false;
+        return true;
+    };
+    if(close(b.l,0)&&close(b.t,0)&&close(b.r,.2f*w)&&close(b.b,(8.f/15.f)*h)) {
+        if(depth(.0000999149f,999167.f))return 1;
+        if(depth(.0000582481f,582500.f))return 2;
+    }
+    if(depth(.0003325f,332500.f)&&close(b.l,-.15f*w)&&close(b.r,1.15f*w)&&
+       ((close(b.t,-.05f*h)&&close(b.b,.55f*h))||
+        (close(b.t,.55f*h)&&close(b.b,1.15f*h))))return 3;
+    return 0;
+}
 // Build 79 F7 identifies a distinct button atlas family in the combat
 // panel. Capture-local texture numbers are NOT persistent identifiers.
 // Restrict the experiment to the five observed circular atlas cells and

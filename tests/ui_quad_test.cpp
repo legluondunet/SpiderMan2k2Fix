@@ -179,5 +179,23 @@ int main() {
     if(po.l-wo.r<2.f||ao.l-po.r<2.f)return 53;
     auto wrong_wc=wc;for(auto& v:wrong_wc)v.x+=43.68f;
     if(!bounds(wrong_wc,bb)||combat_button_width_candidate(wrong_wc,bb,1920,1080))return 54;
+    // Real exit-dialog overscan edges: retain their offscreen native
+    // coordinates, but never suppress the native horizontal seam.
+    Quad edge{{{-288,-54,.000329175f,329175.f,0xffffffff,0,0},
+                {-286,-54,.000329175f,329175.f,0xffffffff,1,0},
+                {-288,594,.000329175f,329175.f,0xffffffff,0,1},
+                {-286,594,.000329175f,329175.f,0xffffffff,1,1}}};
+    if(!bounds(edge,bb)||!exit_dialog_vertical_outline(edge,bb,1920,1080))return 55;
+    for(auto& v:edge){v.x=(v.x==-288?-288.f:2208.f);v.y=(v.y==-54?594.f:596.f);}
+    if(!bounds(edge,bb)||exit_dialog_vertical_outline(edge,bb,1920,1080))return 56;
+    for(auto& v:edge){v.y=(v.y==594?-54.f:594.f);v.z=.0003325f;v.rhw=332500.f;}
+    if(!bounds(edge,bb)||frontend_capture_anchor(edge,bb,1920,1080)!=3)return 57;
+    if(frontend_capture_anchor(edge,bb,1440,1080)!=0)return 58;
+    for(auto& v:edge){v.x=v.x<0?0.f:384.f;v.y=v.y<0?0.f:576.f;v.z=.0000999149f;v.rhw=999167.f;}
+    if(!bounds(edge,bb)||frontend_capture_anchor(edge,bb,1920,1080)!=1)return 59;
+    for(auto& v:edge){v.z=.0000582481f;v.rhw=582500.f;}
+    if(frontend_capture_anchor(edge,bb,1920,1080)!=2)return 60;
+    edge[0].z=.001f;
+    if(frontend_capture_anchor(edge,bb,1920,1080)!=0)return 61;
     return 0;
 }

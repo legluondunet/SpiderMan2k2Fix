@@ -38,13 +38,15 @@ bool ui_enabled() noexcept {
 }
 int widget_width=0,widget_height=0;
 bool combat_geometry_enabled() noexcept;
+bool frontend_geometry_enabled() noexcept;
+bool typography_enabled() noexcept;
 bool combat_contrast_enabled() noexcept;
 thread_local bool combat_panel_seen=false;
 thread_local unsigned combat_geometry_samples=0;
 void log_line(const std::string& line,bool capture=false,bool focus=false,bool script=false) noexcept {
     static unsigned regular_lines=0,capture_lines=0,focus_lines=0,script_lines=0;
     auto& lines=script?script_lines:focus?focus_lines:capture?capture_lines:regular_lines;
-    if(lines>=(script?160u:focus?256u:capture?640u:128u))return;
+    if(lines>=(script?160u:focus?256u:capture?1024u:128u))return;
     try {
         constexpr wchar_t key[]=L"SPIDERMAN2K2FIX_MOVIE_TRACE";
         const DWORD length=GetEnvironmentVariableW(key,nullptr,0);
@@ -164,7 +166,7 @@ struct Snapshot {
     ui_quad::TextureTokens textures;
     ui_quad::CaptureSet<16> other;
     ui_quad::CaptureSet<32> combat_sequence;
-    unsigned number=0;
+    unsigned number=0,manual_count=0,automatic_seen=0;
     ULONGLONG until=0;
     void finish() {
         if(!until)return;
@@ -178,13 +180,24 @@ struct Snapshot {
             " combat_sequence_samples="+std::to_string(combat_sequence.size())+"\n",true);
         until=0;
     }
+    void start(ULONGLONG now,const char* source) {
+        finish();++number;quads.reset();textures.reset();other.reset();combat_sequence.reset();until=now+750;
+        log_line("hud_capture=begin id="+std::to_string(number)+
+            " tick_ms="+std::to_string(now)+" ui_enabled="+(ui_enabled()?"1":"0")+
+            " source="+source+"\n",true);
+    }
     void poll(bool focused,ULONGLONG now) {
         if(until&&(!focused||now>=until))finish();
-        if(key.sample(focused,(GetAsyncKeyState(VK_F7)&0x8000)!=0,now)&&number<4) {
-            finish();++number;quads.reset();textures.reset();other.reset();combat_sequence.reset();until=now+750;
-            log_line("hud_capture=begin id="+std::to_string(number)+
-                " tick_ms="+std::to_string(now)+" ui_enabled="+(ui_enabled()?"1":"0")+"\n",true);
+        if(key.sample(focused,(GetAsyncKeyState(VK_F7)&0x8000)!=0,now)&&manual_count<4) {
+            ++manual_count;start(now,"F7");
         }
+    }
+    void auto_capture(unsigned anchor,bool focused,ULONGLONG now) {
+        if(!focused||active(now)||anchor<1||anchor>3)return;
+        const unsigned bit=1u<<(anchor-1);
+        if(automatic_seen&bit)return;
+        automatic_seen|=bit;
+        start(now,anchor==1?"startup_tile_1":anchor==2?"startup_tile_2":"frontend_dialog_backdrop");
     }
     bool active(ULONGLONG now) const {return until&&now<until;}
     int texture_token(void* d) noexcept {
@@ -248,7 +261,13 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             std::memcpy(in.data(),vertices,sizeof(in));
             ui_quad::Bounds bounds{};
             const bool valid=ui_quad::bounds(in,bounds);
-            const bool mapped=enabled&&ui_quad::map(in,corrected,int(v.width),int(v.height));
+            const bool keep_exit_edge=valid&&enabled&&frontend_geometry_enabled()&&
+                ui_quad::exit_dialog_vertical_outline(in,bounds,int(v.width),int(v.height));
+            const bool mapped=enabled&&!keep_exit_edge&&ui_quad::map(in,corrected,int(v.width),int(v.height));
+            if(valid&&enabled&&typography_enabled()) {
+                const auto anchor=ui_quad::frontend_capture_anchor(in,bounds,int(v.width),int(v.height));
+                if(anchor!=3||frontend_geometry_enabled())snapshot.auto_capture(anchor,focused,now);
+            }
             bool combat_width_restored=false,combat_spacing_applied=false,combat_brightened=false;
             if(valid&&enabled&&combat_geometry_enabled()) {
                 if(ui_quad::combat_pause_backdrop(in,bounds,int(v.width),int(v.height)))
@@ -377,6 +396,9 @@ bool typography_enabled() noexcept {
         return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_TYPOGRAPHY",value,16)==5&&std::wcscmp(value,L"trial")==0;
     }();
     return enabled;
+}
+bool frontend_geometry_enabled() noexcept {
+    return typography_enabled()&&frontend_plan.armed;
 }
 bool combat_geometry_enabled() noexcept {
     return typography_enabled()&&typography_plan.combat_armed;
