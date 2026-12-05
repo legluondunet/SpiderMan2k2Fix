@@ -229,5 +229,25 @@ int main() {
     if(!bounds(letter,bb)||!map(letter,out,1920,1080)||
        restore_frontend_width(letter,out,bb,1920,1080)!=FrontendWidth::none)return 66;
     if(restore_frontend_width(dialog,out,bb,1440,1080)!=FrontendWidth::none)return 67;
+    // Slightly larger native measurements must still produce a
+    // centered frame of the approved reference width and matching edges.
+    auto larger=dialog;
+    for(auto& v:larger){v.x=960.f+(v.x-960.f)*1.07f;v.y=540.f+(v.y-540.f)*1.07f;}
+    if(!bounds(larger,bb)||!map(larger,out,1920,1080)||
+       restore_frontend_width(larger,out,bb,1920,1080)!=FrontendWidth::frame||
+       !bounds(out,before)||std::fabs(before.r-before.l-392.f)>.02f||before.t!=bb.t)return 68;
+    Quad seam{{{-288,592,.000329175f,329175.f,0xffb2b2b2u,0,0},
+                {2208,592,.000329175f,329175.f,0xffb2b2b2u,1,0},
+                {-288,594,.000329175f,329175.f,0xffb2b2b2u,0,1},
+                {2208,594,.000329175f,329175.f,0xffb2b2b2u,1,1}}};
+    if(!bounds(seam,bb)||!map(seam,out,1920,1080)||!center_exit_seam(seam,out,bb,1920,1080)||
+       !bounds(out,after)||std::fabs(after.b-540.f)>.02f||std::fabs(after.l-24.f)>.02f||
+       std::fabs(after.r-1896.f)>.02f||std::fabs(after.b-after.t-2.f)>.02f)return 69;
+    for(auto& v:seam)v.y-=4.f;
+    if(!bounds(seam,bb)||!map(seam,out,1920,1080)||!center_exit_seam(seam,out,bb,1920,1080)||
+       !bounds(out,after)||std::fabs(after.b-536.f)>.02f)return 70;
+    for(auto& v:seam)v.y-=.35f*1080;
+    if(!bounds(seam,bb)||center_exit_seam(seam,out,bb,1920,1080))return 71;
+    if(center_exit_seam(seam,out,bb,1440,1080))return 72;
     return 0;
 }

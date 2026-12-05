@@ -308,28 +308,34 @@ enum class FrontendWidth {none,frame,glyph};
 inline FrontendWidth restore_frontend_width(const Quad& in,Quad& out,const Bounds& b,int w,int h) {
     if(!combat_layout_size(w,h))return FrontendWidth::none;
     const auto c=graphics::fit_4_3(w,h);
-    const float cx=.5f*w,scale=float(c.w)/w;
+    const float cx=.5f*w;
     const auto close=[&](float a,float target){return std::fabs(a-target)<=3.f;};
-    const float left=cx-(219.48f/1080.f)*h,right=cx+(219.48f/1080.f)*h;
-    const float top=(449.692f/1080.f)*h,bottom=(630.308f/1080.f)*h;
-    // The measured centered exit window is 439 x 181 before mapping.
-    // Restore the reference width 392, not all 439 native pixels.
+    const auto half_width_ok=[&](float x){return x>=.18f*h&&x<=.24f*h;};
+    const auto half_height_ok=[&](float y){return y>=.075f*h&&y<=.11f*h;};
+    const float halfw=(b.r-b.l)*.5f,halfh=(b.b-b.t)*.5f;
+    const bool centered_x=close((b.l+b.r)*.5f,cx);
+    const bool centered_y=close((b.t+b.b)*.5f,.5f*h);
     bool frame=false;
+    float native_halfw=halfw;
+    // The font trial changes native measurement. Match a bounded centered
+    // frame family rather than the old exact pixel dimensions; keep its
+    // 392/1080 reference width while allowing native height to follow text.
     if(combat_depth(in,.000249167f,249167.f)) {
-        frame=close(b.l,left)&&close(b.r,right)&&close(b.t,top)&&close(b.b,bottom);
+        frame=centered_x&&centered_y&&half_width_ok(halfw)&&half_height_ok(halfh);
         for(const auto& v:in)if(v.diffuse!=0xff000000u||v.u!=.5f||v.v!=.5f)frame=false;
     } else if(combat_depth(in,.000246675f,246675.f)) {
-        const bool horizontal=close(b.l,left)&&close(b.r,right)&&b.b-b.t<=3.f&&
-            (close(b.t,top)||close(b.b,bottom));
-        const bool vertical=close(b.t,top)&&close(b.b,bottom)&&b.r-b.l<=3.f&&
-            (close(b.l,left)||close(b.r,right));
+        const bool horizontal=centered_x&&half_width_ok(halfw)&&b.b-b.t<=3.f&&
+            half_height_ok(std::fabs((b.t+b.b)*.5f-.5f*h));
+        const bool vertical=centered_y&&half_height_ok(halfh)&&b.r-b.l<=3.f&&
+            half_width_ok((std::max)(std::fabs(b.l-cx),std::fabs(b.r-cx)));
+        if(vertical)native_halfw=(std::max)(std::fabs(b.l-cx),std::fabs(b.r-cx));
         frame=horizontal||vertical;
         for(const auto& v:in)if(v.diffuse!=0xffb2b2b2u)frame=false;
     }
     if(frame) {
-        const float k=392.f/438.96f;
+        const float k=(196.f/1080.f)*h/native_halfw;
         const float mapped_center=c.x+.5f*c.w;
-        for(std::size_t i=0;i<out.size();++i)out[i].x=mapped_center+(in[i].x-cx)*(std::max)(scale,k);
+        for(std::size_t i=0;i<out.size();++i)out[i].x=mapped_center+(in[i].x-cx)*k;
         return FrontendWidth::frame;
     }
     // Only the two measured native white glyph layers in the central
@@ -353,6 +359,18 @@ inline FrontendWidth restore_frontend_width(const Quad& in,Quad& out,const Bound
     const float mapped_center=c.x+.5f*c.w;
     for(std::size_t i=0;i<out.size();++i)out[i].x=mapped_center+(in[i].x-cx);
     return FrontendWidth::glyph;
+}
+// The original exit matte seam is at 55% of screen height. Translate
+// its two thin horizontal outlines by 5% of height, preserving their
+// animated offset, native thickness, length and tint. The vertical
+// outlines, panels and all unrelated menu lines are left untouched.
+inline bool center_exit_seam(const Quad& in,Quad& out,const Bounds& b,int w,int h) {
+    if(!combat_layout_size(w,h)||!combat_depth(in,.000329175f,329175.f))return false;
+    if(std::fabs(b.l+.15f*w)>3.f||std::fabs(b.r-1.15f*w)>3.f||
+       b.b-b.t>3.f||std::fabs((b.t+b.b)*.5f-.55f*h)>.018f*h)return false;
+    for(const auto& v:in)if(v.diffuse!=0xffb2b2b2u)return false;
+    for(auto& v:out)v.y-=.05f*h;
+    return true;
 }
 // Candidate experiment only; ownership of this draw path must be
 // confirmed by visual A/B testing. Preserve full-frame effects and

@@ -25,12 +25,12 @@ inline constexpr std::array<std::size_t,3> native_calls{14,24,62};
 // widget measurement and window sizing routines remain responsible for layout.
 inline constexpr std::size_t dialog_constructor=192756,dialog_constructor_size=308;
 inline constexpr std::string_view dialog_constructor_sha="5e18440672b2b4e9606d7909242e904ef92270ca39e7805b71bf834a60313307";
-inline constexpr std::string_view dialog_scaled_sha="2649f482de48923f4af6c29bfb256619aacf3a35751ba261b5dd0fca5f9b0081";
+inline constexpr std::string_view dialog_scaled_sha="20e3155831fb45f6a1f284f10805ec72a06d1697492daf0f87fbb011e5405a27";
 struct DialogOperand {std::size_t offset;std::array<unsigned char,6> original,scaled;};
 inline constexpr std::array<DialogOperand,2> dialog_operands{{
-    {dialog_constructor+176,{0x01,0x16,0x80,0x3f,0x00,0x00},{0x01,0x16,0xb3,0x3f,0x33,0x33}},
-    {dialog_constructor+196,{0x01,0x16,0xb3,0x3f,0x33,0x33},{0x01,0x16,0xfa,0x3f,0x48,0xe1}}
-}}; // 1.0 -> 1.4; 1.4 -> 1.96
+    {dialog_constructor+176,{0x01,0x16,0x80,0x3f,0x00,0x00},{0x01,0x16,0xc0,0x3f,0x00,0x00}},
+    {dialog_constructor+196,{0x01,0x16,0xb3,0x3f,0x33,0x33},{0x01,0x16,0x06,0x40,0x66,0x66}}
+}}; // 1.0 -> 1.5; 1.4 -> 2.1
 inline bool dialog_operands_match(const unsigned char* data,std::size_t size,bool scaled) {
     if(!data||size!=script_size)return false;
     for(const auto& operand:dialog_operands) {

@@ -263,8 +263,11 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             const bool valid=ui_quad::bounds(in,bounds);
             const bool mapped=enabled&&ui_quad::map(in,corrected,int(v.width),int(v.height));
             auto frontend_width=ui_quad::FrontendWidth::none;
-            if(valid&&mapped&&frontend_geometry_enabled())
+            bool exit_seam_centered=false;
+            if(valid&&mapped&&frontend_geometry_enabled()) {
                 frontend_width=ui_quad::restore_frontend_width(in,corrected,bounds,int(v.width),int(v.height));
+                exit_seam_centered=ui_quad::center_exit_seam(in,corrected,bounds,int(v.width),int(v.height));
+            }
             if(valid&&enabled&&typography_enabled()) {
                 const auto anchor=ui_quad::frontend_capture_anchor(in,bounds,int(v.width),int(v.height));
                 if(anchor!=3||frontend_geometry_enabled())snapshot.auto_capture(anchor,focused,now);
@@ -329,6 +332,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     <<" aspect_out="<<((output.b>output.t)?(output.r-output.l)/(output.b-output.t):0.f)
                     <<" diffuse=0x"<<std::hex<<in[0].diffuse<<std::dec
                     <<" frontend_width="<<(frontend_width==ui_quad::FrontendWidth::glyph?"glyph":frontend_width==ui_quad::FrontendWidth::frame?"frame":"none")
+                    <<" exit_seam_centered="<<exit_seam_centered
                     <<" combat_width_restored="<<combat_width_restored
                     <<" combat_spacing_applied="<<combat_spacing_applied<<" combat_brightened="<<combat_brightened
                     <<" diffuse_out=0x"<<std::hex<<(mapped?corrected[0].diffuse:in[0].diffuse)<<std::dec<<"\n";
@@ -518,7 +522,7 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                             }
                         }
                         line<<" frontend_dialog_scale="<<status;
-                        if(dialog_modified)line<<" dialog_scale_normal=1.4 dialog_scale_selected=1.96";
+                        if(dialog_modified)line<<" dialog_scale_normal=1.5 dialog_scale_selected=2.1";
                     }
                 }
             }
