@@ -158,8 +158,9 @@ inline bool overscan_matte_outline(const Quad& q,const Bounds& b,int w,int h) {
 }
 // Build 79 F7 identifies a distinct button atlas family in the combat
 // panel. Capture-local texture numbers are NOT persistent identifiers.
-// Restrict the experiment to the four observed circular atlas cells and
-// their native depth, size and row geometry. Never rescale letter glyphs.
+// Restrict the experiment to the five observed circular atlas cells and
+// the observed WC cell, with their native depth, size and row geometry.
+// Never rescale letter glyphs.
 inline bool combat_depth(const Quad& q,float z,float rhw) {
     for(const auto& v:q)
         if(std::fabs(v.z-z)>0.0000001f||std::fabs(v.rhw-rhw)>100.f)return false;
@@ -177,14 +178,13 @@ inline bool combat_pause_backdrop(const Quad& q,const Bounds& b,int w,int h) {
            std::fabs(b.l)<2.f&&std::fabs(b.t)<2.f&&
            std::fabs(b.r-w)<2.f&&std::fabs(b.b-h)<2.f;
 }
-inline bool combat_round_button(const Quad& in,const Bounds& b,int w,int h) {
+inline bool combat_button_width_candidate(const Quad& in,const Bounds& b,int w,int h) {
     if(w<640||h<480||w>1920||h>1200||3*w<=4*h||9*w>16*h||
        !combat_depth(in,.000248333f,248333.f))return false;
     // The button renderer already uses approximately equal physical X/Y
     // dimensions. Its atlas includes transparent padding, so preserve
     // the original rectangle aspect (not a forced square rectangle).
-    if(std::fabs((b.r-b.l)-.03025f*h)>.75f||
-       std::fabs((b.b-b.t)-.033f*h)>.75f)return false;
+    if(std::fabs((b.b-b.t)-.033f*h)>.75f)return false;
     const float row=(b.t/h-.184f)/.045f;
     if(row<-.03f||row>13.03f||std::fabs(row-std::round(row))>.03f)return false;
     const float x=b.l/w;
@@ -196,13 +196,20 @@ inline bool combat_round_button(const Quad& in,const Bounds& b,int w,int h) {
         vt=(std::min)(vt,v.v);vb=(std::max)(vb,v.v);
     }
     const auto close=[](float a,float b){return std::fabs(a-b)<.00015f;};
-    if(!close(vt,.03125f)||!close(vb,.578125f)||!close(ur-ul,.0625f))return false;
-    for(const float cell:{.15234375f,.224609375f,.296875f,.369140625f})
+    if(!close(vt,.03125f)||!close(vb,.578125f))return false;
+    const float width=b.r-b.l;
+    // Build 81 F7: WC is a separate square native cell, only at the
+    // beginning of the combo. Restore its aspect without moving the center.
+    if(close(ul,.44140625f)&&close(ur,.509765625f))
+        return std::fabs(width-.033f*h)<=.75f&&
+            (std::fabs(b.l-.08f*w)<2.f||std::fabs(b.l-.5f*w)<2.f);
+    if(std::fabs(width-.03025f*h)>.75f||!close(ur-ul,.0625f))return false;
+    for(const float cell:{.001953125f,.15234375f,.224609375f,.296875f,.369140625f})
         if(close(ul,cell))return true;
     return false;
 }
 inline bool restore_combat_button_width(const Quad& in,Quad& mapped,const Bounds& b,int w,int h) {
-    if(!combat_round_button(in,b,w,h))return false;
+    if(!combat_button_width_candidate(in,b,w,h))return false;
     Bounds out{};if(!bounds(mapped,out))return false;
     const auto canvas=graphics::fit_4_3(w,h);
     const float desired=(b.r-b.l)*float(canvas.h)/h;

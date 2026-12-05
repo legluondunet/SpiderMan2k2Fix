@@ -104,9 +104,9 @@ int main() {
     for(std::size_t i=0;i<out.size();++i)
         if(out[i].u!=button[i].u||out[i].v!=button[i].v||out[i].diffuse!=button[i].diffuse)return 36;
     auto wrong=button;wrong[0].u=.1f;
-    if(combat_round_button(wrong,native,1920,1080)||combat_round_button(button,native,1440,1080))return 37;
+    if(combat_button_width_candidate(wrong,native,1920,1080)||combat_button_width_candidate(button,native,1440,1080))return 37;
     wrong=button;for(auto& v:wrong)v.z=.0003325f;
-    if(combat_round_button(wrong,native,1920,1080))return 38;
+    if(combat_button_width_candidate(wrong,native,1920,1080))return 38;
     Quad panel{{{96,54,.0003325f,332500.f,0xff000000,.5f,.5f},
                 {1824,54,.0003325f,332500.f,0xff000000,.5f,.5f},
                 {96,1026,.0003325f,332500.f,0xff000000,.5f,.5f},
@@ -151,5 +151,33 @@ int main() {
        spread_combat_sequence(label,out,lb,1920,1080)||out[0].diffuse!=0xffe6e6e6u)return 47;
     for(auto& v:label)v.y-=100;
     if(!bounds(label,lb)||!map(label,out,1920,1080)||brighten_combat_available(label,out,lb,1920,1080))return 48;
+    // Real build 81 F7: fifth circular cell at ADV IMPACT WEB and
+    // WC square cell at the start of the same sequence.
+    Quad alternate{{{1017.15f,830.52f,.000248333f,248333.f,0xff666666,.001953125f,.03125f},
+                    {1049.82f,830.52f,.000248333f,248333.f,0xff666666,.064453125f,.03125f},
+                    {1017.15f,866.16f,.000248333f,248333.f,0xff666666,.001953125f,.578125f},
+                    {1049.82f,866.16f,.000248333f,248333.f,0xff666666,.064453125f,.578125f}}};
+    Quad wc{{{960,830.52f,.000248333f,248333.f,0xff666666,.44140625f,.03125f},
+             {995.64f,830.52f,.000248333f,248333.f,0xff666666,.509765625f,.03125f},
+             {960,866.16f,.000248333f,248333.f,0xff666666,.44140625f,.578125f},
+             {995.64f,866.16f,.000248333f,248333.f,0xff666666,.509765625f,.578125f}}};
+    Quad plus{{{994.65f,826.233f,.000248333f,248333.f,0xff666666,.376953125f,.00390625f},
+               {1018.65f,826.233f,.000248333f,248333.f,0xff666666,.40625f,.00390625f},
+               {994.65f,874.233f,.000248333f,248333.f,0xff666666,.376953125f,.064453125f},
+               {1018.65f,874.233f,.000248333f,248333.f,0xff666666,.40625f,.064453125f}}};
+    Bounds ao{},wo{},po{};
+    for(auto* q:{&alternate,&wc,&plus}) {
+        Bounds b{};Quad mapped{};
+        if(!bounds(*q,b)||!map(*q,mapped,1920,1080))return 49;
+        const bool restored=restore_combat_button_width(*q,mapped,b,1920,1080);
+        if(restored!=(q!=&plus)||!spread_combat_sequence(*q,mapped,b,1920,1080))return 50;
+        Bounds output{};if(!bounds(mapped,output))return 51;
+        if(std::fabs((output.r-output.l)-(b.r-b.l)*(restored?1.f:.75f))>.02f||
+           output.t!=b.t||output.b!=b.b)return 52;
+        if(q==&alternate)ao=output;else if(q==&wc)wo=output;else po=output;
+    }
+    if(po.l-wo.r<2.f||ao.l-po.r<2.f)return 53;
+    auto wrong_wc=wc;for(auto& v:wrong_wc)v.x+=43.68f;
+    if(!bounds(wrong_wc,bb)||combat_button_width_candidate(wrong_wc,bb,1920,1080))return 54;
     return 0;
 }
