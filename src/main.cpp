@@ -2090,8 +2090,8 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
         std::cout<<"hd_experiment_platform="<<(running_under_wine()?"wine":"windows_native")<<"\n";
         DEVMODEW display{};display.dmSize=sizeof(display);
         require(EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&display)!=0,"Cannot read primary display mode");
-        target=classic?hd_test::Size{1600,1200}:hd_test::Size{display.dmPelsWidth,display.dmPelsHeight};
-        if(classic)std::cout<<"graphics_classic_reference=1600x1200\ngraphics_classic_original_ui=1\n";
+        target=classic?hd_test::Size{1024,768}:hd_test::Size{display.dmPelsWidth,display.dmPelsHeight};
+        if(classic)std::cout<<"graphics_classic_reference=1024x768\ngraphics_classic_original_ui=1\n";
         require(hd_test::supported(*target),"HD experiment requires a primary display within 640x480..2048x2048");
         std::cout<<"hd_experiment=1\nhd_backbuffer_requested="<<target->width<<"x"<<target->height<<"\nhd_backbuffer_verified=0\n";
     }
