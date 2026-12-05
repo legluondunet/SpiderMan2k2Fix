@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <array>
 #include "graphics_settings.h"
 
 namespace graphics {
@@ -19,6 +20,12 @@ inline bool covers_classic_scene(const WindowGeometry& w,long left,long top,long
     if(right-left<4||bottom-top<3)return false;
     const auto r=fit_4_3(int(right-left),int(bottom-top));
     return covers_monitor(w,left+r.x,top+r.y,left+r.x+r.w,top+r.y+r.h);
+}
+// Four disjoint monitor-relative rectangles surrounding the 4:3 scene.
+inline std::array<Rect,4> classic_margins(int width,int height) {
+    const auto r=fit_4_3(width,height);
+    return {{{0,0,r.x,height},{r.x+r.w,0,width-r.x-r.w,height},
+             {r.x,0,r.w,r.y},{r.x,r.y+r.h,r.w,height-r.y-r.h}}};
 }
 // Only counts transitions between available observations. An absent window
 // invalidates the last observation; do not infer focus or size while absent.

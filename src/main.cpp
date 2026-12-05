@@ -1792,19 +1792,97 @@ public:
     }
 };
 
+// Launcher-owned, nonactivating black margins. Never cover the game client,
+// steal focus, change display mode, or remain visible after game focus loss.
+class ClassicMargins {
+    std::array<HWND,4> windows{};
+    RECT last{};
+    bool visible=false,failed=false,registered=false;
+    unsigned shown=0,hidden=0;
+    HINSTANCE instance=GetModuleHandleW(nullptr);
+    static constexpr wchar_t name[]=L"SpiderMan2k2Fix.ClassicMargin";
+    static LRESULT CALLBACK window_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
+        if(msg==WM_MOUSEACTIVATE)return MA_NOACTIVATEANDEAT;
+        if(msg==WM_CLOSE)return 0;
+        return DefWindowProcW(hwnd,msg,wp,lp);
+    }
+    void fail() {
+        hide();
+        if(!failed)std::cout<<"classic_margins_error=window_request_failed\n";
+        failed=true;
+    }
+public:
+    ~ClassicMargins() {
+        hide();
+        for(auto hwnd:windows)if(hwnd)DestroyWindow(hwnd);
+        if(registered)UnregisterClassW(name,instance);
+    }
+    void pump() {
+        MSG msg{};
+        while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
+            if(msg.message==WM_QUIT){hide();failed=true;continue;}
+            TranslateMessage(&msg);DispatchMessageW(&msg);
+        }
+    }
+    void hide() {
+        if(!visible)return;
+        for(auto hwnd:windows)if(hwnd)ShowWindow(hwnd,SW_HIDE);
+        visible=false;++hidden;
+    }
+    void update(const RECT& monitor) {
+        if(failed)return;
+        if(visible&&EqualRect(&last,&monitor))return;
+        hide();
+        if(!registered) {
+            WNDCLASSW cls{};
+            cls.lpfnWndProc=window_proc;cls.hInstance=instance;
+            cls.hbrBackground=reinterpret_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+            cls.lpszClassName=name;
+            if(!RegisterClassW(&cls)){fail();return;}
+            registered=true;
+        }
+        const auto bars=graphics::classic_margins(int(monitor.right-monitor.left),int(monitor.bottom-monitor.top));
+        bool any=false;
+        for(size_t i=0;i<bars.size();++i) {
+            const auto& b=bars[i];
+            if(b.w==0||b.h==0)continue;
+            if(!windows[i])windows[i]=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,
+                name,L"",WS_POPUP,monitor.left+b.x,monitor.top+b.y,b.w,b.h,nullptr,nullptr,instance,nullptr);
+            if(!windows[i]){fail();return;}
+            // Mark visible before showing, so a partially failed request is
+            // also cleaned up by hide().
+            visible=true;
+            if(!SetWindowPos(windows[i],HWND_TOPMOST,monitor.left+b.x,monitor.top+b.y,b.w,b.h,
+                             SWP_NOACTIVATE|SWP_SHOWWINDOW)){fail();return;}
+            InvalidateRect(windows[i],nullptr,TRUE);
+            UpdateWindow(windows[i]);
+            any=true;
+        }
+        if(any){last=monitor;++shown;}
+    }
+    void report() {
+        hide();
+        std::cout<<"classic_margins_show_cycles="<<shown<<"\nclassic_margins_hide_cycles="<<hidden
+                 <<"\nclassic_margins_failed="<<failed<<"\n";
+    }
+};
 static DWORD observe_game_lifetime(HANDLE process,DWORD pid,bool trace_audio=false,graphics::Aspect aspect=graphics::Aspect::automatic) {
     std::optional<GameAudioProbe> audio;
     if(trace_audio)audio.emplace(pid);
     graphics::WindowObservations observations;
     unsigned monitor_samples=0,full_samples=0,classic_samples=0,display_changes=0;
+    std::optional<ClassicMargins> margins;
+    if(aspect==graphics::Aspect::classic)margins.emplace();
     unsigned prev_width=0,prev_height=0,prev_refresh=0;
     bool have_display=false;
     DWORD wait=WAIT_TIMEOUT;
-    while((wait=WaitForSingleObject(process,500))==WAIT_TIMEOUT) {
+    while((wait=WaitForSingleObject(process,margins?100:500))==WAIT_TIMEOUT) {
+        if(margins)margins->pump();
         if(audio)audio->sample();
         auto hwnd=unique_game_window(pid);
         graphics::WindowGeometry geometry{};
         if(!hwnd||IsIconic(hwnd)||!query_game_window(hwnd,geometry)) {
+            if(margins)margins->hide();
             observations.missing();continue;
         }
         DWORD foreground_pid=0;
@@ -1814,12 +1892,18 @@ static DWORD observe_game_lifetime(HANDLE process,DWORD pid,bool trace_audio=fal
         if(observations.changes!=changes && observations.changes<=16)
             report_game_window(hwnd,"geometry_changed");
         MONITORINFOEXW info{};info.cbSize=sizeof(info);
+        if(margins&&foreground_pid!=pid)margins->hide();
         if(GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),
                             reinterpret_cast<MONITORINFO*>(&info))) {
             ++monitor_samples;
             const auto& m=info.rcMonitor;
             if(graphics::covers_monitor(geometry,m.left,m.top,m.right,m.bottom))++full_samples;
-            if(aspect==graphics::Aspect::classic&&graphics::covers_classic_scene(geometry,m.left,m.top,m.right,m.bottom))++classic_samples;
+            const bool classic_ok=aspect==graphics::Aspect::classic&&graphics::covers_classic_scene(geometry,m.left,m.top,m.right,m.bottom);
+            if(classic_ok)++classic_samples;
+            if(margins) {
+                if(classic_ok&&foreground_pid==pid)margins->update(m);
+                else margins->hide();
+            }
             DEVMODEW display{};display.dmSize=sizeof(display);
             if(EnumDisplaySettingsW(info.szDevice,ENUM_CURRENT_SETTINGS,&display)) {
                 if(have_display&&(prev_width!=display.dmPelsWidth||prev_height!=display.dmPelsHeight||
@@ -1827,8 +1911,9 @@ static DWORD observe_game_lifetime(HANDLE process,DWORD pid,bool trace_audio=fal
                 prev_width=display.dmPelsWidth;prev_height=display.dmPelsHeight;prev_refresh=display.dmDisplayFrequency;
                 have_display=true;
             }
-        }
+        } else if(margins)margins->hide();
     }
+    if(margins)margins->report();
     std::cout<<"game_window_observation_samples="<<observations.samples
              <<"\ngame_window_observation_absent_samples="<<observations.absent
              <<"\ngame_window_geometry_changes="<<observations.changes
