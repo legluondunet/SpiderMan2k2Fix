@@ -7,7 +7,7 @@ inline constexpr std::uint32_t normal=0x3f99999a,normal_new=0x3fe66666,
     pulse=0x40000000,pulse_new=0x40200000,title=0x400ccccd,title_new=0x403e147b;
 struct Rule {std::size_t fn,offset;std::uint32_t old_bits,new_bits;};
 inline constexpr auto rules=[] {
-    std::array<Rule,63> out{};
+    std::array<Rule,69> out{};
     std::size_t i=0;
     auto add=[&](std::size_t fn,std::size_t offset,std::uint32_t old_bits,std::uint32_t new_bits){
         out[i++]={fn,offset,old_bits,new_bits};
@@ -29,11 +29,14 @@ inline constexpr auto rules=[] {
     add(5,1154,0x3fb33333,0x3fe00000);
     add(6,14,0x3f0ccccd,0x3f7d70a4); // 0.55 -> 0.99
     add(7,24,0x3e2e147b,0x3e3c6a7f); // y: 0.17 -> 0.184
+    // Only the six RGB operands of the unavailable combo branch.
+    for(auto at:{76u,82u,88u,116u,122u,128u})add(9,at,0x3e99999a,0x3f0ccccd);
     return out;
 }();
 static_assert(rules[56].fn==4&&rules[56].offset==412);
-static_assert(rules.back().fn==7&&rules.back().offset==24);
-inline constexpr std::size_t pause_rules=58,combat_rules=5;
+static_assert(rules[62].fn==7&&rules[62].offset==24);
+static_assert(rules.back().fn==9&&rules.back().offset==128);
+inline constexpr std::size_t pause_rules=58,combat_rules=5,contrast_rules=6;
 inline std::uint16_t word(const unsigned char* p) noexcept {
     return static_cast<std::uint16_t>(p[0]|(unsigned(p[1])<<8));
 }
@@ -70,6 +73,10 @@ struct Guard {
             // followed by a zero word; the VM uses the linked 32-bit value.
             // Do not exempt other mode-3 instructions or base pause functions.
             if(fn>=script_observation::pause_count&&w==0x1d03&&width==4&&word(data+p+2)==0)
+                std::fill_n(fixed.begin()+p,width,0);
+            // The one verified string-comparison operand in display_combo
+            // is also resolved to an address by the native linker.
+            if(fn==9&&at==150&&w==0x2403&&width==4&&mixed(data+p)==0x000a0000)
                 std::fill_n(fixed.begin()+p,width,0);
             for(std::size_t j=0;j<rules.size();++j) {
                 const auto& rule=rules[j];
@@ -109,9 +116,9 @@ struct Decision {
     Guard::Difference difference{};
 };
 struct Plan {
-    bool armed=false,combat_armed=false;
+    bool armed=false,combat_armed=false,contrast_armed=false;
     std::array<Guard,script_observation::signatures.size()> guards{};
-    void clear() noexcept {armed=false;combat_armed=false;}
+    void clear() noexcept {armed=false;combat_armed=false;contrast_armed=false;}
     bool prepare(const unsigned char* bytes,std::size_t size,std::uintptr_t base,
                  const script_observation::Result& matches) noexcept {
         clear();
@@ -128,13 +135,14 @@ struct Plan {
             return true;
         };
         armed=group(0,script_observation::pause_count);
-        if(armed)combat_armed=group(script_observation::pause_count,guards.size());
+        if(armed)combat_armed=group(script_observation::pause_count,script_observation::combat_end);
+        if(combat_armed)contrast_armed=group(script_observation::combat_end,guards.size());
         return armed;
     }
     template<class Read>
     Decision choose(std::uintptr_t ip,std::uint32_t bits,Read read) const noexcept {
         if(!armed)return {bits,0,Status::unrelated};
-        for(std::size_t i=0;i<(combat_armed?guards.size():script_observation::pause_count);++i) {
+        for(std::size_t i=0;i<(contrast_armed?guards.size():combat_armed?script_observation::combat_end:script_observation::pause_count);++i) {
             const auto& g=guards[i];
             if(ip<g.start||ip-g.start>=g.length)continue;
             for(std::size_t j=0;j<rules.size();++j) {

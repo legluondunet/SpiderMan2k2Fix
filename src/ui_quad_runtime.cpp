@@ -255,7 +255,10 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     <<" z="<<in[0].z<<" rhw="<<in[0].rhw
                     <<" input="<<bounds.l<<","<<bounds.t<<","<<bounds.r<<","<<bounds.b
                     <<" output="<<output.l<<","<<output.t<<","<<output.r<<","<<output.b
-                    <<" uv0="<<in[0].u<<","<<in[0].v<<" uv3="<<in[3].u<<","<<in[3].v<<"\n";
+                    <<" uv0="<<in[0].u<<","<<in[0].v<<" uv3="<<in[3].u<<","<<in[3].v
+                    <<" aspect_in="<<(bounds.r-bounds.l)/(bounds.b-bounds.t)
+                    <<" aspect_out="<<((output.b>output.t)?(output.r-output.l)/(output.b-output.t):0.f)
+                    <<" diffuse=0x"<<std::hex<<in[0].diffuse<<std::dec<<"\n";
                 log_line(line.str(),true);
                 }
             }
@@ -372,20 +375,22 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
             if(region_ok)line<<" memory_type="<<region.Type<<" protect="<<region.Protect;
             if(read_ok) {
                 const auto matches=script_observation::find(copy.data(),copy.size(),script_sha);
-                unsigned unique=0,combat_unique=0;
+                unsigned unique=0,combat_unique=0,contrast_unique=0;
                 for(std::size_t i=0;i<matches.size();++i) {
                     const auto& m=matches[i];
-                    if(m.count==1) {if(i<script_observation::pause_count)++unique;else ++combat_unique;}
+                    if(m.count==1) {if(i<script_observation::pause_count)++unique;else if(i<script_observation::combat_end)++combat_unique;else ++contrast_unique;}
                     line<<" "<<script_observation::signatures[i].name<<"="<<m.count;
                     if(m.count==1)line<<"@"<<m.offset;
                 }
-                line<<" unique_pause_functions="<<unique<<" unique_combat_functions="<<combat_unique<<" sha256="<<script_sha(copy.data(),copy.size());
+                line<<" unique_pause_functions="<<unique<<" unique_combat_functions="<<combat_unique<<" unique_contrast_functions="<<contrast_unique<<" sha256="<<script_sha(copy.data(),copy.size());
                 if(typography_enabled()) {
                     const bool armed=unique==script_observation::pause_count&&typography_plan.prepare(copy.data(),copy.size(),reinterpret_cast<std::uintptr_t>(result),matches);
                     line<<" typography_plan="<<(armed?"armed":"not_armed")
                         <<" typography_literals="<<(armed?pause_typography::pause_rules:0)
                         <<" combat_plan="<<(typography_plan.combat_armed?"armed":"not_armed")
-                        <<" combat_literals="<<(typography_plan.combat_armed?pause_typography::combat_rules:0);
+                        <<" combat_literals="<<(typography_plan.combat_armed?pause_typography::combat_rules:0)
+                        <<" contrast_plan="<<(typography_plan.contrast_armed?"armed":"not_armed")
+                        <<" contrast_literals="<<(typography_plan.contrast_armed?pause_typography::contrast_rules:0);
                 }
             }
         }
