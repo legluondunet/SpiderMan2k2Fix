@@ -116,3 +116,8 @@ add_executable(pause_typography_test tests/pause_typography_test.cpp)
 target_compile_features(pause_typography_test PRIVATE cxx_std_17)
 target_include_directories(pause_typography_test PRIVATE src)
 add_test(NAME pause_typography COMMAND pause_typography_test)
+
+add_executable(frontend_typography_test tests/frontend_typography_test.cpp)
+target_compile_features(frontend_typography_test PRIVATE cxx_std_17)
+target_include_directories(frontend_typography_test PRIVATE src)
+add_test(NAME frontend_typography COMMAND frontend_typography_test)

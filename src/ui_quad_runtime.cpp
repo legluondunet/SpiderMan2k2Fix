@@ -6,6 +6,7 @@
 #include "ui_quad.h"
 #include "script_observation.h"
 #include "pause_typography.h"
+#include "frontend_typography.h"
 #include <bcrypt.h>
 #include <vector>
 #include <cstring>
@@ -367,6 +368,8 @@ namespace {
 // Thread-local registration: only the most recent SXL load on this thread
 // can authorize substitutions. New loads revoke the previous plan first.
 thread_local pause_typography::Plan typography_plan{};
+thread_local frontend_typography::Plan frontend_plan{};
+thread_local std::array<bool,frontend_typography::targets.size()> frontend_logged{};
 thread_local std::array<bool,pause_typography::rules.size()> typography_logged{};
 bool typography_enabled() noexcept {
     static const bool enabled=[] {
@@ -412,6 +415,8 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
     typography_plan.clear();
     typography_logged.fill(false);
+    frontend_plan.clear();
+    frontend_logged.fill(false);
     combat_panel_seen=false;
     combat_geometry_samples=0;
     auto result=reinterpret_cast<Loader>(base+0x3ef4f0)(manager,filename,length);
@@ -441,7 +446,8 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                     line<<" "<<script_observation::signatures[i].name<<"="<<m.count;
                     if(m.count==1)line<<"@"<<m.offset;
                 }
-                line<<" unique_pause_functions="<<unique<<" unique_combat_functions="<<combat_unique<<" unique_contrast_functions="<<contrast_unique<<" sha256="<<script_sha(copy.data(),copy.size());
+                const auto digest=script_sha(copy.data(),copy.size());
+                line<<" unique_pause_functions="<<unique<<" unique_combat_functions="<<combat_unique<<" unique_contrast_functions="<<contrast_unique<<" sha256="<<digest;
                 if(typography_enabled()) {
                     const bool armed=unique==script_observation::pause_count&&typography_plan.prepare(copy.data(),copy.size(),reinterpret_cast<std::uintptr_t>(result),matches);
                     line<<" typography_plan="<<(armed?"armed":"not_armed")
@@ -450,6 +456,10 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                         <<" combat_literals="<<(typography_plan.combat_armed?pause_typography::combat_rules:0)
                         <<" contrast_plan="<<(typography_plan.contrast_armed?"armed":"not_armed")
                         <<" contrast_literals="<<(typography_plan.contrast_armed?pause_typography::contrast_rules:0);
+                    // A known frontend image and a gameplay plan are mutually exclusive.
+                    const bool frontend_armed=!armed&&frontend_plan.prepare(copy.data(),copy.size(),reinterpret_cast<std::uintptr_t>(result),digest,script_sha);
+                    line<<" frontend_plan="<<(frontend_armed?"armed":"not_armed")
+                        <<" frontend_literals="<<(frontend_armed?frontend_typography::targets.size():0);
                 }
             }
         }
@@ -463,11 +473,31 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
 extern "C" std::uint32_t __cdecl SpiderMan2k2FixPauseLiteral(const void* instruction,std::uint32_t bits) noexcept {
     // The native handler still pushes one float and advances its own stack.
     // Only its scalar input is substituted, never the source script buffer.
-    if(!typography_enabled()||!typography_plan.armed)return bits;
+    if(!typography_enabled()||(!typography_plan.armed&&!frontend_plan.armed))return bits;
     const auto read=[](std::uintptr_t address,unsigned char* output,std::size_t size) noexcept {
         SIZE_T got=0;
         return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(address),output,size,&got)&&got==size;
     };
+    if(frontend_plan.armed) {
+        using frontend_typography::Status;
+        const auto decision=frontend_plan.choose(reinterpret_cast<std::uintptr_t>(instruction),bits,read);
+        if(decision.status!=Status::unrelated&&!frontend_logged[decision.target]) {
+            frontend_logged[decision.target]=true;
+            try {
+                std::ostringstream line;
+                line<<"frontend_typography="<<(decision.status==Status::applied?"applied":"rejected")
+                    <<" function="<<frontend_typography::targets[decision.target].name
+                    <<" old_bits=0x"<<std::hex<<bits<<" result_bits=0x"<<decision.bits
+                    <<" script_modified=0";
+                if(decision.status!=Status::applied)
+                    line<<" reason="<<(decision.status==Status::original_value?"original_value":
+                        decision.status==Status::unreadable?"unreadable":"function_changed");
+                line<<"\n";
+                log_line(line.str(),false,false,true);
+            }catch(...) {}
+        }
+        return decision.bits;
+    }
     const auto decision=typography_plan.choose(reinterpret_cast<std::uintptr_t>(instruction),bits,read);
     if(decision.status!=pause_typography::Status::unrelated&&!typography_logged[decision.rule]) {
         typography_logged[decision.rule]=true;
