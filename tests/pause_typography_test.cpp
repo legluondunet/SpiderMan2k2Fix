@@ -50,13 +50,19 @@ int main() {
     live[2]=0x55; // linker operand can change
     if(p.choose(ip,rule.old_bits,read).bits!=rule.new_bits)return 3;
     live[0]^=1; // changed opcode must fail closed
-    if(p.choose(ip,rule.old_bits,read).status!=Status::rejected)return 4;
+    const auto changed_opcode=p.choose(ip,rule.old_bits,read);
+    if(changed_opcode.status!=Status::rejected||changed_opcode.reason!=Reason::function_changed||
+       changed_opcode.difference.count!=1||changed_opcode.difference.first!=0||
+       changed_opcode.difference.expected!=data[0]||changed_opcode.difference.actual!=live[0])return 4;
     live[0]^=1;
     live[rule.offset+2]^=1; // changed literal must fail closed
-    if(p.choose(ip,rule.old_bits,read).status!=Status::rejected)return 5;
+    const auto changed_literal=p.choose(ip,rule.old_bits,read);
+    if(changed_literal.status!=Status::rejected||changed_literal.reason!=Reason::function_changed||
+       changed_literal.difference.count!=1||changed_literal.difference.first!=rule.offset+2)return 5;
     live=data;
     if(p.choose(ip+2,rule.old_bits,read).status!=Status::unrelated)return 6;
-    if(p.choose(ip,normal,read).bits!=normal)return 7;
+    const auto wrong_value=p.choose(ip,normal,read);
+    if(wrong_value.bits!=normal||wrong_value.status!=Status::rejected||wrong_value.reason!=Reason::original_value)return 7;
     p.clear();
     if(p.choose(ip,rule.old_bits,read).bits!=rule.old_bits)return 8;
     auto ambiguous=matches;ambiguous[1].count=2;
@@ -65,7 +71,8 @@ int main() {
     if(p.prepare(bad.data(),bad.size(),base,matches)||p.armed)return 10;
     if(!p.prepare(data.data(),data.size(),base,matches))return 11;
     auto unreadable=[](std::uintptr_t,unsigned char*,std::size_t) noexcept {return false;};
-    if(p.choose(ip,rule.old_bits,unreadable).status!=Status::rejected)return 12;
+    const auto read_failure=p.choose(ip,rule.old_bits,unreadable);
+    if(read_failure.status!=Status::rejected||read_failure.reason!=Reason::unreadable)return 12;
     auto missing_combat=matches;missing_combat[8].count=0;
     if(!p.prepare(data.data(),data.size(),base,missing_combat)||p.combat_armed)return 15;
     if(p.choose(ip,rule.old_bits,read).bits!=rule.new_bits)return 16;

@@ -76,14 +76,32 @@ struct Guard {
         for(std::size_t j=0;j<rules.size();++j)if(rules[j].fn==fn&&!found[j])return false;
         start=address;length=size;return true;
     }
+    struct Difference {
+        std::size_t count=0,first=0;
+        unsigned char expected=0,actual=0;
+    };
+    Difference differences(const unsigned char* current,std::size_t size) const noexcept {
+        Difference d{};
+        if(!start||!current||size!=length){d.count=1;return d;}
+        for(std::size_t i=0;i<size;++i)if(fixed[i]&&bytes[i]!=current[i]) {
+            if(!d.count){d.first=i;d.expected=bytes[i];d.actual=current[i];}
+            ++d.count;
+        }
+        return d;
+    }
     bool matches(const unsigned char* current,std::size_t size) const noexcept {
-        if(!start||!current||size!=length)return false;
-        for(std::size_t i=0;i<size;++i)if(fixed[i]&&bytes[i]!=current[i])return false;
-        return true;
+        return differences(current,size).count==0;
     }
 };
 enum class Status {unrelated, rejected, applied};
-struct Decision {std::uint32_t bits;std::size_t rule;Status status;};
+enum class Reason {none, original_value, unreadable, function_changed};
+struct Decision {
+    std::uint32_t bits;
+    std::size_t rule;
+    Status status;
+    Reason reason=Reason::none;
+    Guard::Difference difference{};
+};
 struct Plan {
     bool armed=false,combat_armed=false;
     std::array<Guard,script_observation::signatures.size()> guards{};
@@ -117,8 +135,10 @@ struct Plan {
                 const auto& rule=rules[j];
                 if(rule.fn!=i||rule.offset!=ip-g.start)continue;
                 std::array<unsigned char,max_function> current{};
-                if(bits!=rule.old_bits||!read(g.start,current.data(),g.length)||
-                   !g.matches(current.data(),g.length))return {bits,j,Status::rejected};
+                if(bits!=rule.old_bits)return {bits,j,Status::rejected,Reason::original_value};
+                if(!read(g.start,current.data(),g.length))return {bits,j,Status::rejected,Reason::unreadable};
+                const auto difference=g.differences(current.data(),g.length);
+                if(difference.count)return {bits,j,Status::rejected,Reason::function_changed,difference};
                 return {rule.new_bits,j,Status::applied};
             }
         }

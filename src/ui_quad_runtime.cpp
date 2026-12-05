@@ -413,7 +413,21 @@ extern "C" std::uint32_t __cdecl SpiderMan2k2FixPauseLiteral(const void* instruc
             line<<"pause_typography="<<(decision.status==pause_typography::Status::applied?"applied":"rejected")
                 <<" function="<<script_observation::signatures[rule.fn].name<<" offset="<<rule.offset
                 <<" old_bits=0x"<<std::hex<<bits<<" result_bits=0x"<<decision.bits
-                <<" script_modified=0\n";
+                <<" script_modified=0";
+            if(decision.status==pause_typography::Status::rejected) {
+                using pause_typography::Reason;
+                line<<" reason="<<(decision.reason==Reason::original_value?"original_value":
+                    decision.reason==Reason::unreadable?"unreadable":
+                    decision.reason==Reason::function_changed?"function_changed":"unknown");
+                if(decision.reason==Reason::function_changed) {
+                    const auto& diff=decision.difference;
+                    line<<std::dec<<" fixed_byte_differences="<<diff.count
+                        <<" first_difference_offset="<<diff.first
+                        <<" expected_byte=0x"<<std::hex<<unsigned(diff.expected)
+                        <<" actual_byte=0x"<<unsigned(diff.actual);
+                }
+            }
+            line<<"\n";
             log_line(line.str(),false,false,true);
         }catch(...) {}
     }
