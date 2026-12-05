@@ -179,15 +179,17 @@ int main() {
     if(po.l-wo.r<2.f||ao.l-po.r<2.f)return 53;
     auto wrong_wc=wc;for(auto& v:wrong_wc)v.x+=43.68f;
     if(!bounds(wrong_wc,bb)||combat_button_width_candidate(wrong_wc,bb,1920,1080))return 54;
-    // Real exit-dialog overscan edges: retain their offscreen native
-    // coordinates, but never suppress the native horizontal seam.
+    // Exit-dialog outlines use the ordinary canvas path again; no
+    // special suppression of the vertical lines.
     Quad edge{{{-288,-54,.000329175f,329175.f,0xffffffff,0,0},
                 {-286,-54,.000329175f,329175.f,0xffffffff,1,0},
                 {-288,594,.000329175f,329175.f,0xffffffff,0,1},
                 {-286,594,.000329175f,329175.f,0xffffffff,1,1}}};
-    if(!bounds(edge,bb)||!exit_dialog_vertical_outline(edge,bb,1920,1080))return 55;
+    if(!bounds(edge,bb)||!map(edge,out,1920,1080)||!bounds(out,before)||
+       std::fabs(before.l-24.f)>.01f)return 55;
     for(auto& v:edge){v.x=(v.x==-288?-288.f:2208.f);v.y=(v.y==-54?594.f:596.f);}
-    if(!bounds(edge,bb)||exit_dialog_vertical_outline(edge,bb,1920,1080))return 56;
+    if(!bounds(edge,bb)||!map(edge,out,1920,1080)||
+       restore_frontend_width(edge,out,bb,1920,1080)!=FrontendWidth::none)return 56;
     for(auto& v:edge){v.y=(v.y==594?-54.f:594.f);v.z=.0003325f;v.rhw=332500.f;}
     if(!bounds(edge,bb)||frontend_capture_anchor(edge,bb,1920,1080)!=3)return 57;
     if(frontend_capture_anchor(edge,bb,1440,1080)!=0)return 58;
@@ -197,5 +199,35 @@ int main() {
     if(frontend_capture_anchor(edge,bb,1920,1080)!=2)return 60;
     edge[0].z=.001f;
     if(frontend_capture_anchor(edge,bb,1920,1080)!=0)return 61;
+    Quad dialog{{{740.52f,449.692f,.000249167f,249167.f,0xff000000,.5f,.5f},
+                 {1179.48f,449.692f,.000249167f,249167.f,0xff000000,.5f,.5f},
+                 {740.52f,630.308f,.000249167f,249167.f,0xff000000,.5f,.5f},
+                 {1179.48f,630.308f,.000249167f,249167.f,0xff000000,.5f,.5f}}};
+    if(!bounds(dialog,bb)||!map(dialog,out,1920,1080)||
+       restore_frontend_width(dialog,out,bb,1920,1080)!=FrontendWidth::frame||
+       !bounds(out,before)||std::fabs(before.r-before.l-392.f)>.02f||
+       before.t!=bb.t||before.b!=bb.b)return 62;
+    auto border=dialog;
+    for(auto& v:border){v.z=.000246675f;v.rhw=246675.f;v.diffuse=0xffb2b2b2u;
+        if(v.x>960)v.x=742.52f;}
+    if(!bounds(border,bb)||!map(border,out,1920,1080)||
+       restore_frontend_width(border,out,bb,1920,1080)!=FrontendWidth::frame||
+       !bounds(out,after)||std::fabs(after.l-before.l)>.02f)return 63;
+    Quad letter{{{836.52f,473.103f,.000165f,165000.f,0xffffffff,.595703f,.0800781f},
+                 {856.12f,473.103f,.000165f,165000.f,0xffffffff,.632812f,.0800781f},
+                 {836.52f,507.403f,.000165f,165000.f,0xffffffff,.595703f,.146484f},
+                 {856.12f,507.403f,.000165f,165000.f,0xffffffff,.632812f,.146484f}}};
+    if(!bounds(letter,bb)||!map(letter,out,1920,1080)||
+       restore_frontend_width(letter,out,bb,1920,1080)!=FrontendWidth::glyph||
+       !bounds(out,after)||std::fabs(after.l-bb.l)>.02f||std::fabs(after.r-bb.r)>.02f||
+       after.t!=bb.t||after.b!=bb.b)return 64;
+    auto next=letter;for(auto& v:next)v.x+=18.62f;
+    if(!bounds(next,bb)||!map(next,out,1920,1080)||
+       restore_frontend_width(next,out,bb,1920,1080)!=FrontendWidth::glyph||
+       !bounds(out,before)||std::fabs(before.l-after.l-18.62f)>.02f)return 65;
+    for(auto& v:letter)v.diffuse=0xffafafafu;
+    if(!bounds(letter,bb)||!map(letter,out,1920,1080)||
+       restore_frontend_width(letter,out,bb,1920,1080)!=FrontendWidth::none)return 66;
+    if(restore_frontend_width(dialog,out,bb,1440,1080)!=FrontendWidth::none)return 67;
     return 0;
 }

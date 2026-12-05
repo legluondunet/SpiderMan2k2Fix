@@ -261,9 +261,10 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             std::memcpy(in.data(),vertices,sizeof(in));
             ui_quad::Bounds bounds{};
             const bool valid=ui_quad::bounds(in,bounds);
-            const bool keep_exit_edge=valid&&enabled&&frontend_geometry_enabled()&&
-                ui_quad::exit_dialog_vertical_outline(in,bounds,int(v.width),int(v.height));
-            const bool mapped=enabled&&!keep_exit_edge&&ui_quad::map(in,corrected,int(v.width),int(v.height));
+            const bool mapped=enabled&&ui_quad::map(in,corrected,int(v.width),int(v.height));
+            auto frontend_width=ui_quad::FrontendWidth::none;
+            if(valid&&mapped&&frontend_geometry_enabled())
+                frontend_width=ui_quad::restore_frontend_width(in,corrected,bounds,int(v.width),int(v.height));
             if(valid&&enabled&&typography_enabled()) {
                 const auto anchor=ui_quad::frontend_capture_anchor(in,bounds,int(v.width),int(v.height));
                 if(anchor!=3||frontend_geometry_enabled())snapshot.auto_capture(anchor,focused,now);
@@ -327,6 +328,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     <<" aspect_in="<<(bounds.r-bounds.l)/(bounds.b-bounds.t)
                     <<" aspect_out="<<((output.b>output.t)?(output.r-output.l)/(output.b-output.t):0.f)
                     <<" diffuse=0x"<<std::hex<<in[0].diffuse<<std::dec
+                    <<" frontend_width="<<(frontend_width==ui_quad::FrontendWidth::glyph?"glyph":frontend_width==ui_quad::FrontendWidth::frame?"frame":"none")
                     <<" combat_width_restored="<<combat_width_restored
                     <<" combat_spacing_applied="<<combat_spacing_applied<<" combat_brightened="<<combat_brightened
                     <<" diffuse_out=0x"<<std::hex<<(mapped?corrected[0].diffuse:in[0].diffuse)<<std::dec<<"\n";

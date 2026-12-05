@@ -2065,7 +2065,8 @@ public:
                     pause_typography_patch::apply(image);
                     std::cout<<"pause_typography_trial=1\npause_typography_scope=vm_literal_substitution\n";
                 }
-                std::cout<<"script_observer_requested=1\nscript_observer_mode=read_only\n";
+                std::cout<<"script_observer_requested=1\nscript_observer_mode="
+                         <<(typography_trial&&!original_ui?"guarded_dialog_resource_trial":"read_only")<<"\n";
                 std::cout<<"ui_quad_test_requested=1\nui_quad_test_initial="<<(original_ui?"off":"on")<<"\nui_quad_test_toggle=disabled_session_fixed\nui_widget_anchor_test_requested=1\n";
             }
             if(fov_trial) {

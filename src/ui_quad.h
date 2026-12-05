@@ -156,19 +156,6 @@ inline bool overscan_matte_outline(const Quad& q,const Bounds& b,int w,int h) {
          (within_tolerance(b.t,.8f*h)&&within_tolerance(b.b,1.4f*h)));
     return horizontal||vertical;
 }
-// The classic reference retains the horizontal exit-dialog seam but
-// has no visible vertical overscan borders. Keep ONLY the verified
-// vertical outlines in their native offscreen coordinate space.
-inline bool exit_dialog_vertical_outline(const Quad& q,const Bounds& b,int w,int h) {
-    if(w<640||h<480||w>1920||h>1200||3*w<=4*h||9*w>16*h)return false;
-    for(const auto& v:q)
-        if(std::fabs(v.z-.000329175f)>.0000001f||
-           std::fabs(v.rhw-329175.f)>100.f)return false;
-    const auto close=[](float a,float b){return std::fabs(a-b)<=3.f;};
-    const float top=-.05f*h,seam=.55f*h,bottom=1.15f*h;
-    return b.r-b.l<=3.f&&(close(b.l,-.15f*w)||close(b.r,1.15f*w))&&
-        ((close(b.t,top)&&close(b.b,seam))||(close(b.t,seam)&&close(b.b,bottom)));
-}
 // Observed automatic capture anchors. These identify draw families,
 // not semantic ownership of a legal screen or dialog font.
 inline unsigned frontend_capture_anchor(const Quad& q,const Bounds& b,int w,int h) {
@@ -312,6 +299,60 @@ inline bool brighten_combat_available(const Quad& in,Quad& mapped,const Bounds& 
     if(!combat_sequence_column(in,b,w,h,anchor)&&!combat_attack_label(in,b,w,h))return false;
     for(auto& v:mapped)v.diffuse=0xffe6e6e6u;
     return true;
+}
+// Build 90: the native frontend text quads already have physical
+// glyph proportions; the canvas map compresses them a second time.
+// Keep a single center anchor for the entire measured text region,
+// not each glyph independently (which would corrupt spacing).
+enum class FrontendWidth {none,frame,glyph};
+inline FrontendWidth restore_frontend_width(const Quad& in,Quad& out,const Bounds& b,int w,int h) {
+    if(!combat_layout_size(w,h))return FrontendWidth::none;
+    const auto c=graphics::fit_4_3(w,h);
+    const float cx=.5f*w,scale=float(c.w)/w;
+    const auto close=[&](float a,float target){return std::fabs(a-target)<=3.f;};
+    const float left=cx-(219.48f/1080.f)*h,right=cx+(219.48f/1080.f)*h;
+    const float top=(449.692f/1080.f)*h,bottom=(630.308f/1080.f)*h;
+    // The measured centered exit window is 439 x 181 before mapping.
+    // Restore the reference width 392, not all 439 native pixels.
+    bool frame=false;
+    if(combat_depth(in,.000249167f,249167.f)) {
+        frame=close(b.l,left)&&close(b.r,right)&&close(b.t,top)&&close(b.b,bottom);
+        for(const auto& v:in)if(v.diffuse!=0xff000000u||v.u!=.5f||v.v!=.5f)frame=false;
+    } else if(combat_depth(in,.000246675f,246675.f)) {
+        const bool horizontal=close(b.l,left)&&close(b.r,right)&&b.b-b.t<=3.f&&
+            (close(b.t,top)||close(b.b,bottom));
+        const bool vertical=close(b.t,top)&&close(b.b,bottom)&&b.r-b.l<=3.f&&
+            (close(b.l,left)||close(b.r,right));
+        frame=horizontal||vertical;
+        for(const auto& v:in)if(v.diffuse!=0xffb2b2b2u)frame=false;
+    }
+    if(frame) {
+        const float k=392.f/438.96f;
+        const float mapped_center=c.x+.5f*c.w;
+        for(std::size_t i=0;i<out.size();++i)out[i].x=mapped_center+(in[i].x-cx)*(std::max)(scale,k);
+        return FrontendWidth::frame;
+    }
+    // Only the two measured native white glyph layers in the central
+    // frontend text area. Check atlas cell size and physical aspect,
+    // exclude large artwork, selection glow, matte and projected quads.
+    if(!combat_depth(in,.000165f,165000.f)&&!combat_depth(in,.0000816667f,81666.8f))
+        return FrontendWidth::none;
+    if(b.l<.30f*w||b.r>.70f*w||b.t<.30f*h||b.b>.72f*h||
+       b.b-b.t<.012f*h||b.b-b.t>.065f*h||b.r-b.l>.06f*h)return FrontendWidth::none;
+    float ul=in[0].u,ur=ul,vt=in[0].v,vb=vt;
+    for(const auto& v:in) {
+        if(v.diffuse!=0xffffffffu||!std::isfinite(v.u)||!std::isfinite(v.v)||
+           v.u<0||v.u>1||v.v<0||v.v>1)return FrontendWidth::none;
+        ul=(std::min)(ul,v.u);ur=(std::max)(ur,v.u);
+        vt=(std::min)(vt,v.v);vb=(std::max)(vb,v.v);
+    }
+    const float du=ur-ul,dv=vb-vt;
+    if(du<.008f||du>.10f||std::fabs(dv-.06640625f)>.001f)return FrontendWidth::none;
+    const float ratio=((b.r-b.l)/(b.b-b.t))/(du/dv);
+    if(!std::isfinite(ratio)||ratio<.90f||ratio>1.15f)return FrontendWidth::none;
+    const float mapped_center=c.x+.5f*c.w;
+    for(std::size_t i=0;i<out.size();++i)out[i].x=mapped_center+(in[i].x-cx);
+    return FrontendWidth::glyph;
 }
 // Candidate experiment only; ownership of this draw path must be
 // confirmed by visual A/B testing. Preserve full-frame effects and
