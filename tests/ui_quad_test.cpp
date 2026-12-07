@@ -475,11 +475,11 @@ int main() {
     submenu_context.observe(closed_matte,bb,1920,1080);
     if(submenu_context.submenu())return 121;
     // Build 99 exact F7 glyphs from Credits, Cheats, Level Warp and loading.
-    auto glyph=[](float l,float top,float rr,float bottom,float z,float rhw,float u,float v,float u2,float v2) {
+    auto make_build99_quad=[](float l,float top,float rr,float bottom,float z,float rhw,float u,float v,float u2,float v2) {
         return Quad{{{l,top,z,rhw,0xffffffff,u,v},{rr,top,z,rhw,0xffffffff,u2,v},
                      {l,bottom,z,rhw,0xffffffff,u,v2},{rr,bottom,z,rhw,0xffffffff,u2,v2}}};
     };
-    auto credit=glyph(875.285f,461.318f,892.356f,495.46f,.000331667f,331667.f,.7265625f,.18359375f,.765625f,.263671875f);
+    auto credit=make_build99_quad(875.285f,461.318f,892.356f,495.46f,.000331667f,331667.f,.7265625f,.18359375f,.765625f,.263671875f);
     if(!bounds(credit,bb)||!map(credit,out,1920,1080)||
        enlarge_frontend_menu_text(credit,out,bb,1920,1080,false,true)!=FrontendMenuText::entry||
        !bounds(out,before))return 122;
@@ -489,37 +489,37 @@ int main() {
        enlarge_frontend_menu_text(credit_trail,out,bb,1920,1080,false,true)!=FrontendMenuText::entry||
        !bounds(out,after)||std::fabs(before.l-after.l-.768f*1.4f)>.03f||
        std::fabs(before.t-after.t)>.02f||out[0].diffuse!=0x19ffffffu)return 123;
-    auto dev=glyph(692.201f,558.135f,726.343f,609.348f,.000331667f,331667.f,.7890625f,.09375f,.841796875f,.173828125f);
+    auto dev=make_build99_quad(692.201f,558.135f,726.343f,609.348f,.000331667f,331667.f,.7890625f,.09375f,.841796875f,.173828125f);
     if(!bounds(dev,bb)||!map(dev,out,1920,1080)||
        enlarge_frontend_menu_text(dev,out,bb,1920,1080,false,true)!=FrontendMenuText::entry||
        !bounds(out,after)||std::fabs(after.b-after.t-51.213f*1.4f)>.02f)return 124;
-    auto disk=glyph(1092.92f,351.692f,1595.08f,728.308f,.000749167f,749167.f,.001953125f,.001953125f,.998046875f,.998046875f);
+    auto disk=make_build99_quad(1092.92f,351.692f,1595.08f,728.308f,.000749167f,749167.f,.001953125f,.001953125f,.998046875f,.998046875f);
     FrontendCarouselContext moving;
     if(!bounds(disk,bb))return 125;
     moving.observe(disk,bb,1920,1080);
     if(!moving.seen()||moving.submenu())return 126;
-    auto cheat=glyph(893.85f,359.351f,907.85f,383.851f,.000248333f,248333.f,.595703125f,.080078125f,.6328125f,.146484375f);
+    auto cheat=make_build99_quad(893.85f,359.351f,907.85f,383.851f,.000248333f,248333.f,.595703125f,.080078125f,.6328125f,.146484375f);
     if(!bounds(cheat,bb)||!map(cheat,out,1920,1080)||
        enlarge_frontend_detail(cheat,out,bb,1920,1080,true)!=FrontendDetailText::prompt||
        !bounds(out,after)||std::fabs(after.l-(960.f+(893.85f-960.f)*1.4f))>.02f||
        std::fabs(after.b-after.t-24.5f*1.4f)>.02f)return 127;
     if(enlarge_frontend_detail(cheat,out,bb,1920,1080,false)!=FrontendDetailText::none)return 128;
-    auto statistic=glyph(480.f,590.396f,491.9f,614.896f,.000331667f,331667.f,.34375f,.15625f,.375f,.22265625f);
+    auto statistic=make_build99_quad(480.f,590.396f,491.9f,614.896f,.000331667f,331667.f,.34375f,.15625f,.375f,.22265625f);
     if(!bounds(statistic,bb)||!map(statistic,out,1920,1080)||
        enlarge_frontend_detail(statistic,out,bb,1920,1080,true)!=FrontendDetailText::statistic||
        !bounds(out,after)||std::fabs(after.l-600.f)>.02f||
        std::fabs(after.r-after.l-11.9f*1.25f)>.02f||
        std::fabs(after.t+after.b-bb.t-bb.b)>.02f)return 129;
-    auto number=glyph(1426.7f,590.396f,1440.7f,614.896f,.000331667f,331667.f,.599609375f,.00390625f,.63671875f,.0703125f);
+    auto number=make_build99_quad(1426.7f,590.396f,1440.7f,614.896f,.000331667f,331667.f,.599609375f,.00390625f,.63671875f,.0703125f);
     if(!bounds(number,bb)||!map(number,out,1920,1080)||
        enlarge_frontend_detail(number,out,bb,1920,1080,true)!=FrontendDetailText::statistic||
        !bounds(out,after)||std::fabs(after.r-(1320.f+.7f*1.25f))>.02f)return 130;
-    auto wait=glyph(897.525f,903.846f,911.975f,928.496f,.0000665815f,665833.f,.857421875f,.068359375f,.888671875f,.123046875f);
+    auto wait=make_build99_quad(897.525f,903.846f,911.975f,928.496f,.0000665815f,665833.f,.857421875f,.068359375f,.888671875f,.123046875f);
     if(!bounds(wait,bb)||!map(wait,out,1920,1080)||
        !enlarge_loading_text(wait,out,bb,1920,1080)||!bounds(out,after)||
        std::fabs(after.r-after.l-14.45f*1.4f)>.02f||
        std::fabs(after.b-after.t-24.65f*1.4f)>.02f)return 131;
-    auto tip=glyph(725.4f,531.146f,738.15f,555.796f,.0000499148f,499167.f,.66796875f,.068359375f,.6953125f,.123046875f);
+    auto tip=make_build99_quad(725.4f,531.146f,738.15f,555.796f,.0000499148f,499167.f,.66796875f,.068359375f,.6953125f,.123046875f);
     if(!bounds(tip,bb)||!map(tip,out,1920,1080)||
        !enlarge_loading_text(tip,out,bb,1920,1080)||!bounds(out,after)||
        std::fabs(after.l-(960.f+(725.4f-960.f)*1.4f))>.02f)return 132;
