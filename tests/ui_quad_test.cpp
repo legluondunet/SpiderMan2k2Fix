@@ -350,5 +350,37 @@ int main() {
     if(!bounds(carousel,bb))return 93;
     context.observe(carousel,bb,1920,1200);
     if(context.seen())return 94;
+    // Build 95 startup capture: independent legal font atlas. The
+    // same text row was captured at 1080p and 1200p.
+    Quad legal{{{792.32f,860.096f,.0000915815f,915833.f,0xffffffff,.29296875f,.197265625f},
+                {800.f,860.096f,.0000915815f,915833.f,0xffffffff,.314453125f,.197265625f},
+                {792.32f,879.526f,.0000915815f,915833.f,0xffffffff,.29296875f,.251953125f},
+                {800.f,879.526f,.0000915815f,915833.f,0xffffffff,.314453125f,.251953125f}}};
+    if(!bounds(legal,bb)||!map(legal,out,1920,1080)||
+       !enlarge_startup_notice_text(legal,out,bb,1920,1080)||!bounds(out,after)||
+       std::fabs(after.l-(960.f+(792.32f-960.f)*1.4f))>.02f||
+       std::fabs(after.r-after.l-7.68f*1.4f)>.02f||
+       std::fabs(after.b-after.t-19.43f*1.4f)>.02f||
+       std::fabs(after.t+after.b-bb.t-bb.b)>.02f)return 95;
+    const auto legal_first=after;
+    auto legal_next=legal;
+    for(auto& v:legal_next)v.x+=7.04f;
+    if(!bounds(legal_next,bb)||!map(legal_next,out,1920,1080)||
+       !enlarge_startup_notice_text(legal_next,out,bb,1920,1080)||!bounds(out,after)||
+       std::fabs(after.l-legal_first.l-7.04f*1.4f)>.02f)return 96;
+    auto legal1200=legal;
+    for(auto& v:legal1200)v.y+=97.2f;
+    if(!bounds(legal1200,bb)||!map(legal1200,out,1920,1200)||
+       !enlarge_startup_notice_text(legal1200,out,bb,1920,1200))return 97;
+    if(!bounds(legal,bb)||enlarge_startup_notice_text(legal,out,bb,1440,1080))return 98;
+    auto wrong_legal=legal;
+    for(auto& v:wrong_legal)v.z=.0000999149f;
+    if(!bounds(wrong_legal,bb)||!map(wrong_legal,out,1920,1080)||
+       enlarge_startup_notice_text(wrong_legal,out,bb,1920,1080))return 99;
+    if(!bounds(background,bb)||!map(background,out,1920,1200)||
+       enlarge_startup_notice_text(background,out,bb,1920,1200))return 100;
+    for(auto& v:wrong_legal){v.z=.0000915815f;v.diffuse=0xffafafafu;}
+    if(!bounds(wrong_legal,bb)||!map(wrong_legal,out,1920,1080)||
+       enlarge_startup_notice_text(wrong_legal,out,bb,1920,1080))return 101;
     return 0;
 }

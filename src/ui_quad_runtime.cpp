@@ -266,6 +266,8 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             auto frontend_width=ui_quad::FrontendWidth::none;
             auto frontend_menu_text=ui_quad::FrontendMenuText::none;
             bool exit_seam_centered=false;
+            const bool startup_notice_text=valid&&mapped&&typography_enabled()&&
+                !frontend_geometry_enabled()&&ui_quad::enlarge_startup_notice_text(in,corrected,bounds,int(v.width),int(v.height));
             if(valid&&enabled&&frontend_geometry_enabled())
                 frontend_carousel.observe(in,bounds,int(v.width),int(v.height));
             else frontend_carousel.reset();
@@ -340,6 +342,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     <<" diffuse=0x"<<std::hex<<in[0].diffuse<<std::dec
                     <<" frontend_width="<<(frontend_width==ui_quad::FrontendWidth::glyph?"glyph":frontend_width==ui_quad::FrontendWidth::frame?"frame":"none")
                     <<" frontend_menu_text="<<(frontend_menu_text==ui_quad::FrontendMenuText::title?"title":frontend_menu_text==ui_quad::FrontendMenuText::entry?"entry":"none")
+                    <<" startup_notice_text="<<startup_notice_text
                     <<" frontend_carousel="<<frontend_carousel.seen()
                     <<" exit_seam_centered="<<exit_seam_centered
                     <<" combat_width_restored="<<combat_width_restored

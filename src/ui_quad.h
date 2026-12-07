@@ -391,6 +391,38 @@ public:
         seen_=true;
     }
 };
+// Startup notice: separate small white font, measured independently
+// at 1920x1080 and 1920x1200. Keep native line centers and advance;
+// the large tiled logo artwork is never a candidate.
+inline bool enlarge_startup_notice_text(const Quad& in,Quad& out,const Bounds& b,int w,int h) {
+    if(!combat_layout_size(w,h)||!combat_depth(in,.0000915815f,915833.f))return false;
+    const float gh=b.b-b.t,gw=b.r-b.l;
+    if(gh<.012f*h||gh>.026f*h||gw<=0||gw>.035f*h||
+       b.l<.15f*w||b.r>.85f*w||b.t<.15f*h||b.b>.85f*h)return false;
+    float ul=in[0].u,ur=ul,vt=in[0].v,vb=vt;
+    for(const auto& v:in) {
+        if(v.diffuse!=0xffffffffu||!std::isfinite(v.u)||!std::isfinite(v.v)||
+           v.u<0||v.u>1||v.v<0||v.v>1)return false;
+        ul=(std::min)(ul,v.u);ur=(std::max)(ur,v.u);
+        vt=(std::min)(vt,v.v);vb=(std::max)(vb,v.v);
+    }
+    const float du=ur-ul,dv=vb-vt;
+    if(du<.009f||du>.10f||std::fabs(dv-.0546875f)>.0005f)return false;
+    const float ratio=(gw/gh)/(du/dv);
+    if(!std::isfinite(ratio)||ratio<.85f||ratio>1.20f)return false;
+    const auto c=graphics::fit_4_3(w,h);
+    const float cx=.5f*w,cy=(b.t+b.b)*.5f,ox=c.x+.5f*c.w;
+    constexpr float scale=1.4f;
+    // Do not alter any line whose transformed glyph escapes the
+    // central notice region; the observed text is well inside it.
+    if(ox+(b.l-cx)*scale< c.x+.04f*c.w||
+       ox+(b.r-cx)*scale> c.x+.96f*c.w)return false;
+    for(std::size_t i=0;i<out.size();++i) {
+        out[i].x=ox+(in[i].x-cx)*scale;
+        out[i].y=cy+(in[i].y-cy)*scale;
+    }
+    return true;
+}
 enum class FrontendMenuText {none,title,entry};
 inline FrontendMenuText enlarge_frontend_menu_text(const Quad& in,Quad& out,const Bounds& b,int w,int h,bool carousel=false) {
     if(carousel||!combat_layout_size(w,h))return FrontendMenuText::none;
