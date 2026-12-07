@@ -23,23 +23,30 @@ def package_scripts(path):
     if path.stat().st_size > 512 * 1024 * 1024:
         raise ValueError("package too large")
     data = path.read_bytes()
+    if len(data) < 12:
+        raise ValueError("package header shorter than 12 bytes")
     version, count, payload = struct.unpack_from("<III", data)
     base = len(data) - payload
     if version != 8 or not 0 < count <= 65536 or base < 12 + count * 48:
-        raise ValueError("unsupported package index")
+        raise ValueError(f"unsupported package index: version={version}, count={count}, payload={payload}, file_size={len(data)}")
     entries = {}
-    expected = 0
+    spans = []
     for i in range(count):
         raw, size, offset = struct.unpack_from("<40sII", data, base-count*48+i*48)
-        if b"\0" not in raw or offset != expected or offset+size > payload:
-            raise ValueError("unsupported entry")
+        if b"\0" not in raw or offset+size > payload:
+            raise ValueError(f"invalid index entry {i}: name_terminated={bytes([0]) in raw}, offset={offset}, size={size}, payload={payload}")
         name = raw.split(b"\0", 1)[0].decode("ascii").upper()
         if not name or name in entries:
             raise ValueError("invalid or duplicate name")
         entries[name] = (base+offset, size)
-        expected += size
-    if expected != payload:
-        raise ValueError("incomplete index")
+        if size:
+            spans.append((offset, offset+size, i))
+    # Permit alignment padding and out-of-order entries, but not overlap.
+    previous_end = 0
+    for start, end, i in sorted(spans):
+        if start < previous_end:
+            raise ValueError(f"overlapping index entry {i}: offset={start}, previous_end={previous_end}")
+        previous_end = end
     for name, (offset, size) in entries.items():
         if not name.endswith(".SX"):
             continue
@@ -50,7 +57,7 @@ def package_scripts(path):
 
 def descriptors(text, code):
     lines = text.splitlines()
-    if lines[0] != "strngtbl":
+    if not lines or lines[0] != "strngtbl":
         raise ValueError("unknown SX header")
     n = int(lines[1])
     if not 0 <= n <= 100000:
@@ -96,6 +103,8 @@ def instructions(code):
         if op > 46 or mode > 16:
             raise ValueError(f"unknown instruction at {at}")
         if word & 128:
+            if p+2 > len(code):
+                raise ValueError(f"truncated extra size at {at}")
             p += 2
         width = 4 if 1 <= mode <= 3 or 8 <= mode <= 11 else 2 if 4 <= mode <= 7 or 15 <= mode <= 16 else 0
         if p+width > len(code):
@@ -147,7 +156,7 @@ def audit(root):
         raise ValueError("expected installed game directory")
     packages = sorted(p for p in root.rglob("*")
                       if p.is_file() and p.suffix.lower() == ".pkg")
-    report = {"schema": 1, "package_count": len(packages),
+    report = {"schema": 2, "package_count": len(packages),
               "packages_with_matches": [], "errors": []}
     variants = {}
     for p in packages:
@@ -162,11 +171,18 @@ def audit(root):
                         entry = variants.setdefault(key, {"object": key[0], "name": key[1],
                             "sha256": key[2], "bytes": fn["bytes"], "occurrences": 0})
                         entry["occurrences"] += 1
-        except (OSError, ValueError, KeyError, IndexError, OverflowError) as exc:
-            report["errors"].append({"package": rel, "error": type(exc).__name__})
         except Exception as exc:
-            # Malformed package/struct errors are visible, not silently dropped.
-            report["errors"].append({"package": rel, "error": type(exc).__name__})
+            # Keep failures explicit; never classify unsupported archives as empty.
+            error = {"package": rel, "error": type(exc).__name__, "detail": str(exc)[:300]}
+            try:
+                error["file_size"] = p.stat().st_size
+                with p.open("rb") as stream:
+                    header = stream.read(12)
+                if len(header) == 12:
+                    error["header_u32_le"] = list(struct.unpack("<III", header))
+            except OSError:
+                pass
+            report["errors"].append(error)
     report["function_variants"] = [variants[k] for k in sorted(variants)]
     report["packages_without_matches"] = (len(packages)
         - len(report["packages_with_matches"]) - len(report["errors"]))
