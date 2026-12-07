@@ -274,7 +274,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             if(valid&&mapped&&frontend_geometry_enabled()) {
                 frontend_width=ui_quad::restore_frontend_width(in,corrected,bounds,int(v.width),int(v.height));
                 if(frontend_width==ui_quad::FrontendWidth::none)
-                    frontend_menu_text=ui_quad::enlarge_frontend_menu_text(in,corrected,bounds,int(v.width),int(v.height),frontend_carousel.seen());
+                    frontend_menu_text=ui_quad::enlarge_frontend_menu_text(in,corrected,bounds,int(v.width),int(v.height),frontend_carousel.seen(),frontend_carousel.submenu());
                 exit_seam_centered=ui_quad::center_exit_seam(in,corrected,bounds,int(v.width),int(v.height));
             }
             if(valid&&enabled&&typography_enabled()) {
@@ -350,6 +350,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     <<" gameplay_objective_text="<<gameplay_objective_text
                     <<" startup_notice_text="<<startup_notice_text
                     <<" frontend_carousel="<<frontend_carousel.seen()
+                    <<" frontend_stable_submenu="<<frontend_carousel.submenu()
                     <<" exit_seam_centered="<<exit_seam_centered
                     <<" combat_width_restored="<<combat_width_restored
                     <<" combat_spacing_applied="<<combat_spacing_applied<<" combat_brightened="<<combat_brightened

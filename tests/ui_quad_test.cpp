@@ -424,5 +424,52 @@ int main() {
     for(auto& v:wrong_objective)if(v.v>.1f)v.v+=.01f;
     if(!bounds(wrong_objective,bb)||!map(wrong_objective,out,1920,1080)||
        enlarge_gameplay_objective(wrong_objective,out,bb,1920,1080))return 110;
+    // Build 97 stable Options/Specials: alternate opaque uppercase
+    // entry layer shares depth with the carousel trail, not its context.
+    Quad alt_entry{{{907.85f,436.501f,.000248333f,248333.f,0xffffffff,.732421875f,.09375f},
+                    {925.35f,436.501f,.000248333f,248333.f,0xffffffff,.779296875f,.09375f},
+                    {907.85f,465.901f,.000248333f,248333.f,0xffffffff,.732421875f,.173828125f},
+                    {925.35f,465.901f,.000248333f,248333.f,0xffffffff,.779296875f,.173828125f}}};
+    if(!bounds(alt_entry,bb)||!map(alt_entry,out,1920,1080)||
+       enlarge_frontend_menu_text(alt_entry,out,bb,1920,1080)!=FrontendMenuText::none)return 111;
+    Quad open_matte{{{-288,-432,.0003325f,332500.f,0xff000000,.5f,.5f},
+                      {2208,-432,.0003325f,332500.f,0xff000000,.5f,.5f},
+                      {-288,216,.0003325f,332500.f,0xff000000,.5f,.5f},
+                      {2208,216,.0003325f,332500.f,0xff000000,.5f,.5f}}};
+    FrontendCarouselContext submenu_context;
+    if(!bounds(open_matte,bb))return 112;
+    submenu_context.observe(open_matte,bb,1920,1080);
+    if(!submenu_context.submenu()||!bounds(alt_entry,bb)||!map(alt_entry,out,1920,1080)||
+       enlarge_frontend_menu_text(alt_entry,out,bb,1920,1080,submenu_context.seen(),submenu_context.submenu())!=FrontendMenuText::entry||
+       !bounds(out,after)||std::fabs(after.r-after.l-17.5f*1.4f)>.02f||
+       std::fabs(after.b-after.t-29.4f*1.4f)>.02f||
+       std::fabs(after.l-(960.f+(907.85f-960.f)*1.4f))>.02f)return 113;
+    const auto alt_first=after;
+    auto alt_next=alt_entry;
+    for(auto& v:alt_next)v.x+=16.8f;
+    if(!bounds(alt_next,bb)||!map(alt_next,out,1920,1080)||
+       enlarge_frontend_menu_text(alt_next,out,bb,1920,1080,false,true)!=FrontendMenuText::entry||
+       !bounds(out,after)||std::fabs(after.l-alt_first.l-16.8f*1.4f)>.02f)return 114;
+    auto alt_selected=alt_entry;
+    for(auto& v:alt_selected){v.x=960.f+(v.x-960.f)*1.25f;v.y=451.201f+(v.y-451.201f)*1.25f;}
+    if(!bounds(alt_selected,bb)||!map(alt_selected,out,1920,1080)||
+       enlarge_frontend_menu_text(alt_selected,out,bb,1920,1080,false,true)!=FrontendMenuText::entry||
+       !bounds(out,after)||std::fabs(after.b-after.t-29.4f*1.25f*1.4f)>.02f)return 115;
+    auto trail=alt_entry;
+    for(auto& v:trail)v.diffuse=0x66ffffffu;
+    if(!bounds(trail,bb)||!map(trail,out,1920,1080)||
+       enlarge_frontend_menu_text(trail,out,bb,1920,1080,false,true)!=FrontendMenuText::none)return 116;
+    if(!bounds(alt_entry,bb)||enlarge_frontend_menu_text(alt_entry,out,bb,1920,1080,true,true)!=FrontendMenuText::none||
+       enlarge_frontend_menu_text(alt_entry,out,bb,1440,1080,false,true)!=FrontendMenuText::none)return 117;
+    auto bg1080=background;
+    for(auto& v:bg1080)v.y*=.9f;
+    if(!bounds(bg1080,bb))return 118;
+    submenu_context.observe(bg1080,bb,1920,1080);
+    if(submenu_context.submenu())return 119;
+    auto closed_matte=open_matte;
+    for(auto& v:closed_matte)v.y+=.35f*1080;
+    if(!bounds(closed_matte,bb))return 120;
+    submenu_context.observe(closed_matte,bb,1920,1080);
+    if(submenu_context.submenu())return 121;
     return 0;
 }

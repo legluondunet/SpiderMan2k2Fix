@@ -371,16 +371,30 @@ inline FrontendWidth restore_frontend_width(const Quad& in,Quad& out,const Bound
 // a subsequent submenu background. This is a draw-context guard, not a
 // definitive engine screen-state hook.
 class FrontendCarouselContext {
-    bool seen_=false;
+    bool seen_=false,submenu_=false;
 public:
-    void reset(){seen_=false;}
+    void reset(){seen_=false;submenu_=false;}
     bool seen()const{return seen_;}
+    bool submenu()const{return submenu_&&!seen_;}
     void observe(const Quad& q,const Bounds& b,int w,int h) {
         if(!combat_layout_size(w,h)){reset();return;}
         const auto close=[](float a,float target){return std::fabs(a-target)<=3.f;};
         if((combat_depth(q,.000831667f,831667.f)||combat_depth(q,.000915f,915000.f))&&
            close(b.l,0)&&close(b.t,0)&&close(b.r,.2f*w)&&close(b.b,(8.f/15.f)*h))
             reset();
+        // Stable upper/lower submenu matte, independently observed in
+        // Options, Difficulty and Specials. The carousel's moving
+        // translucent text shares depth with the alternate menu entries.
+        // Require this opaque, fully open panel before accepting them.
+        if(combat_depth(q,.0003325f,332500.f)&&
+           close(b.l,-.15f*w)&&close(b.r,1.15f*w)&&
+           ((close(b.t,-.4f*h)&&close(b.b,.2f*h))||
+            (close(b.t,.8f*h)&&close(b.b,1.4f*h)))) {
+            bool opaque=true;
+            for(const auto& v:q)
+                if(v.diffuse!=0xff000000u||v.u!=.5f||v.v!=.5f)opaque=false;
+            if(opaque)submenu_=true;
+        }
         if(!combat_depth(q,.000749167f,749167.f)||
            !close(b.l,.5f*w)||!close(b.r,.9f*w)||
            !close(b.t,(7.f/30.f)*h)||!close(b.b,(23.f/30.f)*h))return;
@@ -469,12 +483,15 @@ inline bool gameplay_capture_anchor(const Quad& q,const Bounds& b,int w,int h) {
     return true;
 }
 enum class FrontendMenuText {none,title,entry};
-inline FrontendMenuText enlarge_frontend_menu_text(const Quad& in,Quad& out,const Bounds& b,int w,int h,bool carousel=false) {
+inline FrontendMenuText enlarge_frontend_menu_text(const Quad& in,Quad& out,const Bounds& b,int w,int h,bool carousel=false,bool stable_submenu=false) {
     if(carousel||!combat_layout_size(w,h))return FrontendMenuText::none;
     const bool title=combat_depth(in,.0000816667f,81666.8f)&&
         b.l>=.095f*w&&b.r<=.70f*w&&b.t>=.06f*h&&b.b<=.16f*h&&
         b.b-b.t>=.036f*h&&b.b-b.t<=.056f*h;
-    const bool entry=combat_depth(in,.000331667f,331667.f)&&
+    const bool normal_layer=combat_depth(in,.000331667f,331667.f);
+    const bool alternate_layer=stable_submenu&&combat_depth(in,.000248333f,248333.f)&&
+        b.l>=.25f*w&&b.r<=.75f*w;
+    const bool entry=(normal_layer||alternate_layer)&&
         b.l>=.15f*w&&b.r<=.85f*w&&b.t>=.24f*h&&b.b<=.81f*h&&
         b.b-b.t>=.019f*h&&b.b-b.t<=.052f*h&&b.b-b.t<=.025f*w;
     if((!title&&!entry)||b.r-b.l<=0||b.r-b.l>.075f*h)return FrontendMenuText::none;
