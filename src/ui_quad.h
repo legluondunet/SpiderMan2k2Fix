@@ -365,15 +365,41 @@ inline FrontendWidth restore_frontend_width(const Quad& in,Quad& out,const Bound
 // text-run advances around a shared anchor; never stretch each cell
 // separately. 1.4 is a reference-based visual trial, not a native
 // engine scale. Keep the existing exit rules independent.
+// Build 94: the main carousel has its own native text/trail fitting.
+// Recognize the observed circle draw within the current tiled menu pass.
+// A new menu background starts a new pass; never retain the circle across
+// a subsequent submenu background. This is a draw-context guard, not a
+// definitive engine screen-state hook.
+class FrontendCarouselContext {
+    bool seen_=false;
+public:
+    void reset(){seen_=false;}
+    bool seen()const{return seen_;}
+    void observe(const Quad& q,const Bounds& b,int w,int h) {
+        if(!combat_layout_size(w,h)){reset();return;}
+        const auto close=[](float a,float target){return std::fabs(a-target)<=3.f;};
+        if((combat_depth(q,.000831667f,831667.f)||combat_depth(q,.000915f,915000.f))&&
+           close(b.l,0)&&close(b.t,0)&&close(b.r,.2f*w)&&close(b.b,(8.f/15.f)*h))
+            reset();
+        if(!combat_depth(q,.000749167f,749167.f)||
+           !close(b.l,.5f*w)||!close(b.r,.9f*w)||
+           !close(b.t,(7.f/30.f)*h)||!close(b.b,(23.f/30.f)*h))return;
+        for(const auto& v:q)
+            if(v.diffuse!=0xffffffffu||!std::isfinite(v.u)||!std::isfinite(v.v)||
+               (std::fabs(v.u-.001953125f)>.0001f&&std::fabs(v.u-.998046875f)>.0001f)||
+               (std::fabs(v.v-.001953125f)>.0001f&&std::fabs(v.v-.998046875f)>.0001f))return;
+        seen_=true;
+    }
+};
 enum class FrontendMenuText {none,title,entry};
-inline FrontendMenuText enlarge_frontend_menu_text(const Quad& in,Quad& out,const Bounds& b,int w,int h) {
-    if(!combat_layout_size(w,h))return FrontendMenuText::none;
+inline FrontendMenuText enlarge_frontend_menu_text(const Quad& in,Quad& out,const Bounds& b,int w,int h,bool carousel=false) {
+    if(carousel||!combat_layout_size(w,h))return FrontendMenuText::none;
     const bool title=combat_depth(in,.0000816667f,81666.8f)&&
         b.l>=.095f*w&&b.r<=.70f*w&&b.t>=.06f*h&&b.b<=.16f*h&&
         b.b-b.t>=.036f*h&&b.b-b.t<=.056f*h;
     const bool entry=combat_depth(in,.000331667f,331667.f)&&
         b.l>=.15f*w&&b.r<=.85f*w&&b.t>=.24f*h&&b.b<=.81f*h&&
-        b.b-b.t>=.019f*h&&b.b-b.t<=.052f*h;
+        b.b-b.t>=.019f*h&&b.b-b.t<=.052f*h&&b.b-b.t<=.025f*w;
     if((!title&&!entry)||b.r-b.l<=0||b.r-b.l>.075f*h)return FrontendMenuText::none;
     float ul=in[0].u,ur=ul,vt=in[0].v,vb=vt;
     for(const auto& v:in) {

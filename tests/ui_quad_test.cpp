@@ -311,5 +311,44 @@ int main() {
     for(auto& v:tinted)v.diffuse=0xffafafafu;
     if(!bounds(tinted,bb)||!map(tinted,out,1920,1080)||
        enlarge_frontend_menu_text(tinted,out,bb,1920,1080)!=FrontendMenuText::none)return 84;
+    // Actual build 94 Windows 1920x1200 carousel and animated START
+    // sample. Keep its original mapped geometry, without a second scale.
+    Quad carousel{{{960,280,.000749167f,749167.f,0xffffffff,.001953125f,.001953125f},
+                   {1728,280,.000749167f,749167.f,0xffffffff,.998046875f,.001953125f},
+                   {960,920,.000749167f,749167.f,0xffffffff,.001953125f,.998046875f},
+                   {1728,920,.000749167f,749167.f,0xffffffff,.998046875f,.998046875f}}};
+    FrontendCarouselContext context;
+    if(!bounds(carousel,bb))return 85;
+    context.observe(carousel,bb,1920,1200);
+    if(!context.seen())return 86;
+    Quad start{{{1271.47f,551.854f,.000331667f,331667.f,0xffffffff,.7265625f,.18359375f},
+                {1298.23f,551.854f,.000331667f,331667.f,0xffffffff,.765625f,.18359375f},
+                {1271.47f,605.362f,.000331667f,331667.f,0xffffffff,.7265625f,.263671875f},
+                {1298.23f,605.362f,.000331667f,331667.f,0xffffffff,.765625f,.263671875f}}};
+    if(!bounds(start,bb)||!map(start,out,1920,1200))return 87;
+    const auto start_mapped=out;
+    if(enlarge_frontend_menu_text(start,out,bb,1920,1200,context.seen())!=FrontendMenuText::none||
+       enlarge_frontend_menu_text(start,out,bb,1920,1200)!=FrontendMenuText::none)return 88;
+    for(std::size_t i=0;i<out.size();++i)
+        if(out[i].x!=start_mapped[i].x||out[i].y!=start_mapped[i].y)return 89;
+    // Even a smaller width-fitted carousel glyph must not be changed
+    // during the recognized carousel pass.
+    auto submenu=menu_next;
+    for(auto& v:submenu)v.y+=54.f;
+    if(!bounds(submenu,bb)||!map(submenu,out,1920,1200)||
+       enlarge_frontend_menu_text(submenu,out,bb,1920,1200,context.seen())!=FrontendMenuText::none)return 90;
+    Quad background{{{0,0,.000915f,915000.f,0xffffffff,.00390625f,.001953125f},
+                     {384,0,.000915f,915000.f,0xffffffff,.99609375f,.001953125f},
+                     {0,640,.000915f,915000.f,0xffffffff,.00390625f,.998046875f},
+                     {384,640,.000915f,915000.f,0xffffffff,.99609375f,.998046875f}}};
+    if(!bounds(background,bb))return 91;
+    context.observe(background,bb,1920,1200);
+    if(context.seen()||!bounds(submenu,bb)||!map(submenu,out,1920,1200)||
+       enlarge_frontend_menu_text(submenu,out,bb,1920,1200,context.seen())!=FrontendMenuText::entry)return 92;
+    // Unrelated circle-shaped artwork must not arm the guard.
+    for(auto& v:carousel)v.z=.000665833f;
+    if(!bounds(carousel,bb))return 93;
+    context.observe(carousel,bb,1920,1200);
+    if(context.seen())return 94;
     return 0;
 }
