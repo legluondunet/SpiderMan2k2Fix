@@ -266,6 +266,9 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             auto frontend_width=ui_quad::FrontendWidth::none;
             auto frontend_menu_text=ui_quad::FrontendMenuText::none;
             bool exit_seam_centered=false;
+            auto frontend_detail=ui_quad::FrontendDetailText::none;
+            const bool loading_text=valid&&mapped&&typography_enabled()&&
+                ui_quad::enlarge_loading_text(in,corrected,bounds,int(v.width),int(v.height));
             const bool startup_notice_text=valid&&mapped&&typography_enabled()&&
                 !frontend_geometry_enabled()&&ui_quad::enlarge_startup_notice_text(in,corrected,bounds,int(v.width),int(v.height));
             if(valid&&enabled&&frontend_geometry_enabled())
@@ -275,6 +278,8 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 frontend_width=ui_quad::restore_frontend_width(in,corrected,bounds,int(v.width),int(v.height));
                 if(frontend_width==ui_quad::FrontendWidth::none)
                     frontend_menu_text=ui_quad::enlarge_frontend_menu_text(in,corrected,bounds,int(v.width),int(v.height),frontend_carousel.seen(),frontend_carousel.submenu());
+                if(frontend_width==ui_quad::FrontendWidth::none&&frontend_menu_text==ui_quad::FrontendMenuText::none)
+                    frontend_detail=ui_quad::enlarge_frontend_detail(in,corrected,bounds,int(v.width),int(v.height),frontend_carousel.submenu());
                 exit_seam_centered=ui_quad::center_exit_seam(in,corrected,bounds,int(v.width),int(v.height));
             }
             if(valid&&enabled&&typography_enabled()) {
@@ -347,6 +352,8 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     <<" diffuse=0x"<<std::hex<<in[0].diffuse<<std::dec
                     <<" frontend_width="<<(frontend_width==ui_quad::FrontendWidth::glyph?"glyph":frontend_width==ui_quad::FrontendWidth::frame?"frame":"none")
                     <<" frontend_menu_text="<<(frontend_menu_text==ui_quad::FrontendMenuText::title?"title":frontend_menu_text==ui_quad::FrontendMenuText::entry?"entry":"none")
+                    <<" loading_text="<<loading_text
+                    <<" frontend_detail="<<(frontend_detail==ui_quad::FrontendDetailText::prompt?"prompt":frontend_detail==ui_quad::FrontendDetailText::statistic?"statistic":"none")
                     <<" gameplay_objective_text="<<gameplay_objective_text
                     <<" startup_notice_text="<<startup_notice_text
                     <<" frontend_carousel="<<frontend_carousel.seen()

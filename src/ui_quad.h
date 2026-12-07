@@ -396,8 +396,10 @@ public:
             if(opaque)submenu_=true;
         }
         if(!combat_depth(q,.000749167f,749167.f)||
-           !close(b.l,.5f*w)||!close(b.r,.9f*w)||
-           !close(b.t,(7.f/30.f)*h)||!close(b.b,(23.f/30.f)*h))return;
+           !close((b.l+b.r)*.5f,.7f*w)||!close((b.t+b.b)*.5f,.5f*h)||
+           b.r-b.l<.24f*w||b.r-b.l>.401f*w||
+           b.b-b.t<.32f*h||b.b-b.t>.535f*h||
+           std::fabs((b.r-b.l)/w/( (b.b-b.t)/h )-.75f)>.005f)return;
         for(const auto& v:q)
             if(v.diffuse!=0xffffffffu||!std::isfinite(v.u)||!std::isfinite(v.v)||
                (std::fabs(v.u-.001953125f)>.0001f&&std::fabs(v.u-.998046875f)>.0001f)||
@@ -493,11 +495,21 @@ inline FrontendMenuText enlarge_frontend_menu_text(const Quad& in,Quad& out,cons
         b.l>=.25f*w&&b.r<=.75f*w;
     const bool entry=(normal_layer||alternate_layer)&&
         b.l>=.15f*w&&b.r<=.85f*w&&b.t>=.24f*h&&b.b<=.81f*h&&
-        b.b-b.t>=.019f*h&&b.b-b.t<=.052f*h&&b.b-b.t<=.025f*w;
+        b.b-b.t>=.019f*h&&b.b-b.t<=.052f*h&&
+        (b.b-b.t<=.025f*w||
+         // Measured large Development Credits line, excluded by the old
+         // carousel size guard. Allow only the centered stable row.
+         (stable_submenu&&b.l>=.25f*w&&b.r<=.75f*w&&
+          std::fabs((b.t+b.b)*.5f/h-.5405f)<.025f&&b.b-b.t<=.048f*h));
     if((!title&&!entry)||b.r-b.l<=0||b.r-b.l>.075f*h)return FrontendMenuText::none;
     float ul=in[0].u,ur=ul,vt=in[0].v,vb=vt;
     for(const auto& v:in) {
-        if(v.diffuse!=0xffffffffu||!std::isfinite(v.u)||!std::isfinite(v.v)||
+        // Stable submenu trails share the foreground's transform. Keep
+        // their original alpha and native animation offset; do not
+        // enlarge the main carousel or other translucent artwork.
+        if((v.diffuse!=0xffffffffu&&
+            !(entry&&alternate_layer&&(v.diffuse&0x00ffffffu)==0x00ffffffu))||
+           !std::isfinite(v.u)||!std::isfinite(v.v)||
            v.u<0||v.u>1||v.v<0||v.v>1)return FrontendMenuText::none;
         ul=(std::min)(ul,v.u);ur=(std::max)(ur,v.u);
         vt=(std::min)(vt,v.v);vb=(std::max)(vb,v.v);
@@ -516,6 +528,66 @@ inline FrontendMenuText enlarge_frontend_menu_text(const Quad& in,Quad& out,cons
         out[i].y=y+(in[i].y-y)*size;
     }
     return title?FrontendMenuText::title:FrontendMenuText::entry;
+}
+// The mixed-case text uses a different atlas row from the uppercase
+// menu labels. Check actual glyph geometry, never large artwork.
+inline bool detail_glyph(const Quad& in,const Bounds& b,float row) {
+    float ul=in[0].u,ur=ul,vt=in[0].v,vb=vt;
+    for(const auto& v:in) {
+        if(v.diffuse!=0xffffffffu||!std::isfinite(v.u)||!std::isfinite(v.v)||
+           v.u<0||v.u>1||v.v<0||v.v>1)return false;
+        ul=(std::min)(ul,v.u);ur=(std::max)(ur,v.u);
+        vt=(std::min)(vt,v.v);vb=(std::max)(vb,v.v);
+    }
+    const float du=ur-ul,dv=vb-vt;
+    if(du<.009f||du>.10f||std::fabs(dv-row)>.0005f||b.b<=b.t)return false;
+    const float ratio=((b.r-b.l)/(b.b-b.t))/(du/dv);
+    return std::isfinite(ratio)&&ratio>=.85f&&ratio<=1.20f;
+}
+inline void scale_text_run(const Quad& in,Quad& out,const Bounds& b,int w,int h,
+                           float anchor,float scale) {
+    const auto c=graphics::fit_4_3(w,h);
+    const float ox=c.x+anchor*float(c.w)/w,cy=(b.t+b.b)*.5f;
+    for(std::size_t i=0;i<out.size();++i) {
+        out[i].x=ox+(in[i].x-anchor)*scale;
+        out[i].y=cy+(in[i].y-cy)*scale;
+    }
+}
+// Loading F7: Please Wait and central hints share the 28/512 atlas
+// row but occupy separate depths. Preserve line centers and logo.
+inline bool enlarge_loading_text(const Quad& in,Quad& out,const Bounds& b,int w,int h) {
+    if(!combat_layout_size(w,h)||b.b-b.t<.019f*h||b.b-b.t>.027f*h||
+       b.r-b.l<=0||b.r-b.l>.04f*h||b.l<0||b.r>w)return false;
+    const bool wait=combat_depth(in,.0000665815f,665833.f)&&
+        b.t>=.82f*h&&b.b<=.88f*h&&b.l>=.35f*w&&b.r<=.65f*w;
+    const bool tip=combat_depth(in,.0000499148f,499167.f)&&
+        b.t>=.43f*h&&b.b<=.58f*h;
+    if((!wait&&!tip)||!detail_glyph(in,b,.0546875f))return false;
+    scale_text_run(in,out,b,w,h,.5f*w,1.4f);
+    return true;
+}
+enum class FrontendDetailText {none,prompt,statistic};
+inline FrontendDetailText enlarge_frontend_detail(const Quad& in,Quad& out,const Bounds& b,int w,int h,bool stable_submenu) {
+    if(!stable_submenu||!combat_layout_size(w,h)||b.b-b.t<.019f*h||
+       b.b-b.t>.027f*h||b.r-b.l<=0||b.r-b.l>.04f*h||
+       !detail_glyph(in,b,.06640625f))return FrontendDetailText::none;
+    const bool prompt=combat_depth(in,.000248333f,248333.f)&&
+        b.t>=.32f*h&&b.b<=.36f*h&&b.l>=.40f*w&&b.r<=.60f*w;
+    if(prompt) {
+        scale_text_run(in,out,b,w,h,.5f*w,1.4f);
+        return FrontendDetailText::prompt;
+    }
+    // Five measured statistics rows, left and right aligned. Keep
+    // both column anchors and the original row centers; use a smaller
+    // 1.25 trial scale because the lines are only 23.8px apart.
+    if(!combat_depth(in,.000331667f,331667.f))return FrontendDetailText::none;
+    const float row=(b.t*1080.f/h-495.196f)/23.8f;
+    if(row<-.15f||row>4.15f||std::fabs(row-std::round(row))>.15f)return FrontendDetailText::none;
+    const bool left=b.l>=.249f*w&&b.r<=.40f*w;
+    const bool right=b.l>=.65f*w&&b.r<=.752f*w;
+    if(!left&&!right)return FrontendDetailText::none;
+    scale_text_run(in,out,b,w,h,(left?.25f:.75f)*w,1.25f);
+    return FrontendDetailText::statistic;
 }
 // The original exit matte seam is at 55% of screen height. Translate
 // its two thin horizontal outlines by 5% of height, preserving their
