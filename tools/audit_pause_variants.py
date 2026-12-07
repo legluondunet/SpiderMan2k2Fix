@@ -8,8 +8,103 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-from inspect_pause_script import package_scripts, descriptors, instructions
-from verify_pause_typography import HASHES
+import struct
+
+# Standalone copy of the read-only package parser and reference hashes.
+HASHES = {
+    "position_buttons": "831b325ce1a3a06858e51b0e3ae225b8731f7f261ad07bea63c4c653d85ffe15",
+    "kill_focus_top_level": "997a1251a7083dbfe741393e9acca1bbf97cec9291e1d1d8eef05a9ae45be9f9",
+    "change_focus_top_level": "6f1ac4b73e360edc08f2a30d59dce8ab3d4eb3ba4759d6c5bec060a6438ebcb6",
+    "change_focus_volume_level": "bcf0907a92e09610306dd5671cbb393d8466b0674e5c3881e73c7fd67455fb1e",
+    "change_focus_options_level": "7d48d5c72cc037130c7ba04aa179edaf918cf0f3b274f96fbb7bf5c8a204ef88"
+}
+
+def package_scripts(path):
+    if path.stat().st_size > 512 * 1024 * 1024:
+        raise ValueError("package too large")
+    data = path.read_bytes()
+    version, count, payload = struct.unpack_from("<III", data)
+    base = len(data) - payload
+    if version != 8 or not 0 < count <= 65536 or base < 12 + count * 48:
+        raise ValueError("unsupported package index")
+    entries = {}
+    expected = 0
+    for i in range(count):
+        raw, size, offset = struct.unpack_from("<40sII", data, base-count*48+i*48)
+        if b"\0" not in raw or offset != expected or offset+size > payload:
+            raise ValueError("unsupported entry")
+        name = raw.split(b"\0", 1)[0].decode("ascii").upper()
+        if not name or name in entries:
+            raise ValueError("invalid or duplicate name")
+        entries[name] = (base+offset, size)
+        expected += size
+    if expected != payload:
+        raise ValueError("incomplete index")
+    for name, (offset, size) in entries.items():
+        if not name.endswith(".SX"):
+            continue
+        code_at, code_size = entries[name+"L"]
+        if size > 8*1024*1024 or code_size > 32*1024*1024:
+            raise ValueError("script exceeds research limit")
+        yield name, data[offset:offset+size].decode("latin1"), data[code_at:code_at+code_size]
+
+def descriptors(text, code):
+    lines = text.splitlines()
+    if lines[0] != "strngtbl":
+        raise ValueError("unknown SX header")
+    n = int(lines[1])
+    if not 0 <= n <= 100000:
+        raise ValueError("invalid string count")
+    strings = []
+    for line in lines[2:2+n]:
+        if not (line.startswith('"') and line.endswith('"')):
+            raise ValueError("invalid string table")
+        strings.append(line[1:-1])
+    i = lines.index("scrobjs", 2+n)+1
+    obj = ""
+    ordinal = 0
+    while i < len(lines):
+        if lines[i] == "scrobj":
+            obj = strings[int(lines[i+1])]
+            ordinal = 0
+            i += 2
+            continue
+        if lines[i] != "xecutabl":
+            i += 1
+            continue
+        name = strings[int(lines[i+1])]
+        j = lines.index("codesiz", i)
+        k = lines.index("Nstrings", i, j)
+        nr = int(lines[k+1])
+        if nr < 0 or k+2+nr != j:
+            raise ValueError("unexpected reference table")
+        refs = [strings[int(x)] for x in lines[k+2:k+2+nr]]
+        length, start = int(lines[j+1]), int(lines[j+3])
+        if lines[j+2] != "code" or not 0 <= start <= start+length <= len(code):
+            raise ValueError("invalid code span")
+        yield obj, ordinal, name, start, code[start:start+length], refs
+        ordinal += 1
+        i = j+4
+
+def instructions(code):
+    p = 0
+    while p < len(code):
+        at = p
+        word, = struct.unpack_from("<H", code, p)
+        p += 2
+        op, mode = word >> 8, word & 127
+        if op > 46 or mode > 16:
+            raise ValueError(f"unknown instruction at {at}")
+        if word & 128:
+            p += 2
+        width = 4 if 1 <= mode <= 3 or 8 <= mode <= 11 else 2 if 4 <= mode <= 7 or 15 <= mode <= 16 else 0
+        if p+width > len(code):
+            raise ValueError(f"truncated operand at {at}")
+        raw = code[p:p+width]
+        p += width
+        value = ((int.from_bytes(raw[:2], "little") << 16) | int.from_bytes(raw[2:], "little")
+                 if width == 4 else int.from_bytes(raw, "little") if width else None)
+        yield at, op, mode, value
 
 COMBAT = {"create_combo_list_objects", "create_combo_text", "create_combo_buttons",
           "place_combo_list_widget", "display_combo"}
