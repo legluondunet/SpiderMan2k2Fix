@@ -423,6 +423,51 @@ inline bool enlarge_startup_notice_text(const Quad& in,Quad& out,const Bounds& b
     }
     return true;
 }
+// Gameplay F7 (Dec 4) and build 97 periodic samples: the objective
+// text has its own near-depth and 31/512 atlas row. Restore physical
+// glyph proportions and the whole run advance, then scale 1.4 as
+// indicated by the maintainer's classic/auto comparison. This is a
+// narrow objective-row trial, not a global HUD or font multiplier.
+inline bool enlarge_gameplay_objective(const Quad& in,Quad& out,const Bounds& b,int w,int h) {
+    if(!combat_layout_size(w,h)||!combat_depth(in,.000998333f,998333.f))return false;
+    const float gh=b.b-b.t,gw=b.r-b.l;
+    if(std::fabs(b.t/h-735.248f/1080.f)>.006f||
+       gh<.022f*h||gh>.032f*h||gw<=0||gw>.04f*h||
+       b.l<.10f*w||b.r>.90f*w)return false;
+    float ul=in[0].u,ur=ul,vt=in[0].v,vb=vt;
+    for(const auto& v:in) {
+        // Preserve the original alpha, including objective fade-in/out.
+        if((v.diffuse&0x00ffffffu)!=0x00ffffffu||!std::isfinite(v.u)||!std::isfinite(v.v)||
+           v.u<0||v.u>1||v.v<0||v.v>1)return false;
+        ul=(std::min)(ul,v.u);ur=(std::max)(ur,v.u);
+        vt=(std::min)(vt,v.v);vb=(std::max)(vb,v.v);
+    }
+    const float du=ur-ul,dv=vb-vt;
+    if(du<.012f||du>.10f||std::fabs(dv-.060546875f)>.0005f)return false;
+    const float ratio=(gw/gh)/(du/dv);
+    if(!std::isfinite(ratio)||ratio<.90f||ratio>1.15f)return false;
+    const auto c=graphics::fit_4_3(w,h);
+    const float cx=.5f*w,cy=(b.t+b.b)*.5f,ox=c.x+.5f*c.w;
+    constexpr float scale=1.4f;
+    for(std::size_t i=0;i<out.size();++i) {
+        out[i].x=ox+(in[i].x-cx)*scale;
+        out[i].y=cy+(in[i].y-cy)*scale;
+    }
+    return true;
+}
+// Identify the two-part height-meter artwork for one automatic
+// gameplay capture. This anchor never changes the meter geometry.
+inline bool gameplay_capture_anchor(const Quad& q,const Bounds& b,int w,int h) {
+    if(!combat_layout_size(w,h)||!combat_depth(q,.000998333f,998333.f))return false;
+    const auto close=[](float a,float target){return std::fabs(a-target)<=3.f;};
+    if(!close(b.l,.809375f*w)||!close(b.r,.909375f*w)||
+       !close(b.t,.50625f*h)||!close(b.b,(.50625f+4.f/15.f)*h))return false;
+    for(const auto& v:q)
+        if(!std::isfinite(v.u)||!std::isfinite(v.v)||
+           (std::fabs(v.u-.0078125f)>.0002f&&std::fabs(v.u-.9921875f)>.0002f)||
+           (std::fabs(v.v-.00390625f)>.0002f&&std::fabs(v.v-.99609375f)>.0002f))return false;
+    return true;
+}
 enum class FrontendMenuText {none,title,entry};
 inline FrontendMenuText enlarge_frontend_menu_text(const Quad& in,Quad& out,const Bounds& b,int w,int h,bool carousel=false) {
     if(carousel||!combat_layout_size(w,h))return FrontendMenuText::none;

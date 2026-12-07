@@ -382,5 +382,47 @@ int main() {
     for(auto& v:wrong_legal){v.z=.0000915815f;v.diffuse=0xffafafafu;}
     if(!bounds(wrong_legal,bb)||!map(wrong_legal,out,1920,1080)||
        enlarge_startup_notice_text(wrong_legal,out,bb,1920,1080))return 101;
+    // Real objective glyph and height-meter bounds from Dec 4 gameplay.
+    Quad objective{{{846.6f,735.248f,.000998333f,998333.f,0xffffffff,.31640625f,.07421875f},
+                    {865.5f,735.248f,.000998333f,998333.f,0xffffffff,.35546875f,.07421875f},
+                    {846.6f,764.048f,.000998333f,998333.f,0xffffffff,.31640625f,.134765625f},
+                    {865.5f,764.048f,.000998333f,998333.f,0xffffffff,.35546875f,.134765625f}}};
+    if(!bounds(objective,bb)||!map(objective,out,1920,1080)||
+       !enlarge_gameplay_objective(objective,out,bb,1920,1080)||!bounds(out,after)||
+       std::fabs(after.l-(960.f+(846.6f-960.f)*1.4f))>.02f||
+       std::fabs(after.r-after.l-18.9f*1.4f)>.02f||
+       std::fabs(after.b-after.t-28.8f*1.4f)>.02f||
+       std::fabs(after.t+after.b-bb.t-bb.b)>.02f)return 102;
+    const auto obj_first=after;
+    auto obj_next=objective;
+    for(auto& v:obj_next){v.x+=18.f;v.diffuse=0x80ffffffu;}
+    if(!bounds(obj_next,bb)||!map(obj_next,out,1920,1080)||
+       !enlarge_gameplay_objective(obj_next,out,bb,1920,1080)||!bounds(out,after)||
+       std::fabs(after.l-obj_first.l-18.f*1.4f)>.02f||out[0].diffuse!=0x80ffffffu)return 103;
+    auto obj720=objective;
+    for(auto& v:obj720){v.x*=2.f/3.f;v.y*=2.f/3.f;}
+    if(!bounds(obj720,bb)||!map(obj720,out,1280,720)||
+       !enlarge_gameplay_objective(obj720,out,bb,1280,720))return 104;
+    if(enlarge_gameplay_objective(objective,out,bb,1440,1080))return 105;
+    auto wrong_objective=objective;
+    for(auto& v:wrong_objective)v.y-=100;
+    if(!bounds(wrong_objective,bb)||!map(wrong_objective,out,1920,1080)||
+       enlarge_gameplay_objective(wrong_objective,out,bb,1920,1080))return 106;
+    wrong_objective=objective;
+    for(auto& v:wrong_objective)v.z=.000915f;
+    if(!bounds(wrong_objective,bb)||!map(wrong_objective,out,1920,1080)||
+       enlarge_gameplay_objective(wrong_objective,out,bb,1920,1080))return 107;
+    Quad meter{{{1554,546.75f,.000998333f,998333.f,0xffffffff,.0078125f,.00390625f},
+                {1746,546.75f,.000998333f,998333.f,0xffffffff,.9921875f,.00390625f},
+                {1554,834.75f,.000998333f,998333.f,0xffffffff,.0078125f,.99609375f},
+                {1746,834.75f,.000998333f,998333.f,0xffffffff,.9921875f,.99609375f}}};
+    if(!bounds(meter,bb)||!map(meter,out,1920,1080)||
+       !gameplay_capture_anchor(meter,bb,1920,1080)||
+       enlarge_gameplay_objective(meter,out,bb,1920,1080))return 108;
+    if(!bounds(objective,bb)||gameplay_capture_anchor(objective,bb,1920,1080))return 109;
+    wrong_objective=objective;
+    for(auto& v:wrong_objective)if(v.v>.1f)v.v+=.01f;
+    if(!bounds(wrong_objective,bb)||!map(wrong_objective,out,1920,1080)||
+       enlarge_gameplay_objective(wrong_objective,out,bb,1920,1080))return 110;
     return 0;
 }

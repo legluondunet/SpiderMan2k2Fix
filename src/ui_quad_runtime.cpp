@@ -46,7 +46,7 @@ thread_local unsigned combat_geometry_samples=0;
 void log_line(const std::string& line,bool capture=false,bool focus=false,bool script=false) noexcept {
     static unsigned regular_lines=0,capture_lines=0,focus_lines=0,script_lines=0;
     auto& lines=script?script_lines:focus?focus_lines:capture?capture_lines:regular_lines;
-    if(lines>=(script?160u:focus?256u:capture?1024u:128u))return;
+    if(lines>=(script?160u:focus?256u:capture?2048u:128u))return;
     try {
         constexpr wchar_t key[]=L"SPIDERMAN2K2FIX_MOVIE_TRACE";
         const DWORD length=GetEnvironmentVariableW(key,nullptr,0);
@@ -188,16 +188,16 @@ struct Snapshot {
     }
     void poll(bool focused,ULONGLONG now) {
         if(until&&(!focused||now>=until))finish();
-        if(key.sample(focused,(GetAsyncKeyState(VK_F7)&0x8000)!=0,now)&&manual_count<4) {
+        if(key.sample(focused,(GetAsyncKeyState(VK_F7)&0x8000)!=0,now)&&manual_count<8) {
             ++manual_count;start(now,"F7");
         }
     }
     void auto_capture(unsigned anchor,bool focused,ULONGLONG now) {
-        if(!focused||active(now)||anchor<1||anchor>3)return;
+        if(!focused||active(now)||anchor<1||anchor>4)return;
         const unsigned bit=1u<<(anchor-1);
         if(automatic_seen&bit)return;
         automatic_seen|=bit;
-        start(now,anchor==1?"startup_tile_1":anchor==2?"startup_tile_2":"frontend_dialog_backdrop");
+        start(now,anchor==1?"startup_tile_1":anchor==2?"startup_tile_2":anchor==3?"frontend_dialog_backdrop":"gameplay_height_meter");
     }
     bool active(ULONGLONG now) const {return until&&now<until;}
     int texture_token(void* d) noexcept {
@@ -281,6 +281,11 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 const auto anchor=ui_quad::frontend_capture_anchor(in,bounds,int(v.width),int(v.height));
                 if(anchor!=3||frontend_geometry_enabled())snapshot.auto_capture(anchor,focused,now);
             }
+            const bool gameplay_objective_text=valid&&mapped&&typography_enabled()&&
+                !frontend_geometry_enabled()&&ui_quad::enlarge_gameplay_objective(in,corrected,bounds,int(v.width),int(v.height));
+            if(valid&&enabled&&typography_enabled()&&!frontend_geometry_enabled()&&
+               ui_quad::gameplay_capture_anchor(in,bounds,int(v.width),int(v.height)))
+                snapshot.auto_capture(4,focused,now);
             bool combat_width_restored=false,combat_spacing_applied=false,combat_brightened=false;
             if(valid&&enabled&&combat_geometry_enabled()) {
                 if(ui_quad::combat_pause_backdrop(in,bounds,int(v.width),int(v.height)))
@@ -342,6 +347,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     <<" diffuse=0x"<<std::hex<<in[0].diffuse<<std::dec
                     <<" frontend_width="<<(frontend_width==ui_quad::FrontendWidth::glyph?"glyph":frontend_width==ui_quad::FrontendWidth::frame?"frame":"none")
                     <<" frontend_menu_text="<<(frontend_menu_text==ui_quad::FrontendMenuText::title?"title":frontend_menu_text==ui_quad::FrontendMenuText::entry?"entry":"none")
+                    <<" gameplay_objective_text="<<gameplay_objective_text
                     <<" startup_notice_text="<<startup_notice_text
                     <<" frontend_carousel="<<frontend_carousel.seen()
                     <<" exit_seam_centered="<<exit_seam_centered
