@@ -126,5 +126,44 @@ int main() {
     if(!p.prepare(data.data(),data.size(),base,no_colour)||!p.combat_armed||p.contrast_armed)return 28;
     if(p.choose(cip,combat.old_bits,read).bits!=combat.new_bits||
        p.choose(colour_ip,colour.old_bits,read).status!=Status::unrelated)return 29;
+    // Test the alternate image selection with synthetic data and a mock
+    // digest provider. Actual archive bytes are never included in CI.
+    using namespace script_observation;
+    std::vector<unsigned char> alternate(origin_z_size);
+    for(std::size_t i=0;i<origin_z_functions.size();++i)
+        std::copy_n(data.data()+matches[i].offset,signatures[i].length,
+                    alternate.data()+origin_z_functions[i].offset);
+    bool allow_image=true,allow_function=true;
+    auto mock_hash=[&](const unsigned char* ptr,std::size_t size)->std::string {
+        if(ptr==alternate.data()&&size==alternate.size())
+            return allow_image?origin_z_sha:"wrong-image";
+        for(std::size_t i=0;i<origin_z_functions.size();++i)
+            if(ptr==alternate.data()+origin_z_functions[i].offset&&size==signatures[i].length)
+                return (allow_function||i!=3)?origin_z_functions[i].sha:"wrong-function";
+        return {};
+    };
+    auto alternate_matches=find(alternate.data(),alternate.size(),mock_hash);
+    for(std::size_t i=0;i<alternate_matches.size();++i)
+        if(alternate_matches[i].count!=1||
+           alternate_matches[i].offset!=origin_z_functions[i].offset)return 30;
+    Plan alt{};
+    if(!alt.prepare(alternate.data(),alternate.size(),base,alternate_matches)||
+       !alt.combat_armed||!alt.contrast_armed)return 31;
+    auto read_alternate=[&](std::uintptr_t address,unsigned char* output,std::size_t size) noexcept {
+        if(address<base||address-base>alternate.size()||size>alternate.size()-(address-base))return false;
+        std::copy_n(alternate.data()+address-base,size,output);return true;
+    };
+    for(const auto& r:rules) {
+        const auto result=alt.choose(base+alternate_matches[r.fn].offset+r.offset,r.old_bits,read_alternate);
+        if(result.status!=Status::applied||result.bits!=r.new_bits)return 32;
+    }
+    allow_function=false;
+    for(const auto& m:find(alternate.data(),alternate.size(),mock_hash))if(m.count)return 33;
+    allow_function=true;allow_image=false;
+    for(const auto& m:find(alternate.data(),alternate.size(),mock_hash))if(m.count)return 34;
+    allow_image=true;
+    for(const auto& m:find(alternate.data(),alternate.size()-1,mock_hash))if(m.count)return 35;
+    alternate[origin_z_functions[0].offset+rules[0].offset+2]^=1;
+    if(alt.choose(base+alternate_matches[0].offset+rules[0].offset,rules[0].old_bits,read_alternate).reason!=Reason::function_changed)return 36;
     return 0;
 }

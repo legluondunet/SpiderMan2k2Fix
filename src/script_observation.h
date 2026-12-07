@@ -20,6 +20,27 @@ inline constexpr std::array<Signature,10> signatures{{
     {"place_combo_list_widget",156,"061de8ff011d104100000a0400000100061de8ff061de8ff","41dafe4d86e3685807adccc5512d956b8a7b9a844e55d4f0c8bc30c7f032f8ee"},
     {"display_combo",210,"061df0ff061df8ff090500003c000a040100020000130502","1131ed9fbf379af83650e20d872d408f8e561edfd9ea5857eb2d40dca4c7cda3"}
 }};
+// ORIGIN_Z is the only alternate pause implementation observed in the
+// complete installed-level audit. Its 69 targeted literal instructions,
+// function lengths and descriptor ownership were independently checked
+// against the supplied archive. Require the exact full script image and
+// each exact function digest; never infer compatibility from shape alone.
+inline constexpr std::size_t origin_z_size=239650;
+inline constexpr const char* origin_z_sha="59b9e3ec0a1c79738afc00aa197a1046e38ad993e67c6bfbd7ccba0f6366566a";
+struct OriginZFunction {std::size_t offset;const char* sha;};
+inline constexpr std::array<OriginZFunction,10> origin_z_functions{{
+    {81108,"3590b297237851a562389090fc998ba830761aecd756942fd33d8536d6853e6c"},
+    {89258,"564027e43c872ce211cc7cf6cdbdc469df0dda232cf205733ba3fd257f72e315"},
+    {89466,"affdd54da34d2618f214e14ed5aa4f0a1b4bb14d2d31d53e5666e1cedd6c4031"},
+    {90156,"1732ad80cf5779aebd34665caf15efde5c125c0165733b0d5dff5d844cec09f2"},
+    {90738,"3017fe5ba4552a795da8969af9a1f4c28bcf99aa9436642c4c60714af746fafd"},
+    {93656,"df35a606507446d76a7839122c1fbab98847aece906eeaef77dc260b8e1d8902"},
+    {97112,"627649f489de015f06a6983b99ecb647f02301730fcabb3396f04bd1b4ed02e1"},
+    {97412,"97682023f761eda9a6dc5c54941ccd718b44c3387873d18e0929eb91e6928971"},
+    {92226,"57ccd83db7ed0a85969d930ec02e30a0dd0f93a62093dadcb4a07612309bfdb5"},
+    {92516,"dce301cdcef321b95785076c1d176542d1387382b650029d2f049793822bfbf2"}
+}};
+static_assert(origin_z_functions.size()==signatures.size());
 inline unsigned char digit(char c) {return static_cast<unsigned char>(c<='9'?c-'0':c-'a'+10);}
 struct Match {unsigned count=0;std::size_t offset=0;};
 using Result=std::array<Match,signatures.size()>;
@@ -27,6 +48,16 @@ template<class Hash>
 Result find(const unsigned char* bytes,std::size_t size,Hash hash) {
     Result out{};
     if(!bytes||size>2*1024*1024)return out;
+    if(size==origin_z_size&&hash(bytes,size)==origin_z_sha) {
+        for(std::size_t j=0;j<origin_z_functions.size();++j) {
+            const auto& fn=origin_z_functions[j];
+            const auto length=signatures[j].length;
+            if(fn.offset>size||length>size-fn.offset||
+               hash(bytes+fn.offset,length)!=fn.sha)return Result{};
+            out[j]={1,fn.offset};
+        }
+        return out;
+    }
     for(std::size_t j=0;j<signatures.size();++j) {
         const auto& sig=signatures[j];
         if(size<sig.length)continue;
