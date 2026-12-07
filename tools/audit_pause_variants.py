@@ -25,10 +25,13 @@ def package_scripts(path):
     data = path.read_bytes()
     if len(data) < 12:
         raise ValueError("package header shorter than 12 bytes")
-    version, count, payload = struct.unpack_from("<III", data)
+    # The first word varies between installed packages (1 through 71 in
+    # the maintainer inventory). Its meaning is not established; it is
+    # not a verified format version. Validate the actual index instead.
+    header_word, count, payload = struct.unpack_from("<III", data)
     base = len(data) - payload
-    if version != 8 or not 0 < count <= 65536 or base < 12 + count * 48:
-        raise ValueError(f"unsupported package index: version={version}, count={count}, payload={payload}, file_size={len(data)}")
+    if not 0 < count <= 65536 or base < 12 + count * 48:
+        raise ValueError(f"unsupported package index: header_word={header_word}, count={count}, payload={payload}, file_size={len(data)}")
     entries = {}
     spans = []
     for i in range(count):
@@ -156,7 +159,7 @@ def audit(root):
         raise ValueError("expected installed game directory")
     packages = sorted(p for p in root.rglob("*")
                       if p.is_file() and p.suffix.lower() == ".pkg")
-    report = {"schema": 2, "package_count": len(packages),
+    report = {"schema": 3, "package_count": len(packages),
               "packages_with_matches": [], "errors": []}
     variants = {}
     for p in packages:
