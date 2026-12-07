@@ -280,5 +280,36 @@ int main() {
     if(!bounds(menu,bb)||!map(menu,out,1920,1080)||
        enlarge_frontend_menu_text(menu,out,bb,1920,1080)!=FrontendMenuText::none)return 77;
     if(!bounds(title,bb)||enlarge_frontend_menu_text(title,out,bb,1440,1080)!=FrontendMenuText::none)return 78;
+    // The same observed menu geometry, normalized to 720p, must
+    // retain physical glyph proportions and the shared run anchors.
+    auto small_title=title;
+    for(auto& v:small_title){v.x*=2.f/3.f;v.y*=2.f/3.f;}
+    if(!bounds(small_title,bb)||!map(small_title,out,1280,720)||
+       enlarge_frontend_menu_text(small_title,out,bb,1280,720)!=FrontendMenuText::title||
+       !bounds(out,after)||std::fabs(after.l-256.f)>.02f||
+       std::fabs(after.r-after.l-33.6f*2.f/3.f*1.4f)>.02f||
+       std::fabs(after.b-after.t-47.04f*2.f/3.f*1.4f)>.02f||
+       std::fabs(after.t-bb.t)>.02f)return 79;
+    auto small_entry=menu_next;
+    for(auto& v:small_entry){v.x*=2.f/3.f;v.y*=2.f/3.f;}
+    if(!bounds(small_entry,bb)||!map(small_entry,out,1280,720)||
+       enlarge_frontend_menu_text(small_entry,out,bb,1280,720)!=FrontendMenuText::entry||
+       !bounds(out,after)||std::fabs(after.l-(640.f+(bb.l-640.f)*1.4f))>.02f||
+       std::fabs(after.r-after.l-16.8f*2.f/3.f*1.4f)>.02f||
+       std::fabs(after.b-after.t-29.4f*2.f/3.f*1.4f)>.02f||
+       std::fabs(after.t+after.b-bb.t-bb.b)>.02f)return 80;
+    // Unidentified atlas rows and tinted artwork must keep ordinary
+    // canvas mapping, even if they occupy a matching depth and position.
+    auto wrong_atlas=menu_next;
+    for(auto& v:wrong_atlas)if(v.v>.2f)v.v+=.01f;
+    if(!bounds(wrong_atlas,bb)||!map(wrong_atlas,out,1920,1080))return 81;
+    const auto ordinary=out;
+    if(enlarge_frontend_menu_text(wrong_atlas,out,bb,1920,1080)!=FrontendMenuText::none)return 82;
+    for(std::size_t i=0;i<out.size();++i)
+        if(out[i].x!=ordinary[i].x||out[i].y!=ordinary[i].y)return 83;
+    auto tinted=menu_next;
+    for(auto& v:tinted)v.diffuse=0xffafafafu;
+    if(!bounds(tinted,bb)||!map(tinted,out,1920,1080)||
+       enlarge_frontend_menu_text(tinted,out,bb,1920,1080)!=FrontendMenuText::none)return 84;
     return 0;
 }
