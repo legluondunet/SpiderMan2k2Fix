@@ -646,7 +646,10 @@ inline bool enlarge_pause_confirmation_text(const Quad& in,Quad& out,const Bound
     // The full observed widest line also fits the mapped panel at
     // both supported aspect ratios, with a bounded common scale.
     const auto canvas=graphics::fit_4_3(w,h);
-    const float scale=(std::min)(1.12f,.237f*float(canvas.w)/w/.18f);
+    // Reserve .00895*h of the native panel half-width (.25395*h)
+    // before mapping to the canvas. A full .18*h text envelope
+    // remains inside that inner edge even at 16:9.
+    const float scale=(std::min)(1.12f,.245f*float(canvas.w)/w/.18f);
     scale_text_run(in,out,b,w,h,.5f*w,scale);
     return true;
 }

@@ -580,7 +580,29 @@ int main() {
     for(auto& v:modal_wide){v.y*=.9f;v.x=960.f+(v.x-960.f)*.9f;}
     if(!bounds(modal_wide,bb)||!map(modal_wide,out,1920,1080)||
        !enlarge_pause_confirmation_text(modal_wide,out,bb,1920,1080)||
-       !bounds(out,after)||after.b-after.t>=32.04f*.9f)return 148;
+       !bounds(out,after)||after.b-after.t>=32.04f*.9f||
+       std::fabs(after.b-after.t-26.88f*.9f*(.245f*.75f/.18f))>.02f||
+       std::fabs(after.l-(960.f+(bb.l-960.f)*(.245f*.75f/.18f)))>.02f)return 148;
+    // The full observed message width must fit, including the margin,
+    // at both aspect ratios. Check edge glyphs in the longest row.
+    for(const int height:{1080,1200}) {
+        const float k=height/1200.f;
+        const auto canvas=graphics::fit_4_3(1920,height);
+        const float frame_half=.25395f*height*float(canvas.w)/1920.f;
+        const float inner_half=.245f*height*float(canvas.w)/1920.f;
+        for(const bool left:{true,false}) {
+            auto edge_glyph=make_build99_quad(left?751.26f:1162.02f,522.231f,
+                left?765.54f:1169.58f,549.111f,.000165f,165000.f,
+                left?.39453125f:.416015625f,left?.21484375f:.00390625f,
+                left?.42578125f:.431640625f,left?.275390625f:.064453125f);
+            for(auto& v:edge_glyph){v.diffuse=0xffafafafu;v.x=960.f+(v.x-960.f)*k;v.y*=k;}
+            if(!bounds(edge_glyph,bb)||!map(edge_glyph,out,1920,height)||
+               !enlarge_pause_confirmation_text(edge_glyph,out,bb,1920,height)||
+               !bounds(out,after)||after.l<960.f-inner_half-.02f||
+               after.r>960.f+inner_half+.02f||
+               inner_half>=frame_half)return 152;
+        }
+    }
     if(!bounds(modal_text,bb)||enlarge_pause_confirmation_text(modal_text,out,bb,1600,1200))return 149;
     auto modal_wrong=modal_text;
     for(auto& v:modal_wrong)v.z=.000498333f;
