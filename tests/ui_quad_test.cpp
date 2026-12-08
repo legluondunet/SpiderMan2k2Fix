@@ -529,5 +529,28 @@ int main() {
     if(!bounds(tip,bb)||enlarge_loading_text(tip,out,bb,1920,1080))return 135;
     for(auto& v:statistic)v.y-=10.f;
     if(!bounds(statistic,bb)||enlarge_frontend_detail(statistic,out,bb,1920,1080,true)!=FrontendDetailText::none)return 136;
+    // Real Windows 1920x1200 confirmation outline, left and right.
+    auto pause_left=make_build99_quad(655.26f,465.52f,657.26f,734.48f,.000246675f,246675.f,0,0,1,1);
+    for(auto& v:pause_left)v.diffuse=0xffb2b2b2u;
+    if(!bounds(pause_left,bb)||!map(pause_left,out,1920,1200)||
+       !pause_confirmation_vertical(pause_left,out,bb,1920,1200)||!bounds(out,after)||
+       std::fabs(after.l-705.f)>.02f||std::fabs(after.r-707.f)>.02f||
+       after.t!=bb.t||after.b!=bb.b)return 137;
+    auto pause_right=pause_left;
+    for(auto& v:pause_right)v.x+=607.48f;
+    if(!bounds(pause_right,bb)||!map(pause_right,out,1920,1200)||
+       !pause_confirmation_vertical(pause_right,out,bb,1920,1200)||!bounds(out,after)||
+       std::fabs(after.l-1213.f)>.02f||std::fabs(after.r-1215.f)>.02f)return 138;
+    auto unrelated_border=pause_left;
+    for(auto& v:unrelated_border)v.x+=30.f;
+    if(!bounds(unrelated_border,bb)||!map(unrelated_border,out,1920,1200)||
+       pause_confirmation_vertical(unrelated_border,out,bb,1920,1200))return 139;
+    if(!bounds(pause_left,bb)||pause_confirmation_vertical(pause_left,out,bb,1600,1200))return 140;
+    // Synthetic capture candidate, not an asserted measured font.
+    auto modal_sample=make_build99_quad(950,490,960,514,.000165f,165000.f,.1f,.1f,.13f,.16f);
+    if(!bounds(modal_sample,bb)||!pause_confirmation_atlas(modal_sample,bb,1920,1200))return 141;
+    for(auto& v:modal_sample)v.z=.000498333f;
+    if(!bounds(modal_sample,bb)||pause_confirmation_atlas(modal_sample,bb,1920,1200))return 142;
+    if(!bounds(pause_left,bb)||pause_confirmation_atlas(pause_left,bb,1920,1200))return 143;
     return 0;
 }

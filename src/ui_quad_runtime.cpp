@@ -166,6 +166,7 @@ struct Snapshot {
     ui_quad::TextureTokens textures;
     ui_quad::CaptureSet<16> other;
     ui_quad::CaptureSet<32> combat_sequence;
+    ui_quad::CaptureSet<96> pause_confirmation;
     unsigned number=0,manual_count=0,automatic_seen=0;
     ULONGLONG until=0;
     void finish() {
@@ -177,11 +178,12 @@ struct Snapshot {
             " atlas_samples="+std::to_string(quads.atlas.size())+
             " small_samples="+std::to_string(quads.small.size())+
             " other_samples="+std::to_string(other.size())+
-            " combat_sequence_samples="+std::to_string(combat_sequence.size())+"\n",true);
+            " combat_sequence_samples="+std::to_string(combat_sequence.size())+
+            " pause_confirmation_samples="+std::to_string(pause_confirmation.size())+"\n",true);
         until=0;
     }
     void start(ULONGLONG now,const char* source) {
-        finish();++number;quads.reset();textures.reset();other.reset();combat_sequence.reset();until=now+750;
+        finish();++number;quads.reset();textures.reset();other.reset();combat_sequence.reset();pause_confirmation.reset();until=now+750;
         log_line("hud_capture=begin id="+std::to_string(number)+
             " tick_ms="+std::to_string(now)+" ui_enabled="+(ui_enabled()?"1":"0")+
             " source="+source+"\n",true);
@@ -291,6 +293,8 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             if(valid&&enabled&&typography_enabled()&&!frontend_geometry_enabled()&&
                ui_quad::gameplay_capture_anchor(in,bounds,int(v.width),int(v.height)))
                 snapshot.auto_capture(4,focused,now);
+            const bool pause_confirmation_border=valid&&mapped&&combat_geometry_enabled()&&
+                !frontend_geometry_enabled()&&ui_quad::pause_confirmation_vertical(in,corrected,bounds,int(v.width),int(v.height));
             bool combat_width_restored=false,combat_spacing_applied=false,combat_brightened=false;
             if(valid&&enabled&&combat_geometry_enabled()) {
                 if(ui_quad::combat_pause_backdrop(in,bounds,int(v.width),int(v.height)))
@@ -336,12 +340,14 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                         <<(mapped?corrected[0].diffuse:in[0].diffuse)<<std::dec<<"\n";
                     log_line(line.str(),true);
                 }
-                if(snapshot.quads.insert(family,key)) {
+                const bool confirmation_atlas=combat_geometry_enabled()&&!frontend_geometry_enabled()&&
+                    ui_quad::pause_confirmation_atlas(in,bounds,int(v.width),int(v.height));
+                if(confirmation_atlas?snapshot.pause_confirmation.insert(key):snapshot.quads.insert(family,key)) {
                 ui_quad::Bounds output=bounds;
                 if(mapped)ui_quad::bounds(corrected,output);
                 std::ostringstream line;
                 line<<"hud_capture=quad id="<<snapshot.number<<" viewport="<<v.width<<"x"<<v.height
-                    <<" family="<<ui_quad::family_name(family)<<" texture="<<texture
+                    <<" family="<<(confirmation_atlas?"pause_confirmation_atlas":ui_quad::family_name(family))<<" texture="<<texture
                     <<" mapped="<<mapped<<" projected="<<ui_quad::protected_projection_candidate(in)
                     <<" z="<<in[0].z<<" rhw="<<in[0].rhw
                     <<" input="<<bounds.l<<","<<bounds.t<<","<<bounds.r<<","<<bounds.b
@@ -352,6 +358,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     <<" diffuse=0x"<<std::hex<<in[0].diffuse<<std::dec
                     <<" frontend_width="<<(frontend_width==ui_quad::FrontendWidth::glyph?"glyph":frontend_width==ui_quad::FrontendWidth::frame?"frame":"none")
                     <<" frontend_menu_text="<<(frontend_menu_text==ui_quad::FrontendMenuText::title?"title":frontend_menu_text==ui_quad::FrontendMenuText::entry?"entry":"none")
+                    <<" pause_confirmation_border="<<pause_confirmation_border
                     <<" loading_text="<<loading_text
                     <<" frontend_detail="<<(frontend_detail==ui_quad::FrontendDetailText::prompt?"prompt":frontend_detail==ui_quad::FrontendDetailText::statistic?"statistic":"none")
                     <<" gameplay_objective_text="<<gameplay_objective_text

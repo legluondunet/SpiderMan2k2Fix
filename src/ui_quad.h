@@ -589,6 +589,37 @@ inline FrontendDetailText enlarge_frontend_detail(const Quad& in,Quad& out,const
     scale_text_run(in,out,b,w,h,(left?.25f:.75f)*w,1.25f);
     return FrontendDetailText::statistic;
 }
+// Build 101, native 1920x1200 pause confirmation. This frame is
+// larger than the accepted frontend Exit frame. Match only its measured
+// centered geometry and native outline layer, not arbitrary game borders.
+inline bool pause_confirmation_vertical(const Quad& in,Quad& out,const Bounds& b,int w,int h) {
+    if(!combat_layout_size(w,h)||!combat_depth(in,.000246675f,246675.f))return false;
+    const auto close=[](float a,float target){return std::fabs(a-target)<=2.f;};
+    if(!close(b.r-b.l,2.f)||!close(b.t,.5f*h-.1120667f*h)||
+       !close(b.b,.5f*h+.1120667f*h))return false;
+    const bool left=close(b.l,.5f*w-.25395f*h);
+    const bool right=close(b.r,.5f*w+.25395f*h);
+    if(left==right)return false;
+    for(const auto& v:in)
+        if(v.diffuse!=0xffb2b2b2u||(v.u!=0.f&&v.u!=1.f)||(v.v!=0.f&&v.v!=1.f))return false;
+    Bounds mapped{};
+    if(!bounds(out,mapped))return false;
+    // Keep a full two-pixel physical border and move its outer edge
+    // outward onto whole pixels. A small overlap preserves the corner.
+    // The screenshot shows the left edge missing despite its draw call;
+    // this is a bounded rasterization trial, not a proven depth fix.
+    const float l=left?std::ceil(mapped.l)-2.f:std::floor(mapped.r);
+    for(auto& v:out)v.x=l+(v.x-mapped.l)*2.f/(mapped.r-mapped.l);
+    return true;
+}
+inline bool pause_confirmation_atlas(const Quad& in,const Bounds& b,int w,int h) {
+    if(!combat_layout_size(w,h)||b.l<.5f*w-.255f*h||b.r>.5f*w+.255f*h||
+       b.t<.385f*h||b.b>.615f*h)return false;
+    // Foreground of the measured black panel. Capture only, never
+    // infer the actual font size or modify an unidentified glyph.
+    for(const auto& v:in)if(v.z>=.000249167f||v.z<=0.f)return false;
+    return capture_family(in,b,w,h)==CaptureFamily::atlas_candidate;
+}
 // The original exit matte seam is at 55% of screen height. Translate
 // its two thin horizontal outlines by 5% of height, preserving their
 // animated offset, native thickness, length and tint. The vertical
