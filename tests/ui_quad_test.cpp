@@ -612,5 +612,13 @@ int main() {
     for(auto& v:modal_wrong)v.y+=8.f;
     if(!bounds(modal_wrong,bb)||!map(modal_wrong,out,1920,1200)||
        enlarge_pause_confirmation_text(modal_wrong,out,bb,1920,1200))return 151;
+    // Separate capture budget for the lower modal region, not a render rule.
+    auto lower_glyph=make_build99_quad(950,640,964,666,.000165f,165000.f,.1f,.1f,.13f,.16f);
+    if(!bounds(lower_glyph,bb)||!pause_confirmation_lower_atlas(lower_glyph,bb,1920,1200))return 153;
+    for(auto& v:lower_glyph)v.y-=130;
+    if(!bounds(lower_glyph,bb)||!pause_confirmation_atlas(lower_glyph,bb,1920,1200)||
+       pause_confirmation_lower_atlas(lower_glyph,bb,1920,1200))return 154;
+    for(auto& v:lower_glyph){v.y+=130;v.z=.000498333f;}
+    if(!bounds(lower_glyph,bb)||pause_confirmation_lower_atlas(lower_glyph,bb,1920,1200))return 155;
     return 0;
 }

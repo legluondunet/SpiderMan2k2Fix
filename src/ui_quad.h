@@ -661,6 +661,11 @@ inline bool pause_confirmation_atlas(const Quad& in,const Bounds& b,int w,int h)
     for(const auto& v:in)if(v.z>=.000249167f||v.z<=0.f)return false;
     return capture_family(in,b,w,h)==CaptureFamily::atlas_candidate;
 }
+// Reserve a separate diagnostic quota for the lower modal region.
+// This is a geometric capture filter, not an assertion of button ownership.
+inline bool pause_confirmation_lower_atlas(const Quad& in,const Bounds& b,int w,int h) {
+    return pause_confirmation_atlas(in,b,w,h)&&b.t>=.515f*h&&b.b<=.615f*h;
+}
 // The original exit matte seam is at 55% of screen height. Translate
 // its two thin horizontal outlines by 5% of height, preserving their
 // animated offset, native thickness, length and tint. The vertical

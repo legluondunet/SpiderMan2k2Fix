@@ -168,6 +168,9 @@ struct Snapshot {
     ui_quad::CaptureSet<16> other;
     ui_quad::CaptureSet<32> combat_sequence;
     ui_quad::CaptureSet<96> pause_confirmation;
+    ui_quad::CaptureSet<48> pause_confirmation_lower;
+    ui_quad::CaptureSet<32> widget_samples;
+    ui_quad::TextureTokens widget_tokens;
     unsigned number=0,manual_count=0,automatic_seen=0;
     ULONGLONG until=0;
     void finish() {
@@ -180,11 +183,13 @@ struct Snapshot {
             " small_samples="+std::to_string(quads.small.size())+
             " other_samples="+std::to_string(other.size())+
             " combat_sequence_samples="+std::to_string(combat_sequence.size())+
-            " pause_confirmation_samples="+std::to_string(pause_confirmation.size())+"\n",true);
+            " pause_confirmation_samples="+std::to_string(pause_confirmation.size())+
+            " pause_confirmation_lower_samples="+std::to_string(pause_confirmation_lower.size())+
+            " widget_samples="+std::to_string(widget_samples.size())+"\n",true);
         until=0;
     }
     void start(ULONGLONG now,const char* source) {
-        finish();++number;quads.reset();textures.reset();other.reset();combat_sequence.reset();pause_confirmation.reset();until=now+750;
+        finish();++number;quads.reset();textures.reset();other.reset();combat_sequence.reset();pause_confirmation.reset();pause_confirmation_lower.reset();widget_samples.reset();widget_tokens.reset();until=now+750;
         log_line("hud_capture=begin id="+std::to_string(number)+
             " tick_ms="+std::to_string(now)+" ui_enabled="+(ui_enabled()?"1":"0")+
             " source="+source+"\n",true);
@@ -351,12 +356,14 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 }
                 const bool confirmation_atlas=combat_geometry_enabled()&&!frontend_geometry_enabled()&&
                     ui_quad::pause_confirmation_atlas(in,bounds,int(v.width),int(v.height));
-                if(confirmation_atlas?snapshot.pause_confirmation.insert(key):snapshot.quads.insert(family,key)) {
+                const bool lower_atlas=confirmation_atlas&&ui_quad::pause_confirmation_lower_atlas(in,bounds,int(v.width),int(v.height));
+                if(lower_atlas?snapshot.pause_confirmation_lower.insert(key):
+                   confirmation_atlas?snapshot.pause_confirmation.insert(key):snapshot.quads.insert(family,key)) {
                 ui_quad::Bounds output=bounds;
                 if(mapped)ui_quad::bounds(corrected,output);
                 std::ostringstream line;
                 line<<"hud_capture=quad id="<<snapshot.number<<" viewport="<<v.width<<"x"<<v.height
-                    <<" family="<<(confirmation_atlas?"pause_confirmation_atlas":ui_quad::family_name(family))<<" texture="<<texture
+                    <<" family="<<(lower_atlas?"pause_confirmation_lower_atlas":confirmation_atlas?"pause_confirmation_atlas":ui_quad::family_name(family))<<" texture="<<texture
                     <<" mapped="<<mapped<<" projected="<<ui_quad::protected_projection_candidate(in)
                     <<" z="<<in[0].z<<" rhw="<<in[0].rhw
                     <<" input="<<bounds.l<<","<<bounds.t<<","<<bounds.r<<","<<bounds.b
@@ -418,6 +425,28 @@ extern "C" void __cdecl SpiderMan2k2FixWidgetTransform(const void* widget,const 
         std::memcpy(copy.data()+0x3c,&ox,4);std::memcpy(copy.data()+0x40,&oy,4);
     }
     original(mapped?static_cast<const void*>(copy.data()):widget,rotation,output);
+    // Independent F7 observations of the already verified widget inputs.
+    // No new reads outside the four fields used by the existing transform,
+    // no matrix-layout assumption and no change to rendering.
+    if(snapshot.active(GetTickCount64())&&std::isfinite(x)&&std::isfinite(y)) {
+        try {
+            float depth0=0,depth1=0;
+            std::memcpy(&depth0,copy.data()+0x158,4);
+            std::memcpy(&depth1,copy.data()+0x15c,4);
+            const int token=snapshot.widget_tokens.token(reinterpret_cast<std::uintptr_t>(widget));
+            const ui_quad::CaptureKey key{token,ui_quad::uv_bin(x),ui_quad::uv_bin(y),
+                ui_quad::uv_bin(depth0),ui_quad::uv_bin(depth1),mapped?1:0};
+            if(token>0&&snapshot.widget_samples.insert(key)) {
+                std::ostringstream line;
+                line<<"hud_capture=widget id="<<snapshot.number<<" token="<<token
+                    <<" viewport="<<widget_width<<"x"<<widget_height
+                    <<" anchor="<<x<<","<<y<<" mapped_anchor="<<(mapped?ox:x)<<","<<(mapped?oy:y)
+                    <<" depth_inputs="<<depth0<<","<<depth1
+                    <<" frontend="<<frontend_geometry_enabled()<<" gameplay="<<combat_geometry_enabled()<<"\n";
+                log_line(line.str(),true);
+            }
+        }catch(...) {}
+    }
     // Separate bounded first observations, plus samples when anchor/mode changes.
     static unsigned samples=0;static float last_x=-10,last_y=-10;static bool last_mapped=false;
     if(samples<24&&(samples==0||x!=last_x||y!=last_y||mapped!=last_mapped)) {
