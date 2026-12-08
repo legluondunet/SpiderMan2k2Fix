@@ -44,6 +44,8 @@
 #include "fov_test.h"
 #include "menu_resources.h"
 #include "script_index.h"
+#include "screenshot.h"
+#include <cwchar>
 #endif
 #include <memory>
 #include <functional>
@@ -1909,6 +1911,69 @@ public:
                  <<"\nclassic_game_topmost_errors="<<errors<<"\n";
     }
 };
+// Capture the focused game's client DC, never the desktop or other apps.
+// The launcher already owns the window observation loop. No runtime patch,
+// clipboard, hotkey registration or focus change is required.
+static void capture_game_png(HWND hwnd,DWORD pid,const fs::path& root) noexcept {
+    try {
+        DWORD owner=0;GetWindowThreadProcessId(hwnd,&owner);
+        if(owner!=pid||GetForegroundWindow()!=hwnd||IsIconic(hwnd))return;
+        RECT rect{};
+        if(!GetClientRect(hwnd,&rect))throw std::runtime_error("client_rect");
+        const auto w=rect.right-rect.left,h=rect.bottom-rect.top;
+        if(w<=0||h<=0||w>8192||h>8192||std::uint64_t(w)*h>16777216)
+            throw std::runtime_error("client_size");
+        struct Capture {
+            HWND hwnd; HDC source=nullptr,mem=nullptr; HBITMAP bitmap=nullptr; HGDIOBJ old=nullptr;
+            ~Capture(){if(mem&&old&&old!=HGDI_ERROR)SelectObject(mem,old);
+                if(bitmap)DeleteObject(bitmap);if(mem)DeleteDC(mem);if(source)ReleaseDC(hwnd,source);}
+        } g{hwnd};
+        g.source=GetDC(hwnd);
+        if(!g.source)throw std::runtime_error("window_dc");
+        g.mem=CreateCompatibleDC(g.source);
+        if(!g.mem)throw std::runtime_error("memory_dc");
+        BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+        info.bmiHeader.biWidth=w;info.bmiHeader.biHeight=-h;
+        info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
+        void* bits=nullptr;
+        g.bitmap=CreateDIBSection(g.mem,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+        if(!g.bitmap||!bits)throw std::runtime_error("dib");
+        g.old=SelectObject(g.mem,g.bitmap);
+        if(!g.old||g.old==HGDI_ERROR)throw std::runtime_error("select_bitmap");
+        if(!BitBlt(g.mem,0,0,w,h,g.source,0,0,SRCCOPY)||!GdiFlush())
+            throw std::runtime_error("bitblt");
+        if(GetForegroundWindow()!=hwnd||IsIconic(hwnd))return;
+        auto png=screenshot::encode_png(static_cast<const unsigned char*>(bits),unsigned(w),unsigned(h));
+        const auto dir=root/L"screenshots";
+        if(!CreateDirectoryW(dir.c_str(),nullptr)&&GetLastError()!=ERROR_ALREADY_EXISTS)
+            throw std::runtime_error("create_directory");
+        const DWORD attr=GetFileAttributesW(dir.c_str());
+        if(attr==INVALID_FILE_ATTRIBUTES||!(attr&FILE_ATTRIBUTE_DIRECTORY)||(attr&FILE_ATTRIBUTE_REPARSE_POINT))
+            throw std::runtime_error("invalid_screenshots_directory");
+        SYSTEMTIME now{};GetLocalTime(&now);
+        wchar_t name[96]{};
+        for(unsigned n=0;n<100;++n) {
+            std::swprintf(name,96,L"SpiderMan2k2Fix-%04u%02u%02u-%02u%02u%02u-%03u-%02u.png",
+                unsigned(now.wYear),unsigned(now.wMonth),unsigned(now.wDay),
+                unsigned(now.wHour),unsigned(now.wMinute),unsigned(now.wSecond),unsigned(now.wMilliseconds),n);
+            const auto path=dir/name;
+            HANDLE out=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+            if(out==INVALID_HANDLE_VALUE){
+                if(GetLastError()==ERROR_FILE_EXISTS||GetLastError()==ERROR_ALREADY_EXISTS)continue;
+                throw std::runtime_error("create_png");
+            }
+            DWORD written=0;
+            const bool ok=WriteFile(out,png.data(),static_cast<DWORD>(png.size()),&written,nullptr)&&written==png.size();
+            CloseHandle(out);
+            if(!ok){DeleteFileW(path.c_str());throw std::runtime_error("write_png");}
+            std::cout<<"screenshot=saved file=screenshots/"<<path.filename().u8string()
+                     <<" size="<<w<<"x"<<h<<" source=game_client_dc\n"<<std::flush;
+            return;
+        }
+        throw std::runtime_error("filename_collision");
+    }catch(const std::exception& e){std::cout<<"screenshot=failed reason="<<e.what()<<"\n"<<std::flush;}
+    catch(...){std::cout<<"screenshot=failed reason=unknown\n"<<std::flush;}
+}
 static DWORD observe_game_lifetime(HANDLE process,DWORD pid,bool trace_audio=false,graphics::Aspect aspect=graphics::Aspect::automatic) {
     std::optional<GameAudioProbe> audio;
     if(trace_audio)audio.emplace(pid);
@@ -1920,7 +1985,18 @@ static DWORD observe_game_lifetime(HANDLE process,DWORD pid,bool trace_audio=fal
     unsigned prev_width=0,prev_height=0,prev_refresh=0;
     bool have_display=false;
     DWORD wait=WAIT_TIMEOUT;
-    while((wait=WaitForSingleObject(process,margins?100:500))==WAIT_TIMEOUT) {
+    screenshot::Key screenshot_key;
+    const auto screenshot_root=executable_dir();
+    ULONGLONG next_observation=GetTickCount64()+(margins?100:500);
+    while((wait=WaitForSingleObject(process,20))==WAIT_TIMEOUT) {
+        HWND foreground=GetForegroundWindow();
+        DWORD foreground_owner=0;GetWindowThreadProcessId(foreground,&foreground_owner);
+        if(screenshot_key.sample(foreground_owner==pid,(GetAsyncKeyState(VK_F9)&0x8000)!=0)) {
+            const auto game_window=unique_game_window(pid);
+            if(game_window==foreground)capture_game_png(game_window,pid,screenshot_root);
+        }
+        if(GetTickCount64()<next_observation)continue;
+        next_observation=GetTickCount64()+(margins?100:500);
         if(margins)margins->pump();
         if(audio)audio->sample();
         auto hwnd=unique_game_window(pid);

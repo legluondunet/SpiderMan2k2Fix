@@ -213,3 +213,7 @@ Frontend sizing follow-up: raise the shared dialog multipliers from 1.4/1.96 to 
 
 
 Frontend uppercase font trial: New Game F7 identifies separate title and centered-entry layers with an uppercase atlas row height of 0.080078125. Restore native glyph proportions and increase both dimensions 40% around the title's existing left anchor or the entries' center anchor. The selected entry's original animated size and row center are retained relative to the enlargement. Existing accepted Exit dialog logic has priority and is unchanged. Other screens using this measured family may benefit, but Options and other menu variants require visual validation; no claim that all frontend fonts are covered. Legal screen remains separate.
+
+### Screenshots
+
+Press **F9** while the game window is focused to save a lossless PNG of its client area to the automatically created `screenshots/` directory next to SpiderMan2k2Fix.exe. Each filename includes the local date and time; existing captures are never overwritten. No clipboard or Alt+Tab required. F7 retains its diagnostic purpose. This launcher-side capture uses the game window DC in windowed/borderless mode; actual Direct3D output capture must be validated on native Windows and Wine (a driver may return black frames). The launch log reports screenshot success or failure. No additional executable, DLL or external dependency.
