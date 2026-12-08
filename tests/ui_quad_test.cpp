@@ -552,5 +552,43 @@ int main() {
     for(auto& v:modal_sample)v.z=.000498333f;
     if(!bounds(modal_sample,bb)||pause_confirmation_atlas(modal_sample,bb,1920,1200))return 142;
     if(!bounds(pause_left,bb)||pause_confirmation_atlas(pause_left,bb,1920,1200))return 143;
+    // Build 102 measured black modal panel and the 0x165000 atlas row.
+    auto modal_panel=make_build99_quad(655.26f,465.52f,1264.74f,734.48f,.000249167f,249167.f,.5f,.5f,.5f,.5f);
+    for(auto& v:modal_panel)v.diffuse=0xff000000u;
+    if(!bounds(modal_panel,bb)||!pause_confirmation_panel(modal_panel,bb,1920,1200))return 144;
+    auto modal_text=make_build99_quad(882.3f,586.311f,899.1f,613.191f,.000165f,165000.f,.1796875f,.21484375f,.216796875f,.275390625f);
+    for(auto& v:modal_text)v.diffuse=0xffafafafu;
+    if(!bounds(modal_text,bb)||!map(modal_text,out,1920,1200)||
+       !enlarge_pause_confirmation_text(modal_text,out,bb,1920,1200)||!bounds(out,after)||
+       std::fabs(after.l-(960.f+(882.3f-960.f)*1.12f))>.02f||
+       std::fabs(after.r-after.l-16.8f*1.12f)>.02f||
+       std::fabs(after.b-after.t-26.88f*1.12f)>.02f||
+       std::fabs(after.t+after.b-bb.t-bb.b)>.02f||
+       out[0].diffuse!=0xffafafafu)return 145;
+    const auto modal_first=after;
+    auto modal_adjacent=modal_text;
+    for(auto& v:modal_adjacent)v.x+=15.96f;
+    if(!bounds(modal_adjacent,bb)||!map(modal_adjacent,out,1920,1200)||
+       !enlarge_pause_confirmation_text(modal_adjacent,out,bb,1920,1200)||
+       !bounds(out,after)||std::fabs(after.l-modal_first.l-15.96f*1.12f)>.03f)return 146;
+    auto modal_other_row=modal_text;
+    for(auto& v:modal_other_row)v.y-=32.04f;
+    if(!bounds(modal_other_row,bb)||!map(modal_other_row,out,1920,1200)||
+       !enlarge_pause_confirmation_text(modal_other_row,out,bb,1920,1200)||
+       !bounds(out,after)||std::fabs(modal_first.t-after.t-32.04f)>.02f)return 147;
+    auto modal_wide=modal_text;
+    for(auto& v:modal_wide){v.y*=.9f;v.x=960.f+(v.x-960.f)*.9f;}
+    if(!bounds(modal_wide,bb)||!map(modal_wide,out,1920,1080)||
+       !enlarge_pause_confirmation_text(modal_wide,out,bb,1920,1080)||
+       !bounds(out,after)||after.b-after.t>=32.04f*.9f)return 148;
+    if(!bounds(modal_text,bb)||enlarge_pause_confirmation_text(modal_text,out,bb,1600,1200))return 149;
+    auto modal_wrong=modal_text;
+    for(auto& v:modal_wrong)v.z=.000498333f;
+    if(!bounds(modal_wrong,bb)||!map(modal_wrong,out,1920,1200)||
+       enlarge_pause_confirmation_text(modal_wrong,out,bb,1920,1200))return 150;
+    modal_wrong=modal_text;
+    for(auto& v:modal_wrong)v.y+=8.f;
+    if(!bounds(modal_wrong,bb)||!map(modal_wrong,out,1920,1200)||
+       enlarge_pause_confirmation_text(modal_wrong,out,bb,1920,1200))return 151;
     return 0;
 }

@@ -612,6 +612,44 @@ inline bool pause_confirmation_vertical(const Quad& in,Quad& out,const Bounds& b
     for(auto& v:out)v.x=l+(v.x-mapped.l)*2.f/(mapped.r-mapped.l);
     return true;
 }
+// Build 102 dedicated modal capture: the four explanatory rows have
+// 26.88px native cells and 32.04px row advance at 1920x1200. Keep
+// their vertical centers and restore native horizontal advance.
+// Only the measured modal foreground, never the underlying pause labels.
+inline bool pause_confirmation_panel(const Quad& q,const Bounds& b,int w,int h) {
+    if(!combat_layout_size(w,h)||!combat_depth(q,.000249167f,249167.f))return false;
+    const auto close=[](float a,float target){return std::fabs(a-target)<=2.f;};
+    if(!close(b.l,.5f*w-.25395f*h)||!close(b.r,.5f*w+.25395f*h)||
+       !close(b.t,.3879333f*h)||!close(b.b,.6120667f*h))return false;
+    for(const auto& v:q)if(v.diffuse!=0xff000000u||v.u!=.5f||v.v!=.5f)return false;
+    return true;
+}
+inline bool enlarge_pause_confirmation_text(const Quad& in,Quad& out,const Bounds& b,int w,int h) {
+    if(!combat_layout_size(w,h)||!combat_depth(in,.000165f,165000.f))return false;
+    const float gh=b.b-b.t,gw=b.r-b.l;
+    if(std::fabs(gh-.0224f*h)>.6f||gw<=0||gw>.035f*h||
+       b.l<.5f*w-.18f*h||b.r>.5f*w+.18f*h)return false;
+    const float row=(b.t*1200.f/h-490.191f)/32.04f;
+    if(row<-.04f||row>3.04f||std::fabs(row-std::round(row))>.04f)return false;
+    float ul=in[0].u,ur=ul,vt=in[0].v,vb=vt;
+    for(const auto& v:in) {
+        if(v.diffuse!=0xffafafafu||!std::isfinite(v.u)||!std::isfinite(v.v)||
+           v.u<0||v.u>1||v.v<0||v.v>1)return false;
+        ul=(std::min)(ul,v.u);ur=(std::max)(ur,v.u);
+        vt=(std::min)(vt,v.v);vb=(std::max)(vb,v.v);
+    }
+    const float du=ur-ul,dv=vb-vt;
+    if(du<.009f||du>.10f||std::fabs(dv-.060546875f)>.0005f)return false;
+    const float ratio=(gw/gh)/(du/dv);
+    if(!std::isfinite(ratio)||ratio<.90f||ratio>1.15f)return false;
+    // 1.12 * 26.88 = 30.1056, less than the 32.04 row advance.
+    // The full observed widest line also fits the mapped panel at
+    // both supported aspect ratios, with a bounded common scale.
+    const auto canvas=graphics::fit_4_3(w,h);
+    const float scale=(std::min)(1.12f,.237f*float(canvas.w)/w/.18f);
+    scale_text_run(in,out,b,w,h,.5f*w,scale);
+    return true;
+}
 inline bool pause_confirmation_atlas(const Quad& in,const Bounds& b,int w,int h) {
     if(!combat_layout_size(w,h)||b.l<.5f*w-.255f*h||b.r>.5f*w+.255f*h||
        b.t<.385f*h||b.b>.615f*h)return false;

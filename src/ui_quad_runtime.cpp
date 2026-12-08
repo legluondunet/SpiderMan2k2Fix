@@ -42,6 +42,7 @@ bool frontend_geometry_enabled() noexcept;
 bool typography_enabled() noexcept;
 bool combat_contrast_enabled() noexcept;
 thread_local bool combat_panel_seen=false;
+thread_local bool pause_confirmation_seen=false;
 thread_local unsigned combat_geometry_samples=0;
 void log_line(const std::string& line,bool capture=false,bool focus=false,bool script=false) noexcept {
     static unsigned regular_lines=0,capture_lines=0,focus_lines=0,script_lines=0;
@@ -295,6 +296,14 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 snapshot.auto_capture(4,focused,now);
             const bool pause_confirmation_border=valid&&mapped&&combat_geometry_enabled()&&
                 !frontend_geometry_enabled()&&ui_quad::pause_confirmation_vertical(in,corrected,bounds,int(v.width),int(v.height));
+            if(valid&&enabled&&combat_geometry_enabled()&&!frontend_geometry_enabled()) {
+                if(ui_quad::combat_pause_backdrop(in,bounds,int(v.width),int(v.height)))
+                    pause_confirmation_seen=false;
+                if(ui_quad::pause_confirmation_panel(in,bounds,int(v.width),int(v.height)))
+                    pause_confirmation_seen=true;
+            }else pause_confirmation_seen=false;
+            const bool pause_confirmation_text=valid&&mapped&&pause_confirmation_seen&&
+                ui_quad::enlarge_pause_confirmation_text(in,corrected,bounds,int(v.width),int(v.height));
             bool combat_width_restored=false,combat_spacing_applied=false,combat_brightened=false;
             if(valid&&enabled&&combat_geometry_enabled()) {
                 if(ui_quad::combat_pause_backdrop(in,bounds,int(v.width),int(v.height)))
@@ -358,6 +367,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     <<" diffuse=0x"<<std::hex<<in[0].diffuse<<std::dec
                     <<" frontend_width="<<(frontend_width==ui_quad::FrontendWidth::glyph?"glyph":frontend_width==ui_quad::FrontendWidth::frame?"frame":"none")
                     <<" frontend_menu_text="<<(frontend_menu_text==ui_quad::FrontendMenuText::title?"title":frontend_menu_text==ui_quad::FrontendMenuText::entry?"entry":"none")
+                    <<" pause_confirmation_text="<<pause_confirmation_text
                     <<" pause_confirmation_border="<<pause_confirmation_border
                     <<" loading_text="<<loading_text
                     <<" frontend_detail="<<(frontend_detail==ui_quad::FrontendDetailText::prompt?"prompt":frontend_detail==ui_quad::FrontendDetailText::statistic?"statistic":"none")
@@ -482,6 +492,7 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
     frontend_logged.fill(false);
     combat_panel_seen=false;
     combat_geometry_samples=0;
+    pause_confirmation_seen=false;
     auto result=reinterpret_cast<Loader>(base+0x3ef4f0)(manager,filename,length);
     try {
         static unsigned samples=0;
