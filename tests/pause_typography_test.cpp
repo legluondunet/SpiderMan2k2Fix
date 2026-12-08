@@ -9,7 +9,7 @@ int main() {
         if(rule.old_bits==0x400ccccd&&rule.new_bits==0x403e147b)++titles;
         else if(rule.old_bits==0x3f99999a&&rule.new_bits==0x3fe66666)++ordinary;
         else if(rule.old_bits==0x40000000&&rule.new_bits==0x40200000)++peaks;
-        else if((rule.fn==0&&rule.offset==288&&rule.old_bits==0x3e74f4f6&&rule.new_bits==0x3ec28f5c)||
+        else if((rule.fn==0&&rule.offset==288&&rule.old_bits==0x3e74f4f6&&rule.new_bits==0x3f266666)||
                 (rule.fn==5&&rule.offset==0&&rule.old_bits==0x3f59999a&&rule.new_bits==0x3fa33333)||
                 (rule.fn==5&&(rule.offset==256||rule.offset==1154)&&rule.old_bits==0x3fb33333&&rule.new_bits==0x3fe00000)||
                 (rule.fn==6&&rule.offset==14&&rule.old_bits==0x3f0ccccd&&rule.new_bits==0x3f7d70a4)||

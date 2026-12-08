@@ -21,7 +21,7 @@ inline constexpr auto rules=[] {
     for(unsigned at=30;at<=94;at+=32)add(4,at,normal,normal_new);
     for(unsigned at=222;at<=406;at+=92){add(4,at,normal,normal_new);add(4,at+6,pulse,pulse_new);}
     // The title foreground is red; leave the second, darker layer intact.
-    add(0,288,0x3e74f4f6,0x3ec28f5c); // 0.239216 -> 0.38
+    add(0,288,0x3e74f4f6,0x3f266666); // 0.239216 -> 0.65; foreground only
     // Native combat list labels, heading (both mode branches), button
     // widget creation scale, and estimated vertical origin adjustment.
     add(5,0,0x3f59999a,0x3fa33333); // 0.85 -> 1.275
