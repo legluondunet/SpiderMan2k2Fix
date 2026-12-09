@@ -11,12 +11,12 @@ inline unsigned tile(const ui_quad::Quad& q,const ui_quad::Bounds& b,int w,int h
            !((v.u>=0.f&&v.u<=.004f)||(v.u>=.996f&&v.u<=1.f))||
            !((v.v>=0.f&&v.v<=.004f)||(v.v>=.996f&&v.v<=1.f)))return 0;
     }
-    const auto near=[](float a,float b){return std::fabs(a-b)<=3.f;};
+    const auto close_enough=[](float a,float b){return std::fabs(a-b)<=3.f;};
     const float x[]={0.f,.2f*w,.6f*w,float(w)};
     const float y[]={0.f,(8.f/15.f)*h,(16.f/15.f)*h};
     for(unsigned row=0;row<2;++row)
         for(unsigned col=0;col<3;++col)
-            if(near(b.l,x[col])&&near(b.r,x[col+1])&&near(b.t,y[row])&&near(b.b,y[row+1]))
+            if(close_enough(b.l,x[col])&&close_enough(b.r,x[col+1])&&close_enough(b.t,y[row])&&close_enough(b.b,y[row+1]))
                 return 1u<<(row*3+col);
     return 0;
 }
