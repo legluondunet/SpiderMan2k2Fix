@@ -586,3 +586,17 @@ Maintainer approved extending the five-second target to illustrated transitions 
 ## Build 119: independent loading screen durations (2026-12-09)
 
 Build 117 failed because the Windows SDK defines the near macro; build 118 renamed the local lambda and CI run 48385258265 passed. No new in-game result for the illustrated extension has been supplied yet. Maintainer requested 5 seconds for tips and 2.5 seconds for Please Wait/illustrated screens, independently configurable under Features. Add LoadingTipsDuration=5000 and LoadingWaitDuration=2500 to the default launcher INI. Explicit loading trial reads both integer millisecond values (0..30000), validates before inserting missing keys, preserves all existing keys, and passes the values through the existing child environment scope. Runtime selects the target when each classified presentation session starts, resetting on classification changes, with 0 disabling that extra hold. The absolute guard now uses the selected duration; previous focus, device and pending-message early exits are unchanged. Log selected configuration and target_ms per hold. Tests cover strict parsing, separate defaults/overrides, zero and long loads, and restarting when a new tip appears. Preserve all accepted visual corrections; ordinary launch remains unchanged. This is still the explicit loading trial, not a fully validated normal-launch integration. Verify both default durations and at least one independently disabled option in game before promoting the mode.
+
+## Build 120: independent loading duration results under Wine (2026-12-09)
+
+Build 119 compiled and its new loading settings tests passed, but the installer regression fixture still expected the old default INI. Build 120 updates that fixture; CI run 48388556807 passed. Maintainer journal 20261209-194403: launch-loading-test, Wine, 1920x1080, configured tips=5000 ms, wait=2500 ms. Runtime SHA256 3ccfe0ffe638dd3d3ed67f8d6bc514e845bf002b7b652d158e747f7a840ee850. All 3160 verified resources passed. Five loading holds report minimum_reached:
+
+| Content | Target ms | Prior presented ms | Added wall time ms | Counted readable ms |
+| --- | ---: | ---: | ---: | ---: |
+| illustrated | 2500 | 708 | 1806 | 2500 |
+| tip | 5000 | 2039 | 2973 | 5000 |
+| illustrated | 2500 | 706 | 1816 | 2500 |
+| tip | 5000 | 2533 | 2491 | 5000 |
+| illustrated | 2500 | 705 | 1807 | 2500 |
+
+The two tip draw observations independently span 2039 and 2533 ms. No early release occurred in these five records. This confirms classification and default duration selection in game, not visual readability or custom INI overrides. All 159 window observations were borderless; no observed focus, geometry or display mode changes. Compass correction also reported active. Full runtime trace and derived image cleanup confirmed. Child exit code 38 (launcher 1) also occurred in build 116; reason remains unknown. Preserve the current defaults and corrections. Remaining checks: user visual confirmation, independent custom/zero INI values, early confirmation and native Windows validation. No new binary required for this evidence update.
