@@ -7,7 +7,7 @@
 #include <string_view>
 
 namespace graphics {
-inline constexpr char default_ini[]="[Graphics]\r\nAspectRatio=auto\r\nFPSLimit=60\r\n\r\n[Debug]\r\nLog=0\r\n";
+inline constexpr char default_ini[]="[Graphics]\r\nAspectRatio=auto\r\nFPSLimit=60\r\n\r\n[Features]\r\nLoadingTipsDuration=5000\r\nLoadingWaitDuration=2500\r\n\r\n[Debug]\r\nLog=0\r\n";
 enum class Aspect { automatic, classic };
 struct Settings {Aspect aspect=Aspect::automatic; unsigned fps=60;};
 

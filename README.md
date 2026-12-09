@@ -49,11 +49,24 @@ All DLLs distributed and managed by SpiderMan2k2Fix are installed directly in `g
 AspectRatio=auto
 FPSLimit=60
 
+[Features]
+LoadingTipsDuration=5000
+LoadingWaitDuration=2500
+
 [Debug]
 Log=0
 ```
 
 Target: fullscreen borderless, desktop aspect for `auto` or centered original `4:3`, with the HUD and menus preserving their proportions. FPSLimit is an integer from 1 to 240 (provisional accepted range). Existing INIs lacking Graphics keys keep these defaults without being rewritten. `--diagnose-graphics` reports the primary display's planned scene and HUD rectangles and target frame period without starting the game. These are configuration and geometry calculations only: actual borderless rendering, camera/HUD corrections and FPS enforcement are not implemented in the game yet. 60 FPS gameplay stability is not validated.
+
+### Loading screen duration (experimental)
+
+The explicit `--launch-loading-test` command uses two independent minimum display durations in `SpiderMan2k2Fix.ini`, section `[Features]`:
+
+- `LoadingTipsDuration=5000`: screens with a recognized gameplay tip.
+- `LoadingWaitDuration=2500`: illustrated loading screens, including Please Wait without a recognized tip.
+
+Both are integer milliseconds from 0 to 30000. Zero disables the corresponding extra hold. Existing INIs receive only missing keys on the explicit loading trial; invalid values are reported rather than silently overwritten. Time already spent displaying the recognized screen counts toward the minimum; there is no extra wait for a long enough load. The final image is held only at the tested native loading boundary, with early Enter/Space continuation and release on focus/device loss or pending messages. F7 and F9 remain available. Ordinary launch is unchanged until the trial is validated; these settings currently apply only to `--launch-loading-test`.
 
 ### Standalone D3D8 presentation probe
 

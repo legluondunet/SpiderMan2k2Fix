@@ -9,6 +9,7 @@
 #include "frontend_typography.h"
 #include "loading_tip_timing.h"
 #include "loading_frame_evidence.h"
+#include "loading_settings.h"
 #include "transition_history.h"
 #include "compass_layout.h"
 #include <bcrypt.h>
@@ -56,6 +57,21 @@ bool loading_trial_enabled() noexcept {
                std::wcscmp(value,L"on")==0;
     }();
     return enabled;
+}
+// Snapshot the validated launcher values once per game session.
+const loading_settings::Settings& loading_durations() noexcept {
+    static const auto durations=[] {
+        loading_settings::Settings result;
+        auto read=[](const wchar_t* name,unsigned& value) {
+            wchar_t buffer[16]{};
+            const DWORD n=GetEnvironmentVariableW(name,buffer,16);
+            if(n&&n<16)loading_settings::parse(std::wstring_view(buffer,n),value);
+        };
+        read(L"SPIDERMAN2K2FIX_LOADING_TIPS_MS",result.tips_ms);
+        read(L"SPIDERMAN2K2FIX_LOADING_WAIT_MS",result.wait_ms);
+        return result;
+    }();
+    return durations;
 }
 struct LoadingFrameState {
     loading_tip_timing::ReadingSession session;
@@ -576,7 +592,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     if(kind==Kind::none){state.clear();return result;}
     // Do not count illustration-only time toward a newly appearing tip.
     if(!state.active||state.kind!=kind||state.device!=d||state.window!=window||now<state.last||now-state.last>250) {
-        state.session.begin();state.active=true;state.device=d;state.window=window;
+        state.session.begin(loading_durations().duration(kind==Kind::tip));state.active=true;state.device=d;state.window=window;
     }
     state.kind=kind;
     state.last=now;
@@ -594,13 +610,14 @@ extern "C" void __cdecl SpiderMan2k2FixLoadingFinal(void* owner) {
     const auto started=GetTickCount64();
     const auto prior=state.session.readable_ms();
     using loading_frame_evidence::Kind;
+    const auto minimum=state.kind==Kind::none?0u:loading_durations().duration(state.kind==Kind::tip);
     const char* reason="no_presented_loading_frame";
     // The verified last native refresh is followed by teardown. Subsequent
     // finalization runs normally; a confirmation only ends our reading hold.
     if(state.active&&state.serial!=previous_serial&&state.device&&
        started>=state.last&&started-state.last<=250) {
-        reason="deadline";
-        for(;;) {
+        reason=minimum==0?"disabled":"deadline";
+        while(minimum!=0) {
             const auto now=GetTickCount64();
             const bool focused=loading_window_focused(state.window);
             try{snapshot.poll(focused,now);}catch(...){}
@@ -610,7 +627,7 @@ extern "C" void __cdecl SpiderMan2k2FixLoadingFinal(void* owner) {
             const auto decision=state.session.sample(now,true,true,true,confirm);
             if(decision==loading_tip_timing::Decision::continue_automatic){reason="minimum_reached";break;}
             if(decision==loading_tip_timing::Decision::continue_confirmed){reason="confirmed";break;}
-            if(now<started||now-started>=5000)break;
+            if(now<started||now-started>=minimum)break;
             // Do not swallow WM_CLOSE/WM_QUIT or dispatch callbacks
             // reentrantly while the game is still in its native loader.
             if(HIWORD(GetQueueStatus(QS_ALLINPUT))!=0){reason="pending_messages";break;}
@@ -622,6 +639,7 @@ extern "C" void __cdecl SpiderMan2k2FixLoadingFinal(void* owner) {
         ++state.reports;
         try {
             log_line("loading_read_hold="+std::string(reason)+
+                " target_ms="+std::to_string(minimum)+
                 " prior_presented_ms="+std::to_string(prior)+
                 " readable_ms="+std::to_string(state.session.readable_ms())+
                 " held_ms="+std::to_string(GetTickCount64()-started)+

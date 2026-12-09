@@ -151,3 +151,8 @@ add_executable(loading_frame_evidence_test tests/loading_frame_evidence_test.cpp
 target_compile_features(loading_frame_evidence_test PRIVATE cxx_std_17)
 target_include_directories(loading_frame_evidence_test PRIVATE src)
 add_test(NAME loading_frame_evidence COMMAND loading_frame_evidence_test)
+
+add_executable(loading_settings_test tests/loading_settings_test.cpp)
+target_compile_features(loading_settings_test PRIVATE cxx_std_17)
+target_include_directories(loading_settings_test PRIVATE src)
+add_test(NAME loading_settings COMMAND loading_settings_test)

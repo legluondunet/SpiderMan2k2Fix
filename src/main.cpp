@@ -42,6 +42,7 @@
 #include "script_observer_patch.h"
 #include "pause_typography_patch.h"
 #include "loading_screen_patch.h"
+#include "loading_settings.h"
 #include "fov_test.h"
 #include "menu_resources.h"
 #include "script_index.h"
@@ -1411,6 +1412,37 @@ static graphics::Settings read_graphics_settings(const fs::path& root) {
     };
     return graphics::parse(read(L"AspectRatio",L"auto"),read(L"FPSLimit",L"60"));
 }
+// Add the two missing keys to existing launcher INIs only in the explicit
+// loading trial. Read and validate both values first; never replace an
+// existing value, section, or other setting.
+static loading_settings::Settings read_loading_settings(const fs::path& root) {
+    const auto ini=root/L"SpiderMan2k2Fix.ini";
+    require(regular_file(ini),"Missing or unsafe launcher configuration");
+    loading_settings::Settings result;
+    struct Entry {const wchar_t* key;unsigned* value;bool missing=false;};
+    Entry entries[]={{L"LoadingTipsDuration",&result.tips_ms},{L"LoadingWaitDuration",&result.wait_ms}};
+    for(auto& entry:entries) {
+        wchar_t value[64]{};
+        auto n=GetPrivateProfileStringW(L"Features",entry.key,L"__missing__",value,64,ini.c_str());
+        // Distinguish an absent key from a user-entered invalid sentinel.
+        if(std::wcscmp(value,L"__missing__")==0) {
+            n=GetPrivateProfileStringW(L"Features",entry.key,L"__absent__",value,64,ini.c_str());
+            if(std::wcscmp(value,L"__absent__")==0){entry.missing=true;continue;}
+        }
+        require_detail(n<63&&loading_settings::parse(std::wstring_view(value,n),*entry.value),
+            std::string("Features.")+(entry.value==&result.tips_ms?"LoadingTipsDuration":"LoadingWaitDuration")+
+            " must be an integer from 0 to 30000 milliseconds");
+    }
+    for(const auto& entry:entries)if(entry.missing) {
+        const auto value=std::to_wstring(*entry.value);
+        require(WritePrivateProfileStringW(L"Features",entry.key,value.c_str(),ini.c_str())!=0,
+                "Cannot add missing loading duration to launcher INI");
+        wchar_t check[64]{};
+        GetPrivateProfileStringW(L"Features",entry.key,L"",check,64,ini.c_str());
+        require(value==check,"Loading duration INI read-back mismatch");
+    }
+    return result;
+}
 static void report_graphics_plan(const graphics::Settings& settings) {
     std::cout<<"graphics_fullscreen_borderless_requested=1\n"
              <<"graphics_aspect_ratio="<<(settings.aspect==graphics::Aspect::automatic?"auto":"4:3")<<"\n"
@@ -2176,7 +2208,7 @@ public:
                     pause_typography_patch::apply(image);
                     if(loading_trial) {
                         loading_screen_patch::apply(image);
-                        std::cout<<"loading_read_trial=1 target_ms=5000 mode=last_presented_frame\n";
+                        std::cout<<"loading_read_trial=1 mode=last_presented_frame\n";
                     }
                     std::cout<<"pause_typography_trial=1\npause_typography_scope=vm_literal_substitution\n";
                 }
@@ -2334,6 +2366,8 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
     }
     if(verify_installation(root,true,true)!=0)return 1;
     auto settings=read_graphics_settings(root);
+    const auto loading=loading_trial?read_loading_settings(root):loading_settings::Settings{};
+    if(loading_trial)std::cout<<"loading_tips_duration_ms="<<loading.tips_ms<<"\nloading_wait_duration_ms="<<loading.wait_ms<<"\n";
     const bool classic=mode==NativeMode::borderless&&policy!=movie_fix::Policy::disabled&&
         (force_classic||settings.aspect==graphics::Aspect::classic);
     if(classic) {
@@ -2395,7 +2429,7 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
     BOOL created=FALSE;
     DWORD create_error=0;
     {
-        std::optional<ChildTraceEnvironment> env,aspect_env,ui_env,typography_env,loading_env;
+        std::optional<ChildTraceEnvironment> env,aspect_env,ui_env,typography_env,loading_env,tip_duration_env,wait_duration_env;
         if(hd) {
             env.emplace(L"SPIDERMAN2K2FIX_MOVIE_TRACE",trace_file.c_str());
             const bool automatic=settings.aspect==graphics::Aspect::automatic;
@@ -2404,6 +2438,10 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
             if(ui_test)ui_env.emplace(L"SPIDERMAN2K2FIX_UI_MODE",original_ui?L"original":L"corrected");
             typography_env.emplace(L"SPIDERMAN2K2FIX_TYPOGRAPHY",typography_trial?L"trial":L"off");
             loading_env.emplace(L"SPIDERMAN2K2FIX_LOADING_TRIAL",loading_trial?L"on":L"off");
+            if(loading_trial) {
+                tip_duration_env.emplace(L"SPIDERMAN2K2FIX_LOADING_TIPS_MS",std::to_wstring(loading.tips_ms).c_str());
+                wait_duration_env.emplace(L"SPIDERMAN2K2FIX_LOADING_WAIT_MS",std::to_wstring(loading.wait_ms).c_str());
+            }
         }
         created=CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,trace_loading?DEBUG_ONLY_THIS_PROCESS:0,nullptr,game.c_str(),&startup,&process);
         if(!created)create_error=GetLastError();
