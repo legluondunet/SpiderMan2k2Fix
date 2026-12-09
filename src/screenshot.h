@@ -42,6 +42,16 @@ inline Bytes encode_png(const unsigned char* pixels,unsigned w,unsigned h) {
     chunk(png,"IHDR",ihdr);chunk(png,"IDAT",compressed);chunk(png,"IEND",{});
     return png;
 }
+inline bool contained(long l,long t,long r,long b,long ml,long mt,long mr,long mb) noexcept {
+    return l<r&&t<b&&l>=ml&&t>=mt&&r<=mr&&b<=mb;
+}
+inline bool all_black(const unsigned char* pixels,unsigned w,unsigned h) noexcept {
+    if(!pixels||!w||!h||w>8192||h>8192||std::uint64_t(w)*h>16777216)return true;
+    const auto count=std::size_t(w)*h*4;
+    for(std::size_t i=0;i<count;i+=4)
+        if(pixels[i]||pixels[i+1]||pixels[i+2])return false;
+    return true;
+}
 class Key {
     bool armed=false;
 public:

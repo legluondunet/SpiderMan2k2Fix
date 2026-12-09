@@ -30,5 +30,13 @@ int main() {
         p+=12+bytes;
     }
     try{encode_png(pixels.data(),0,2);return 9;}catch(const std::invalid_argument&){}
+    if(!contained(0,0,1920,1200,0,0,1920,1200)||
+       !contained(-1920,0,0,1080,-1920,0,0,1080)||
+       contained(-1,0,1919,1200,0,0,1920,1200)||
+       contained(0,0,0,1200,0,0,1920,1200))return 10;
+    std::array<unsigned char,8> black{0,0,0,255,0,0,0,255};
+    if(!all_black(black.data(),2,1)||all_black(pixels.data(),2,2))return 11;
+    black[6]=1;
+    if(all_black(black.data(),2,1))return 12;
     return 0;
 }

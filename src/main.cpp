@@ -1911,25 +1911,48 @@ public:
                  <<"\nclassic_game_topmost_errors="<<errors<<"\n";
     }
 };
-// Capture the focused game's client DC, never the desktop or other apps.
-// The launcher already owns the window observation loop. No runtime patch,
-// clipboard, hotkey registration or focus change is required.
+// Capture only the visible client rectangle of the focused game.
+// Use screen coordinates in a temporary per-monitor DPI context instead
+// of the legacy window DC (which can be scaled or black under Direct3D).
+// No focus change, clipboard, or capture of pixels outside that rectangle.
 static void capture_game_png(HWND hwnd,DWORD pid,const fs::path& root) noexcept {
     try {
         DWORD owner=0;GetWindowThreadProcessId(hwnd,&owner);
         if(owner!=pid||GetForegroundWindow()!=hwnd||IsIconic(hwnd))return;
+        // Optional entry points keep the launcher compatible with Wine
+        // versions that do not implement per-monitor DPI awareness.
+        using SetDpi=HANDLE (WINAPI*)(HANDLE);
+        using GetDpi=UINT (WINAPI*)(HWND);
+        const auto user=GetModuleHandleW(L"user32.dll");
+        const auto set_dpi=reinterpret_cast<SetDpi>(GetProcAddress(user,"SetThreadDpiAwarenessContext"));
+        const auto get_dpi=reinterpret_cast<GetDpi>(GetProcAddress(user,"GetDpiForWindow"));
+        struct DpiScope {
+            SetDpi set;HANDLE previous=nullptr;
+            explicit DpiScope(SetDpi f):set(f) {
+                if(set) {previous=set(reinterpret_cast<HANDLE>(static_cast<INT_PTR>(-4)));
+                    if(!previous)previous=set(reinterpret_cast<HANDLE>(static_cast<INT_PTR>(-3)));}
+            }
+            ~DpiScope(){if(previous)set(previous);}
+        } dpi_scope(set_dpi);
+        const UINT dpi=get_dpi?get_dpi(hwnd):0;
         RECT rect{};
         if(!GetClientRect(hwnd,&rect))throw std::runtime_error("client_rect");
-        const auto w=rect.right-rect.left,h=rect.bottom-rect.top;
+        POINT tl{rect.left,rect.top},br{rect.right,rect.bottom};
+        if(!ClientToScreen(hwnd,&tl)||!ClientToScreen(hwnd,&br))throw std::runtime_error("client_to_screen");
+        const auto w=br.x-tl.x,h=br.y-tl.y;
+        MONITORINFO mi{};mi.cbSize=sizeof(mi);
+        if(!GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONULL),&mi)||
+           !screenshot::contained(tl.x,tl.y,br.x,br.y,mi.rcMonitor.left,mi.rcMonitor.top,mi.rcMonitor.right,mi.rcMonitor.bottom))
+            throw std::runtime_error("client_not_on_one_monitor");
         if(w<=0||h<=0||w>8192||h>8192||std::uint64_t(w)*h>16777216)
             throw std::runtime_error("client_size");
         struct Capture {
             HWND hwnd; HDC source=nullptr,mem=nullptr; HBITMAP bitmap=nullptr; HGDIOBJ old=nullptr;
             ~Capture(){if(mem&&old&&old!=HGDI_ERROR)SelectObject(mem,old);
                 if(bitmap)DeleteObject(bitmap);if(mem)DeleteDC(mem);if(source)ReleaseDC(hwnd,source);}
-        } g{hwnd};
-        g.source=GetDC(hwnd);
-        if(!g.source)throw std::runtime_error("window_dc");
+        } g{nullptr};
+        g.source=GetDC(nullptr);
+        if(!g.source)throw std::runtime_error("screen_dc");
         g.mem=CreateCompatibleDC(g.source);
         if(!g.mem)throw std::runtime_error("memory_dc");
         BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
@@ -1940,9 +1963,16 @@ static void capture_game_png(HWND hwnd,DWORD pid,const fs::path& root) noexcept 
         if(!g.bitmap||!bits)throw std::runtime_error("dib");
         g.old=SelectObject(g.mem,g.bitmap);
         if(!g.old||g.old==HGDI_ERROR)throw std::runtime_error("select_bitmap");
-        if(!BitBlt(g.mem,0,0,w,h,g.source,0,0,SRCCOPY)||!GdiFlush())
-            throw std::runtime_error("bitblt");
         if(GetForegroundWindow()!=hwnd||IsIconic(hwnd))return;
+        if(!BitBlt(g.mem,0,0,w,h,g.source,tl.x,tl.y,SRCCOPY)||!GdiFlush())
+            throw std::runtime_error("bitblt");
+        RECT check{};POINT check_tl{},check_br{};
+        if(GetForegroundWindow()!=hwnd||IsIconic(hwnd)||!GetClientRect(hwnd,&check))return;
+        check_tl={check.left,check.top};check_br={check.right,check.bottom};
+        if(!ClientToScreen(hwnd,&check_tl)||!ClientToScreen(hwnd,&check_br)||
+           check_tl.x!=tl.x||check_tl.y!=tl.y||check_br.x!=br.x||check_br.y!=br.y)return;
+        if(screenshot::all_black(static_cast<const unsigned char*>(bits),unsigned(w),unsigned(h)))
+            throw std::runtime_error("black_frame");
         auto png=screenshot::encode_png(static_cast<const unsigned char*>(bits),unsigned(w),unsigned(h));
         const auto dir=root/L"screenshots";
         if(!CreateDirectoryW(dir.c_str(),nullptr)&&GetLastError()!=ERROR_ALREADY_EXISTS)
@@ -1967,7 +1997,8 @@ static void capture_game_png(HWND hwnd,DWORD pid,const fs::path& root) noexcept 
             CloseHandle(out);
             if(!ok){DeleteFileW(path.c_str());throw std::runtime_error("write_png");}
             std::cout<<"screenshot=saved file=screenshots/"<<path.filename().u8string()
-                     <<" size="<<w<<"x"<<h<<" source=game_client_dc\n"<<std::flush;
+                     <<" size="<<w<<"x"<<h<<" source=visible_game_client"
+                     <<" dpi="<<dpi<<" per_monitor_context="<<(dpi_scope.previous!=nullptr)<<"\n"<<std::flush;
             return;
         }
         throw std::runtime_error("filename_collision");
@@ -2217,7 +2248,7 @@ static void merge_movie_trace(const fs::path& path) {
         if(!regular_file(path)){std::cout<<"movie_runtime_trace=unavailable\n";return;}
         std::ifstream in(path,std::ios::binary);
         if(!in){std::cout<<"movie_runtime_trace=unavailable\n";return;}
-        constexpr size_t limit=256*1024;
+        constexpr size_t limit=2*1024*1024; // bounded runtime trace, including all F7 capture quotas
         std::string bytes(limit,'\0');
         in.read(bytes.data(),static_cast<std::streamsize>(bytes.size()));
         bytes.resize(static_cast<size_t>(in.gcount()));
