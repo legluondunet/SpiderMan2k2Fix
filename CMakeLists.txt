@@ -131,3 +131,8 @@ add_executable(loading_tip_timing_test tests/loading_tip_timing_test.cpp)
 target_compile_features(loading_tip_timing_test PRIVATE cxx_std_17)
 target_include_directories(loading_tip_timing_test PRIVATE src)
 add_test(NAME loading_tip_timing COMMAND loading_tip_timing_test)
+
+add_executable(compass_layout_test tests/compass_layout_test.cpp)
+target_compile_features(compass_layout_test PRIVATE cxx_std_17)
+target_include_directories(compass_layout_test PRIVATE src)
+add_test(NAME compass_layout COMMAND compass_layout_test)

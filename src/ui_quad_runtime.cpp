@@ -8,6 +8,7 @@
 #include "pause_typography.h"
 #include "frontend_typography.h"
 #include "loading_tip_timing.h"
+#include "compass_layout.h"
 #include <bcrypt.h>
 #include <vector>
 #include <cstring>
@@ -445,6 +446,39 @@ extern "C" void __cdecl SpiderMan2k2FixWidgetTransform(const void* widget,const 
         std::memcpy(copy.data()+0x3c,&ox,4);std::memcpy(copy.data()+0x40,&oy,4);
     }
     original(mapped?static_cast<const void*>(copy.data()):widget,rotation,output);
+    // Verified US 1.3 compass constructor creates a child entity widget
+    // named interface-compass_shell. Require its exact parent relationship,
+    // both native types and the observed HUD anchor before the trial.
+    // Read only the small object fields identified in the constructors.
+    bool compass_owned=false,compass_narrowed=false;
+    if(mapped&&combat_geometry_enabled()&&!frontend_geometry_enabled()&&
+       ui_quad::combat_layout_size(widget_width,widget_height)&&
+       std::fabs(x-.794375f)<.0002f&&std::fabs(y-.845f)<.0002f) {
+        const auto read_word=[](std::uintptr_t address,std::uint32_t& word) noexcept {
+            SIZE_T got=0;
+            return address&&ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(address),
+                &word,sizeof(word),&got)&&got==sizeof(word);
+        };
+        std::uint32_t type=0,parent=0,parent_type=0,child=0;
+        const auto address=reinterpret_cast<std::uintptr_t>(widget);
+        compass_owned=read_word(address,type)&&type==image+0x4a4740u&&
+            read_word(address+0x10,parent)&&parent&&
+            read_word(parent,parent_type)&&parent_type==image+0x4a08d8u&&
+            read_word(std::uintptr_t(parent)+0x160,child)&&child==address;
+        if(compass_owned) {
+            compass_layout::Matrix matrix{};
+            std::memcpy(matrix.data(),output,sizeof(matrix));
+            const auto canvas=graphics::fit_4_3(widget_width,widget_height);
+            compass_narrowed=compass_layout::narrow_horizontal(matrix,widget_width,canvas.w);
+            if(compass_narrowed)std::memcpy(output,matrix.data(),sizeof(matrix));
+        }
+        static bool reported=false;
+        if(!reported&&compass_owned) {
+            reported=true;
+            log_line("compass_layout=identified narrowed="+std::to_string(compass_narrowed)+
+                " viewport="+std::to_string(widget_width)+"x"+std::to_string(widget_height)+"\n",true);
+        }
+    }
     // Independent F7 observations of the already verified widget inputs.
     // No new reads outside the four fields used by the existing transform,
     // no matrix-layout assumption and no change to rendering.
@@ -464,7 +498,8 @@ extern "C" void __cdecl SpiderMan2k2FixWidgetTransform(const void* widget,const 
                     <<" viewport="<<widget_width<<"x"<<widget_height
                     <<" anchor="<<x<<","<<y<<" mapped_anchor="<<(mapped?ox:x)<<","<<(mapped?oy:y)
                     <<" widget_raw_words=0x"<<std::hex<<raw0<<",0x"<<raw1<<std::dec
-                    <<" frontend="<<frontend_geometry_enabled()<<" gameplay="<<combat_geometry_enabled()<<"\n";
+                    <<" frontend="<<frontend_geometry_enabled()<<" gameplay="<<combat_geometry_enabled()
+                    <<" compass_owned="<<compass_owned<<" compass_narrowed="<<compass_narrowed<<"\n";
                 log_line(line.str(),true);
             }
         }catch(...) {}
