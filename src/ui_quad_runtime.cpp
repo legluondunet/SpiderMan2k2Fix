@@ -12,6 +12,7 @@
 #include "loading_settings.h"
 #include "transition_history.h"
 #include "compass_layout.h"
+#include "video_mode_observation.h"
 #include <bcrypt.h>
 #include <vector>
 #include <cstring>
@@ -211,6 +212,43 @@ void ensure_focus_observer(void* d,ULONGLONG now) noexcept {
         log_line(line.str(),false,true);
     }catch(...) {}
 }
+// Read the actual swap-chain backbuffer on the existing game rendering
+// thread, using the same D3D8 API as the standalone presentation probe.
+// No device state, render target, INI or menu value is modified.
+void observe_video_mode(void* d,ULONGLONG now,unsigned marker,const Viewport& viewport) noexcept {
+    static thread_local video_mode_observation::Observer observer;
+    if(!observer.due(now,marker))return;
+    using GetBackBuffer=HRESULT (WINAPI*)(void*,UINT,UINT,void**);
+    using GetDesc=HRESULT (WINAPI*)(void*,video_mode_observation::Surface*);
+    video_mode_observation::Sample sample{};
+    sample.viewport_w=viewport.width;sample.viewport_h=viewport.height;
+    void* surface=nullptr;
+    const auto hr=method<GetBackBuffer>(d,16)(d,0,0,&surface);
+    sample.query_result=static_cast<std::uint32_t>(hr);
+    if(SUCCEEDED(hr)&&surface) {
+        const auto desc_hr=method<GetDesc>(surface,8)(surface,&sample.surface);
+        sample.description_result=static_cast<std::uint32_t>(desc_hr);
+        sample.available=SUCCEEDED(desc_hr)&&sample.surface.width&&sample.surface.height;
+    }
+    if(surface)method<ReleaseTexture>(surface,2)(surface);
+    if(!sample.available)sample.surface={};
+    if(!observer.record(now,marker,sample))return;
+    try {
+        std::ostringstream line;
+        line<<"video_mode_observation="<<(sample.available?"available":"unavailable")
+            <<" tick_ms="<<now<<" manual_capture="<<marker
+            <<" source=d3d8_backbuffer"
+            <<" get_backbuffer_hr=0x"<<std::hex<<sample.query_result
+            <<" get_desc_hr=0x"<<sample.description_result<<std::dec
+            <<" viewport="<<sample.viewport_w<<"x"<<sample.viewport_h;
+        if(sample.available)line<<" backbuffer="<<sample.surface.width<<"x"<<sample.surface.height
+            <<" format="<<sample.surface.format
+            <<" storage_bits="<<video_mode_observation::storage_bits(sample.surface.format)
+            <<" multisample="<<sample.surface.multisample;
+        line<<"\n";
+        log_line(line.str(),true);
+    }catch(...) {}
+}
 // Only the explicit loading trial collects this rolling history. Keep
 // bounded metadata in RAM and write it only after the user presses F7.
 struct TransitionTrace {
@@ -394,6 +432,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
            SUCCEEDED(method<GetView>(d,41)(d,&v))&&v.x==0&&v.y==0&&
            v.width<=2048&&v.height<=2048) {
             widget_width=int(v.width);widget_height=int(v.height);
+            if(focused&&frontend_geometry_enabled())observe_video_mode(d,now,snapshot.manual_count,v);
             ui_quad::Quad in{};
             std::memcpy(in.data(),vertices,sizeof(in));
             ui_quad::Bounds bounds{};
