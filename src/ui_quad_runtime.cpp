@@ -7,6 +7,7 @@
 #include "script_observation.h"
 #include "pause_typography.h"
 #include "frontend_typography.h"
+#include "loading_tip_timing.h"
 #include <bcrypt.h>
 #include <vector>
 #include <cstring>
@@ -43,6 +44,8 @@ bool typography_enabled() noexcept;
 bool combat_contrast_enabled() noexcept;
 thread_local bool combat_panel_seen=false;
 thread_local bool pause_confirmation_seen=false;
+thread_local loading_tip_timing::Tracker loading_tip_tracker;
+thread_local unsigned loading_tip_reports=0;
 thread_local unsigned combat_geometry_samples=0;
 void log_line(const std::string& line,bool capture=false,bool focus=false,bool script=false) noexcept {
     static unsigned regular_lines=0,capture_lines=0,focus_lines=0,script_lines=0;
@@ -277,6 +280,20 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             auto frontend_detail=ui_quad::FrontendDetailText::none;
             const bool loading_text=valid&&mapped&&typography_enabled()&&
                 ui_quad::enlarge_loading_text(in,corrected,bounds,int(v.width),int(v.height));
+            // The existing loading hint glyph predicate supplies a passive
+            // signal. Never delay a draw, alter loading state or assume that
+            // elapsed draw time is the same as actual readable display time.
+            const bool tip_draw=loading_text&&ui_quad::combat_depth(in,.0000499148f,499167.f);
+            if(typography_enabled()&&loading_tip_reports<16) {
+                const auto timing=loading_tip_tracker.sample(now,focused,tip_draw);
+                if(timing.ended) {
+                    ++loading_tip_reports;
+                    log_line("loading_tip_observation=ended first_tick_ms="+std::to_string(timing.first)+
+                        " last_tick_ms="+std::to_string(timing.last)+
+                        " observed_span_ms="+std::to_string(timing.last-timing.first)+
+                        " gap_threshold_ms=250\n",true);
+                }
+            }
             const bool startup_notice_text=valid&&mapped&&typography_enabled()&&
                 !frontend_geometry_enabled()&&ui_quad::enlarge_startup_notice_text(in,corrected,bounds,int(v.width),int(v.height));
             if(valid&&enabled&&frontend_geometry_enabled())
@@ -433,18 +450,20 @@ extern "C" void __cdecl SpiderMan2k2FixWidgetTransform(const void* widget,const 
     // no matrix-layout assumption and no change to rendering.
     if(snapshot.active(GetTickCount64())&&std::isfinite(x)&&std::isfinite(y)) {
         try {
-            float depth0=0,depth1=0;
-            std::memcpy(&depth0,copy.data()+0x158,4);
-            std::memcpy(&depth1,copy.data()+0x15c,4);
+            // The previous float interpretation produced denormals
+            // corresponding to raw words 2 and 5. Their meaning is unknown.
+            std::uint32_t raw0=0,raw1=0;
+            std::memcpy(&raw0,copy.data()+0x158,4);
+            std::memcpy(&raw1,copy.data()+0x15c,4);
             const int token=snapshot.widget_tokens.token(reinterpret_cast<std::uintptr_t>(widget));
             const ui_quad::CaptureKey key{token,ui_quad::uv_bin(x),ui_quad::uv_bin(y),
-                ui_quad::uv_bin(depth0),ui_quad::uv_bin(depth1),mapped?1:0};
+                int(raw0&0xffffu),int(raw1&0xffffu),mapped?1:0,int((raw0>>16)^(raw1>>16))};
             if(token>0&&snapshot.widget_samples.insert(key)) {
                 std::ostringstream line;
                 line<<"hud_capture=widget id="<<snapshot.number<<" token="<<token
                     <<" viewport="<<widget_width<<"x"<<widget_height
                     <<" anchor="<<x<<","<<y<<" mapped_anchor="<<(mapped?ox:x)<<","<<(mapped?oy:y)
-                    <<" depth_inputs="<<depth0<<","<<depth1
+                    <<" widget_raw_words=0x"<<std::hex<<raw0<<",0x"<<raw1<<std::dec
                     <<" frontend="<<frontend_geometry_enabled()<<" gameplay="<<combat_geometry_enabled()<<"\n";
                 log_line(line.str(),true);
             }

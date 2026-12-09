@@ -126,3 +126,8 @@ add_executable(frontend_typography_test tests/frontend_typography_test.cpp)
 target_compile_features(frontend_typography_test PRIVATE cxx_std_17)
 target_include_directories(frontend_typography_test PRIVATE src)
 add_test(NAME frontend_typography COMMAND frontend_typography_test)
+
+add_executable(loading_tip_timing_test tests/loading_tip_timing_test.cpp)
+target_compile_features(loading_tip_timing_test PRIVATE cxx_std_17)
+target_include_directories(loading_tip_timing_test PRIVATE src)
+add_test(NAME loading_tip_timing COMMAND loading_tip_timing_test)
