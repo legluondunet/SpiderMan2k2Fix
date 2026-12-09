@@ -653,6 +653,30 @@ inline bool enlarge_pause_confirmation_text(const Quad& in,Quad& out,const Bound
     scale_text_run(in,out,b,w,h,.5f*w,scale);
     return true;
 }
+// Build 108 F7 modal controls: same atlas as the message, but a separate
+// foreground layer and two lower rows. Retain the native focus pulse.
+inline bool enlarge_pause_confirmation_buttons(const Quad& in,Quad& out,const Bounds& b,int w,int h) {
+    if(!combat_layout_size(w,h)||!combat_depth(in,.0000816667f,81666.8f))return false;
+    const float gh=b.b-b.t,gw=b.r-b.l,cy=(b.t+b.b)*.5f/h;
+    if(gh<.022f*h||gh>.040f*h||gw<=0||gw>.035f*h||
+       b.l<.5f*w-.08f*h||b.r>.5f*w+.08f*h)return false;
+    if(!((cy>=.535f&&cy<=.544f)||(cy>=.571f&&cy<=.580f)))return false;
+    float ul=in[0].u,ur=ul,vt=in[0].v,vb=vt;
+    for(const auto& v:in) {
+        if(v.diffuse!=0xffafafafu||!std::isfinite(v.u)||!std::isfinite(v.v)||
+           v.u<0||v.u>1||v.v<0||v.v>1)return false;
+        ul=(std::min)(ul,v.u);ur=(std::max)(ur,v.u);
+        vt=(std::min)(vt,v.v);vb=(std::max)(vb,v.v);
+    }
+    const float du=ur-ul,dv=vb-vt;
+    if(du<.009f||du>.10f||std::fabs(dv-.060546875f)>.0005f)return false;
+    const float ratio=(gw/gh)/(du/dv);
+    if(!std::isfinite(ratio)||ratio<.90f||ratio>1.15f)return false;
+    // A modest common scale avoids changing the selected/unselected
+    // animation ratio; both rows keep their native vertical centers.
+    scale_text_run(in,out,b,w,h,.5f*w,1.08f);
+    return true;
+}
 inline bool pause_confirmation_atlas(const Quad& in,const Bounds& b,int w,int h) {
     if(!combat_layout_size(w,h)||b.l<.5f*w-.255f*h||b.r>.5f*w+.255f*h||
        b.t<.385f*h||b.b>.615f*h)return false;

@@ -620,5 +620,32 @@ int main() {
        pause_confirmation_lower_atlas(lower_glyph,bb,1920,1200))return 154;
     for(auto& v:lower_glyph){v.y+=130;v.z=.000498333f;}
     if(!bounds(lower_glyph,bb)||pause_confirmation_lower_atlas(lower_glyph,bb,1920,1200))return 155;
+    // Build 108 measured unselected OK and animated selected Cancel.
+    auto button_ok=make_build99_quad(944.04f,635.711f,963.36f,662.591f,.0000816667f,81666.8f,
+        .79296875f,.07421875f,.8359375f,.134765625f);
+    auto button_cancel=make_build99_quad(890.108f,666.881f,918.887f,710.735f,.0000816667f,81666.8f,
+        .267578125f,.07421875f,.306640625f,.134765625f);
+    for(auto* q:{&button_ok,&button_cancel})for(auto& v:*q)v.diffuse=0xffafafafu;
+    for(auto* q:{&button_ok,&button_cancel}) {
+        if(!bounds(*q,bb)||!map(*q,out,1920,1200)||
+           !enlarge_pause_confirmation_buttons(*q,out,bb,1920,1200)||!bounds(out,after)||
+           std::fabs(after.r-after.l-(bb.r-bb.l)*1.08f)>.02f||
+           std::fabs(after.b-after.t-(bb.b-bb.t)*1.08f)>.02f||
+           std::fabs(after.t+after.b-bb.t-bb.b)>.02f||
+           out[0].diffuse!=0xffafafafu)return 156;
+    }
+    auto button_wide=button_cancel;
+    for(auto& v:button_wide){v.y*=.9f;v.x=960.f+(v.x-960.f)*.9f;}
+    if(!bounds(button_wide,bb)||!map(button_wide,out,1920,1080)||
+       !enlarge_pause_confirmation_buttons(button_wide,out,bb,1920,1080)||
+       !bounds(out,after)||after.b>=.6120667f*1080)return 157;
+    if(!bounds(button_ok,bb)||enlarge_pause_confirmation_buttons(button_ok,out,bb,1600,1200))return 158;
+    if(!bounds(modal_text,bb)||enlarge_pause_confirmation_buttons(modal_text,out,bb,1920,1200))return 159;
+    auto wrong_button=button_ok;
+    for(auto& v:wrong_button)v.y-=60;
+    if(!bounds(wrong_button,bb)||enlarge_pause_confirmation_buttons(wrong_button,out,bb,1920,1200))return 160;
+    wrong_button=button_ok;
+    for(auto& v:wrong_button)v.diffuse=0xffffffffu;
+    if(!bounds(wrong_button,bb)||enlarge_pause_confirmation_buttons(wrong_button,out,bb,1920,1200))return 161;
     return 0;
 }

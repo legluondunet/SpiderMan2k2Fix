@@ -309,6 +309,8 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             }else pause_confirmation_seen=false;
             const bool pause_confirmation_text=valid&&mapped&&pause_confirmation_seen&&
                 ui_quad::enlarge_pause_confirmation_text(in,corrected,bounds,int(v.width),int(v.height));
+            const bool pause_confirmation_buttons=valid&&mapped&&pause_confirmation_seen&&
+                ui_quad::enlarge_pause_confirmation_buttons(in,corrected,bounds,int(v.width),int(v.height));
             bool combat_width_restored=false,combat_spacing_applied=false,combat_brightened=false;
             if(valid&&enabled&&combat_geometry_enabled()) {
                 if(ui_quad::combat_pause_backdrop(in,bounds,int(v.width),int(v.height)))
@@ -374,6 +376,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     <<" diffuse=0x"<<std::hex<<in[0].diffuse<<std::dec
                     <<" frontend_width="<<(frontend_width==ui_quad::FrontendWidth::glyph?"glyph":frontend_width==ui_quad::FrontendWidth::frame?"frame":"none")
                     <<" frontend_menu_text="<<(frontend_menu_text==ui_quad::FrontendMenuText::title?"title":frontend_menu_text==ui_quad::FrontendMenuText::entry?"entry":"none")
+                    <<" pause_confirmation_buttons="<<pause_confirmation_buttons
                     <<" pause_confirmation_text="<<pause_confirmation_text
                     <<" pause_confirmation_border="<<pause_confirmation_border
                     <<" loading_text="<<loading_text
