@@ -336,7 +336,7 @@ if sys.platform=='win32':
             shutil.rmtree(existing)
         local_run('--research-extract',b,a,dest,digest,'--portable')
         assert (dest/'SpiderMan.exe').read_bytes()==fixture
-        assert ini.read_text()=='[Graphics]\nAspectRatio=auto\nFPSLimit=60\n\n[Debug]\nLog=0\n'
+        assert ini.read_text()=='[Graphics]\nAspectRatio=auto\nFPSLimit=60\n\n[Features]\nLoadingTipsDuration=5000\nLoadingWaitDuration=2500\n\n[Debug]\nLog=0\n'
         receipt=(state/'installation.tsv').read_text()
         assert 'files=7\n' in receipt and 'SpiderMan.exe\t7\t'+digest in receipt
         assert (docs/'installation.txt').is_file()
