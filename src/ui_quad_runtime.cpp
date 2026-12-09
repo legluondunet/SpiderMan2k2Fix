@@ -8,6 +8,7 @@
 #include "pause_typography.h"
 #include "frontend_typography.h"
 #include "loading_tip_timing.h"
+#include "loading_frame_evidence.h"
 #include "transition_history.h"
 #include "compass_layout.h"
 #include <bcrypt.h>
@@ -62,16 +63,18 @@ struct LoadingFrameState {
     void* submitted_device=nullptr;
     HWND window=nullptr;
     ULONGLONG last=0,submitted=0;
-    unsigned glyphs=0,serial=0,reports=0;
+    loading_frame_evidence::Evidence evidence;
+    loading_frame_evidence::Kind kind=loading_frame_evidence::Kind::none;
+    unsigned serial=0,reports=0;
     bool active=false;
     void clear() noexcept {
         session.cancel();device=nullptr;window=nullptr;active=false;
-        submitted_device=nullptr;glyphs=0;submitted=0;last=0;
+        submitted_device=nullptr;evidence.reset();kind=loading_frame_evidence::Kind::none;submitted=0;last=0;
     }
-    void glyph(void* d,ULONGLONG now) noexcept {
-        if(submitted_device!=d||now<submitted||now-submitted>250)glyphs=0;
+    void submit(void* d,ULONGLONG now,bool tip,bool wait,unsigned tile) noexcept {
+        if(submitted_device!=d||now<submitted||now-submitted>250)evidence.reset();
         submitted_device=d;submitted=now;
-        if(glyphs<100)++glyphs;
+        evidence.add(tip,wait,tile);
     }
 };
 thread_local LoadingFrameState loading_frame;
@@ -353,7 +356,8 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
         return draw(d,primitive,count,vertices,stride);
     }
     const void* chosen=vertices;
-    bool submitted_loading_tip=false;
+    bool submitted_loading_tip=false,submitted_loading_wait=false;
+    unsigned submitted_loading_tile=0;
     ui_quad::Quad corrected{};
     try {
         const bool enabled=ui_enabled();
@@ -390,6 +394,10 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             // elapsed draw time is the same as actual readable display time.
             const bool tip_draw=loading_text&&ui_quad::combat_depth(in,.0000499148f,499167.f);
             submitted_loading_tip=tip_draw&&loading_trial_enabled();
+            if(valid&&loading_trial_enabled()) {
+                submitted_loading_wait=loading_text&&!tip_draw;
+                submitted_loading_tile=loading_frame_evidence::tile(in,bounds,int(v.width),int(v.height));
+            }
             if(valid&&focused&&loading_trial_enabled())transition_trace.quad(now,in,bounds,int(v.width),int(v.height),loading_text,tip_draw);
             if(typography_enabled()&&loading_tip_reports<16) {
                 const auto timing=loading_tip_tracker.sample(now,focused,tip_draw);
@@ -528,9 +536,10 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 log_line(line.str());first=false;++samples;
             }
         }
-    }catch(...) {chosen=vertices;submitted_loading_tip=false;}
+    }catch(...) {chosen=vertices;submitted_loading_tip=false;submitted_loading_wait=false;submitted_loading_tile=0;}
     const auto result=draw(d,primitive,count,chosen,stride);
-    if(submitted_loading_tip&&SUCCEEDED(result))loading_frame.glyph(d,GetTickCount64());
+    if((submitted_loading_tip||submitted_loading_wait||submitted_loading_tile)&&SUCCEEDED(result))
+        loading_frame.submit(d,GetTickCount64(),submitted_loading_tip,submitted_loading_wait,submitted_loading_tile);
     return result;
 }
 
@@ -555,17 +564,21 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     ++state.serial;
     const auto now=GetTickCount64();
     const auto window=observed_focus_window;
-    const bool tip=result==S_OK&&state.glyphs>=4&&state.submitted_device==d&&
-        now>=state.submitted&&now-state.submitted<=250&&
-        (!override_window||override_window==window)&&loading_window_focused(window);
+    using loading_frame_evidence::Kind;
     const bool focused=loading_window_focused(window);
+    const bool valid=result==S_OK&&state.submitted_device==d&&
+        now>=state.submitted&&now-state.submitted<=250&&
+        (!override_window||override_window==window)&&focused;
+    const auto kind=valid?state.evidence.kind():Kind::none;
     try{snapshot.poll(focused,now);}catch(...){}
-    if(focused)transition_trace.present(now,result==S_OK,tip);
-    state.glyphs=0;state.submitted_device=nullptr;
-    if(!tip){state.clear();return result;}
-    if(!state.active||state.device!=d||state.window!=window||now<state.last||now-state.last>250) {
+    if(focused)transition_trace.present(now,result==S_OK,kind==Kind::tip);
+    state.evidence.reset();state.submitted_device=nullptr;
+    if(kind==Kind::none){state.clear();return result;}
+    // Do not count illustration-only time toward a newly appearing tip.
+    if(!state.active||state.kind!=kind||state.device!=d||state.window!=window||now<state.last||now-state.last>250) {
         state.session.begin();state.active=true;state.device=d;state.window=window;
     }
+    state.kind=kind;
     state.last=now;
     state.session.sample(now,true,true,false,false);
     return result;
@@ -580,7 +593,8 @@ extern "C" void __cdecl SpiderMan2k2FixLoadingFinal(void* owner) {
     if(!loading_trial_enabled())return;
     const auto started=GetTickCount64();
     const auto prior=state.session.readable_ms();
-    const char* reason="no_presented_tip";
+    using loading_frame_evidence::Kind;
+    const char* reason="no_presented_loading_frame";
     // The verified last native refresh is followed by teardown. Subsequent
     // finalization runs normally; a confirmation only ends our reading hold.
     if(state.active&&state.serial!=previous_serial&&state.device&&
@@ -611,7 +625,8 @@ extern "C" void __cdecl SpiderMan2k2FixLoadingFinal(void* owner) {
                 " prior_presented_ms="+std::to_string(prior)+
                 " readable_ms="+std::to_string(state.session.readable_ms())+
                 " held_ms="+std::to_string(GetTickCount64()-started)+
-                " mode=last_presented_frame tick_ms="+std::to_string(GetTickCount64())+"\n",true);
+                " mode=last_presented_frame content="+(state.kind==Kind::tip?"tip":state.kind==Kind::illustrated?"illustrated":"none")+
+                " tick_ms="+std::to_string(GetTickCount64())+"\n",true);
         }catch(...) {}
     }
     state.clear();

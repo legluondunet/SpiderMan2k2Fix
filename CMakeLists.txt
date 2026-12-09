@@ -146,3 +146,8 @@ add_executable(transition_history_test tests/transition_history_test.cpp)
 target_compile_features(transition_history_test PRIVATE cxx_std_17)
 target_include_directories(transition_history_test PRIVATE src)
 add_test(NAME transition_history COMMAND transition_history_test)
+
+add_executable(loading_frame_evidence_test tests/loading_frame_evidence_test.cpp)
+target_compile_features(loading_frame_evidence_test PRIVATE cxx_std_17)
+target_include_directories(loading_frame_evidence_test PRIVATE src)
+add_test(NAME loading_frame_evidence COMMAND loading_frame_evidence_test)
