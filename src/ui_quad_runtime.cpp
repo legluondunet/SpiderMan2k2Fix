@@ -8,6 +8,7 @@
 #include "pause_typography.h"
 #include "frontend_typography.h"
 #include "loading_tip_timing.h"
+#include "transition_history.h"
 #include "compass_layout.h"
 #include <bcrypt.h>
 #include <vector>
@@ -75,10 +76,10 @@ struct LoadingFrameState {
 };
 thread_local LoadingFrameState loading_frame;
 thread_local unsigned combat_geometry_samples=0;
-void log_line(const std::string& line,bool capture=false,bool focus=false,bool script=false) noexcept {
-    static unsigned regular_lines=0,capture_lines=0,focus_lines=0,script_lines=0;
-    auto& lines=script?script_lines:focus?focus_lines:capture?capture_lines:regular_lines;
-    if(lines>=(script?160u:focus?256u:capture?2048u:128u))return;
+void log_line(const std::string& line,bool capture=false,bool focus=false,bool script=false,bool history=false) noexcept {
+    static unsigned regular_lines=0,capture_lines=0,focus_lines=0,script_lines=0,history_lines=0;
+    auto& lines=history?history_lines:script?script_lines:focus?focus_lines:capture?capture_lines:regular_lines;
+    if(lines>=(history?640u:script?160u:focus?256u:capture?2048u:128u))return;
     try {
         constexpr wchar_t key[]=L"SPIDERMAN2K2FIX_MOVIE_TRACE";
         const DWORD length=GetEnvironmentVariableW(key,nullptr,0);
@@ -191,6 +192,79 @@ void ensure_focus_observer(void* d,ULONGLONG now) noexcept {
         log_line(line.str(),false,true);
     }catch(...) {}
 }
+// Only the explicit loading trial collects this rolling history. Keep
+// bounded metadata in RAM and write it only after the user presses F7.
+struct TransitionTrace {
+    transition_history::History history;
+    unsigned marker=0;
+    ULONGLONG marked=0,until=0,last_post_bucket=0;
+    bool post_written=false;
+    void emit(const transition_history::Bucket& b,const char* phase) noexcept {
+        try {
+            std::ostringstream line;
+            line<<"transition_history=sample marker="<<marker<<" phase="<<phase
+                <<" first_tick_ms="<<b.first<<" last_tick_ms="<<b.last
+                <<" presents="<<b.presents<<" tip_presents="<<b.tip_presents
+                <<" failed_presents="<<b.failed_presents<<" overflow="<<b.overflow;
+            auto append=[&](const transition_history::Group& g) {
+                line<<" group="<<(g.text?"text":"art")<<","<<g.known_loading<<","<<g.known_tip
+                    <<","<<g.width<<"x"<<g.height<<","<<g.z<<","<<g.rhw
+                    <<","<<g.bounds.l<<","<<g.bounds.t<<","<<g.bounds.r<<","<<g.bounds.b
+                    <<","<<g.du<<","<<g.dv<<",0x"<<std::hex<<g.color<<std::dec<<","<<g.count;
+            };
+            for(unsigned i=0;i<b.text_count;++i)append(b.text[i]);
+            for(unsigned i=0;i<b.art_count;++i)append(b.artwork[i]);
+            line<<"\n";
+            log_line(line.str(),false,false,false,true);
+        }catch(...) {}
+    }
+    void flush(ULONGLONG now,bool force=false) noexcept {
+        if(!until)return;
+        // Write completed buckets incrementally; a later F7 closes an
+        // overlapping capture cleanly before opening the next one.
+        history.visit(marked,(std::min)(now,until),[&](const transition_history::Bucket& b){
+            if(b.last<marked||(!force&&now/transition_history::interval_ms==b.first/transition_history::interval_ms))return;
+            const auto slot=b.first/transition_history::interval_ms;
+            if(post_written&&slot<=last_post_bucket)return;
+            emit(b,"after");post_written=true;last_post_bucket=slot;
+        });
+        if(force||now>=until) {
+            try{log_line("transition_history=end marker="+std::to_string(marker)+
+                " tick_ms="+std::to_string(now)+"\n",false,false,false,true);}catch(...){}
+            until=0;
+        }
+    }
+    void mark(ULONGLONG now) noexcept {
+        flush(now,true);++marker;marked=now;until=now+transition_history::after_ms;
+        post_written=false;last_post_bucket=0;
+        try {
+            log_line("transition_history=mark marker="+std::to_string(marker)+
+                " tick_ms="+std::to_string(now)+" before_ms=5000 after_ms=2000\n",false,false,false,true);
+        }catch(...) {}
+        history.visit(now>transition_history::before_ms?now-transition_history::before_ms:0,now,
+                      [&](const transition_history::Bucket& b){emit(b,"before");});
+    }
+    void tick(ULONGLONG now,bool focused) noexcept {
+        if(!focused){flush(now,true);history.reset();return;}
+        // Check the previous slot only when a new bucket begins, or when
+        // the post-marker interval ends.
+        if(until&&(now/transition_history::interval_ms!=last_flush_slot||now>=until))flush(now);
+        last_flush_slot=now/transition_history::interval_ms;
+    }
+    ULONGLONG last_flush_slot=0;
+    void quad(ULONGLONG now,const ui_quad::Quad& q,const ui_quad::Bounds& b,
+              int w,int h,bool known_loading,bool known_tip) noexcept {
+        transition_history::Group group{};
+        if(transition_history::describe(q,b,w,h,known_loading,known_tip,group))history.at(now).add(group);
+    }
+    void present(ULONGLONG now,bool success,bool tip) noexcept {
+        auto& b=history.at(now);
+        if(b.presents<1000000)++b.presents;
+        if(tip&&b.tip_presents<1000000)++b.tip_presents;
+        if(!success&&b.failed_presents<1000000)++b.failed_presents;
+    }
+};
+thread_local TransitionTrace transition_trace;
 // Separate quotas keep world draw traffic from consuming HUD observations.
 struct Snapshot {
     ui_quad::ToggleKey key;
@@ -226,9 +300,11 @@ struct Snapshot {
             " source="+source+"\n",true);
     }
     void poll(bool focused,ULONGLONG now) {
+        if(loading_trial_enabled())transition_trace.tick(now,focused);
         if(until&&(!focused||now>=until))finish();
         if(key.sample(focused,(GetAsyncKeyState(VK_F7)&0x8000)!=0,now)&&manual_count<8) {
             ++manual_count;start(now,"F7");
+            if(loading_trial_enabled())transition_trace.mark(now);
         }
     }
     void auto_capture(unsigned anchor,bool focused,ULONGLONG now) {
@@ -314,6 +390,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             // elapsed draw time is the same as actual readable display time.
             const bool tip_draw=loading_text&&ui_quad::combat_depth(in,.0000499148f,499167.f);
             submitted_loading_tip=tip_draw&&loading_trial_enabled();
+            if(valid&&focused&&loading_trial_enabled())transition_trace.quad(now,in,bounds,int(v.width),int(v.height),loading_text,tip_draw);
             if(typography_enabled()&&loading_tip_reports<16) {
                 const auto timing=loading_tip_tracker.sample(now,focused,tip_draw);
                 if(timing.ended) {
@@ -481,6 +558,9 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     const bool tip=result==S_OK&&state.glyphs>=4&&state.submitted_device==d&&
         now>=state.submitted&&now-state.submitted<=250&&
         (!override_window||override_window==window)&&loading_window_focused(window);
+    const bool focused=loading_window_focused(window);
+    try{snapshot.poll(focused,now);}catch(...){}
+    if(focused)transition_trace.present(now,result==S_OK,tip);
     state.glyphs=0;state.submitted_device=nullptr;
     if(!tip){state.clear();return result;}
     if(!state.active||state.device!=d||state.window!=window||now<state.last||now-state.last>250) {
@@ -508,7 +588,9 @@ extern "C" void __cdecl SpiderMan2k2FixLoadingFinal(void* owner) {
         reason="deadline";
         for(;;) {
             const auto now=GetTickCount64();
-            if(!loading_window_focused(state.window)){reason="focus_lost";break;}
+            const bool focused=loading_window_focused(state.window);
+            try{snapshot.poll(focused,now);}catch(...){}
+            if(!focused){reason="focus_lost";break;}
             if(method<LoadingCooperative>(state.device,3)(state.device)!=S_OK){reason="device_unavailable";break;}
             const bool confirm=(GetAsyncKeyState(VK_RETURN)&0x8000)||(GetAsyncKeyState(VK_SPACE)&0x8000);
             const auto decision=state.session.sample(now,true,true,true,confirm);
@@ -529,7 +611,7 @@ extern "C" void __cdecl SpiderMan2k2FixLoadingFinal(void* owner) {
                 " prior_presented_ms="+std::to_string(prior)+
                 " readable_ms="+std::to_string(state.session.readable_ms())+
                 " held_ms="+std::to_string(GetTickCount64()-started)+
-                " mode=last_presented_frame\n",true);
+                " mode=last_presented_frame tick_ms="+std::to_string(GetTickCount64())+"\n",true);
         }catch(...) {}
     }
     state.clear();
