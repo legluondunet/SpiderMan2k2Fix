@@ -1,4 +1,5 @@
 #include "loading_tip_timing.h"
+#include <initializer_list>
 int main() {
     loading_tip_timing::Tracker track;
     if(track.sample(100,true,false).ended||track.sample(200,true,true).ended||
@@ -48,5 +49,57 @@ int main() {
     if(gate.sample(true,100,true,false)!=Decision::reading||
        gate.sample(false,100,true,false)!=Decision::loading||
        gate.sample(true,100,true,true)!=Decision::reading)return 14;
+    using loading_tip_timing::ReadingSession;
+    ReadingSession session;
+    if(session.sample(0,true,true,true,true)!=Decision::loading)return 15;
+    session.begin();
+    // A native load may spend most of its time without displaying tips.
+    if(session.sample(0,false,true,false,false)!=Decision::loading||
+       session.sample(5000,false,true,false,false)!=Decision::loading||
+       session.readable_ms()!=0)return 16;
+    // Reproduce a 703 ms observed visible interval with regular frames.
+    for(std::uint64_t ms:{5000ull,5100ull,5200ull,5300ull,5400ull,5500ull,5600ull,5703ull})
+        if(session.sample(ms,true,true,false,false)!=Decision::loading)return 17;
+    if(session.readable_ms()!=703||
+       session.sample(5703,true,true,true,false)!=Decision::reading)return 18;
+    // Focus loss, hidden tip, and a long observation gap earn no time.
+    session.sample(5800,true,false,true,false);
+    session.sample(9000,true,false,true,true);
+    session.sample(9100,true,true,true,true);
+    session.sample(9200,false,true,true,false);
+    session.sample(9300,true,true,true,true);
+    session.sample(9800,true,true,true,true);
+    if(session.readable_ms()!=703||session.finished())return 19;
+    // Need fresh release/press while the tip is visible and load complete.
+    if(session.sample(9810,true,true,true,false)!=Decision::reading||
+       session.sample(9820,true,true,true,true)!=Decision::continue_confirmed||
+       !session.finished()||
+       session.sample(9830,true,true,true,false)!=Decision::continue_confirmed)return 20;
+    session.cancel();
+    if(session.finished()||session.readable_ms()!=0||
+       session.sample(9900,true,true,true,true)!=Decision::loading)return 21;
+    session.begin(5000);
+    for(std::uint64_t ms=0;ms<=7000;ms+=100)
+        if(session.sample(ms,true,true,false,true)!=Decision::loading)return 22;
+    if(session.readable_ms()!=5000||
+       session.sample(7000,true,true,true,true)!=Decision::continue_automatic)return 23;
+    session.begin(1500);
+    session.sample(100,true,true,true,false);
+    for(std::uint64_t ms=200;ms<1600;ms+=100)
+        if(session.sample(ms,true,true,true,false)!=Decision::reading)return 24;
+    if(session.sample(1600,true,true,true,false)!=Decision::continue_automatic||
+       session.readable_ms()!=1500)return 25;
+    session.begin(0);
+    if(session.sample(0,false,false,false,true)!=Decision::loading||
+       session.sample(1,false,false,true,true)!=Decision::continue_automatic)return 26;
+    session.begin(5000);
+    session.sample(1000,true,true,true,false);
+    session.sample(1100,true,true,true,false);
+    if(session.sample(900,true,true,true,true)!=Decision::reading||
+       session.readable_ms()!=100)return 27;
+    session.cancel();
+    session.begin();
+    if(session.sample(1,true,true,true,true)!=Decision::reading||
+       session.readable_ms()!=0)return 28;
     return 0;
 }
