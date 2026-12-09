@@ -68,3 +68,12 @@ Implementation gates:
 5. Only once gameplay and menu navigation work reliably, suppress native mouse/controller paths where redundant and replace legacy setup menus with Xbox/Sony informational diagrams. Keep video and typographic work separate.
 
 No SDL3 library, native input hook, or controller mapping has been added in this documentation commit. No additional build is necessary for the build 97 acceptance test.
+
+## Current implementation priorities (maintainer-approved, 2026-12-09)
+
+This section supersedes earlier pending-status statements, not the original technical goals.
+
+1. Finish compass geometry. Build 108 native Windows 1920x1200 F9 capture and gameplay trace confirm a correlated widget anchor (.794375,.845 mapped to .745313,.845), but not the compass model draw ownership. Match original 4:3 proportions (candidate horizontal correction 5/6 at 16:10, 3/4 at 16:9), not a perfect circle. Keep altitude meter, objective, camera and other widgets unchanged. Do not apply a global correction to 64-byte world draws.
+2. Implement readable loading tips ([issue #9](https://github.com/legluondunet/SpiderMan2k2Fix/issues/9)). Maintainer approved a configurable default five-second minimum, no added wait if the load already provided sufficient reading time, and early continuation by Enter, Space or a future mapped controller button only after loading actually finishes. Preserve animation speed and asynchronous loading; no artificial render-thread sleep. Build 110 passively observes tip draw intervals, which are not a verified native completion signal. Identify that completion and UI lifetime before implementing the behavior. Do not expose a no-op INI key. Keyboard support first; controller continuation follows SDL3 integration.
+3. Complete graphics validation. Preserve accepted native Windows pause menu, confirmation message/frame/title, main menu and screenshot framing from build 108; build 109 button enlargement still needs explicit visual confirmation. Validate F9 on Wine and the remaining frontend screens/aspect ratios. Build 110 CI run 48273435924 succeeded, one artifact 16269040359. Collect a new diagnostic session with a normal level load and compass visible. No new runtime build for this roadmap update.
+4. Resume SDL3 only after graphical acceptance. Keep the existing plan above and no additional release dependencies for users.
