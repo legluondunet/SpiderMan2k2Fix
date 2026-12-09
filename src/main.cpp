@@ -45,6 +45,9 @@
 #include "menu_resources.h"
 #include "script_index.h"
 #include "screenshot.h"
+#include "native_loading_trace.h"
+#include <thread>
+#include <exception>
 #include <cwchar>
 #endif
 #include <memory>
@@ -2309,8 +2312,9 @@ static void configure_hd_quality(const fs::path& game) {
 }
 
 static int native_launch(NativeMode mode=NativeMode::borderless,
-                         movie_fix::Policy policy=movie_fix::Policy::automatic,bool hd=false,bool trace_audio=false,bool audio_fix=false,bool local_media=true,bool ui_test=false,bool fov_trial=false,bool original_ui=false,bool typography_trial=false,bool force_classic=false) {
+                         movie_fix::Policy policy=movie_fix::Policy::automatic,bool hd=false,bool trace_audio=false,bool audio_fix=false,bool local_media=true,bool ui_test=false,bool fov_trial=false,bool original_ui=false,bool typography_trial=false,bool force_classic=false,bool trace_loading=false) {
     const auto root=executable_dir(), game=root/L"game";
+    require(!trace_loading||typography_trial,"Loading diagnostic requires the verified typography trial");
     const bool fresh=!occupied(game);
     if(fresh) {
         const int status=logged_action("automatic-install",[&]{
@@ -2394,7 +2398,7 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
             if(ui_test)ui_env.emplace(L"SPIDERMAN2K2FIX_UI_MODE",original_ui?L"original":L"corrected");
             typography_env.emplace(L"SPIDERMAN2K2FIX_TYPOGRAPHY",typography_trial?L"trial":L"off");
         }
-        created=CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,game.c_str(),&startup,&process);
+        created=CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,trace_loading?DEBUG_ONLY_THIS_PROCESS:0,nullptr,game.c_str(),&startup,&process);
         if(!created)create_error=GetLastError();
     }
     if(!created) {
@@ -2403,9 +2407,39 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
     }
     CloseHandle(process.hThread);
     std::cout<<"game_process_started=1\n"<<std::flush;
-    observe_or_resize_game_window(process.hProcess,process.dwProcessId,mode,window_aspect);
-    std::cout<<std::flush;
-    DWORD wait=observe_game_lifetime(process.hProcess,process.dwProcessId,trace_audio,window_aspect);
+    DWORD wait=WAIT_FAILED;
+    if(trace_loading) {
+        std::cout<<"native_loading_trace=enabled scope=verified_game_child diagnostic_only=1\n"<<std::flush;
+        NativeLoadingTrace native_trace;
+        std::exception_ptr observation_error;
+        std::thread window_observer;
+        try {
+            window_observer=std::thread([&]{
+                try {
+                    observe_or_resize_game_window(process.hProcess,process.dwProcessId,mode,window_aspect);
+                    std::cout<<std::flush;
+                    wait=observe_game_lifetime(process.hProcess,process.dwProcessId,trace_audio,window_aspect);
+                }catch(...){observation_error=std::current_exception();}
+            });
+        }catch(...){observation_error=std::current_exception();}
+        const bool released=native_trace.collect(process.dwProcessId);
+        if(!released) {
+            // A failed debugger continuation is not a valid test result.
+            // End only the owned diagnostic child so it cannot remain suspended.
+            TerminateProcess(process.hProcess,ERROR_OPERATION_ABORTED);
+        }
+        if(window_observer.joinable())window_observer.join();
+        native_trace.report(std::cout);
+        if(!released||observation_error) {
+            CloseHandle(process.hProcess);
+            if(observation_error)std::rethrow_exception(observation_error);
+            throw std::runtime_error("Native loading trace failed");
+        }
+    } else {
+        observe_or_resize_game_window(process.hProcess,process.dwProcessId,mode,window_aspect);
+        std::cout<<std::flush;
+        wait=observe_game_lifetime(process.hProcess,process.dwProcessId,trace_audio,window_aspect);
+    }
     DWORD exit_code=0;
     const bool ok=wait==WAIT_OBJECT_0 && GetExitCodeProcess(process.hProcess,&exit_code);
     CloseHandle(process.hProcess);
@@ -2864,7 +2898,7 @@ static bool runtime_log_enabled() {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--audit-cd2-resources [image]\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--launch-classic\n--launch-ui-test [--original-ui]\n--launch-fov-test [--original-ui]\n--launch-typography-test\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--inspect-menu-resources [package]\n--inspect-script-index\n--probe-controller-hotplug\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--audit-cd2-resources [image]\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--launch-classic\n--launch-ui-test [--original-ui]\n--launch-fov-test [--original-ui]\n--launch-typography-test\n--diagnose-loading\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--inspect-menu-resources [package]\n--inspect-script-index\n--probe-controller-hotplug\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
@@ -2890,6 +2924,7 @@ static int run(const std::vector<fs::path>& args) {
         else if((args.size()==2 || (args.size()==3 && args[2]=="--hd")) && args[1]=="--launch-audio-fix") return logged_action("launch-audio-fix",[&]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,args.size()==3,true,true);});
         else if(args.size()==2 && args[1]=="--launch-windowed") return logged_action("launch-windowed",[]{return native_launch(NativeMode::windowed);},false,runtime_log_enabled());
         else if(args.size()==2 && args[1]=="--launch-movie-fix") return logged_action("launch-movie-fix",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::forced);});
+        else if(args.size()==2&&args[1]=="--diagnose-loading") return logged_action("diagnose-loading",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,false,true,false,true);});
         else if(args.size()==2&&args[1]=="--launch-typography-test") return logged_action("launch-typography-test",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,false,true);});
         else if((args.size()==2||(args.size()==3&&args[2]=="--original-ui")) && args[1]=="--launch-fov-test") return logged_action("launch-fov-test",[&]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,args.size()==3);});
         else if((args.size()==2||(args.size()==3&&args[2]=="--original-ui")) && args[1]=="--launch-ui-test") return logged_action("launch-ui-test",[&]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,false,args.size()==3);});
