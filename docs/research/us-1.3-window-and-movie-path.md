@@ -524,3 +524,17 @@ The final loading-render invocation is immediately followed by UI teardown, then
 The executable contains two distinct Windows message loops. The main loop translates/dispatches messages, explicitly processes WM_QUIT and tests the engine exit state. A secondary nonblocking loop removes messages but exits on WM_QUIT, WM_CLOSE or WM_DESTROY without the same dispatch/exit handling. Do not reuse the secondary loop for a multi-second reading hold, because shutdown notifications could be swallowed. A future transition integration must preserve shutdown and focus/device-loss behavior, keep the same render thread and native scene ownership, and obtain verified successful presentation and completion signals. If either is missing, keep original transition behavior rather than waiting blindly.
 
 No runtime changes in this research step; the validated compass trial and current graphics stay unchanged. No redundant build 114. Native Windows and Wine are not executable in the analysis container, so responsiveness, device recovery and actual five-second display remain untested. Next implementation step is a scoped observation of the true transition completion and successful presentation boundary (not another glyph counter or isolated timing-policy implementation).
+
+## Native loading timing trace, no additional runtime build (2026-12-09)
+
+Read-only verification against the exact maintainer-supplied US 1.3 executable (SHA256 3d465f68d1595278ec7d7026a8194aafbc517a830ec4d7110bd1a70dc60c8572) identified existing native timing messages:
+- Pre-level-stash load time: %f seconds
+- Post-level-stash load time: %f seconds
+- Pre-load-scene load time: %f seconds
+- Post-load-scene load time: %f seconds
+- load_this_level 1 load time: %f seconds
+- Level load time: %f seconds
+
+These are emitted through the game's variadic diagnostic formatter, which uses a callback if configured and otherwise the imported Win32 OutputDebugStringA API. Its secondary logging routine is a return-only stub in this executable, so a separate game log file cannot be assumed. The diagnostic callback state is not verified at runtime. The finalizer contains additional conditional work and emits the last two timing messages at separate points; they are useful phase markers but neither alone proves a successful displayed frame. The final message occurs at the end of that finalizer, after its state updates.
+
+One-time maintainer diagnostic, independent of the installer/runtime: use Microsoft's official Sysinternals DebugView (https://learn.microsoft.com/sysinternals/downloads/debugview), enable Win32 capture only, and launch the existing build 112 or 113 with --launch-typography-test. Start a new game without skipping transitions, then quit normally. Retain only the game process's messages containing "load time:" (the launch command uses SpiderMan.hd-typography-test.exe), with their timestamps, and send those plus the usual session LOG. No kernel capture, remote capture, debugger attachment or unrelated process logs needed. DebugView is a development aid only, not a distributed dependency. If messages are absent, do not infer loading failed; the callback or runtime environment may route them elsewhere. This should help distinguish the actual native loading stages from the short glyph-draw observation, but it does not resolve Direct3D Present success or authorize holding the renderer open. Keep original graphics and all transition behavior unchanged. No new binary build.
