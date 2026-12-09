@@ -604,3 +604,20 @@ The two tip draw observations independently span 2039 and 2533 ms. No early rele
 ## Maintainer acceptance of loading durations (2026-12-09)
 
 The maintainer explicitly accepted build 120 and requested integration. The implementation and passing installer regression test are already on main (fe84cdf654cf1554a037f309895babc63077eec7; CI 48388556807). Freeze the accepted defaults, LoadingTipsDuration=5000 and LoadingWaitDuration=2500, and retain independent zero/custom settings, the existing confirmation behavior and the F7/F9 tools. Wine visual acceptance and default-duration evidence are complete. Native Windows, custom/zero runtime settings and early confirmation remain separate checks. The current loading mode requires the combined HD/UI/FOV/typography/audio path; promoting it to ordinary launch in isolation is not currently supported. Keep the existing explicit launch-loading-test entry point until the combined graphical launch is ready for promotion. Do not silently enable other experimental features or change the 4:3 reference mode. No new executable for the acceptance record.
+
+## Video Options / Custom Setup ownership audit (2026-12-09)
+
+Following maintainer acceptance of build 120, continue graphical work rather than SDL3. Read-only inspection of the supplied original MENU.pkg (16477149 bytes, SHA256 c9e091fa4a765e20fb0daf10fc756d5aa569b5f371eee6b9333d55d40e285cf3, v8, 197 entries) confirms MENU.SX 1669 strings and MENU.SXL 238394 bytes, matching the known frontend script family. Validated contiguous package index and descriptor bounds. No game files changed or proprietary code copied into the repository.
+
+| Owner/function | Code bytes | Descriptor evidence |
+| --- | ---: | --- |
+| ascreen_settings::load_screen_assets | 322 | Screen Resolution, 640x480, Color Depth, 16, Detail Level, HIGH, Custom Setup, Defaults |
+| ascreen_settings::activate | 816 | ngl_get_current_display_mode(), ngl_get_current_display_depth(), ngl_get_detail_level(), set_text(str) |
+| ascreen_settings::change_setting | 522 | str_list size/get_index, set_text, set_color |
+| ascreen_settings::make_selection | 826 | ngl_set_detail_level, ngl_set_display_mode, aascreen_settings, default resolution/depth/detail and lighting/environment/shadow references |
+| ascreen_settings::return_to_options | 638 | ngl_set_detail_level/lighting_scope/env_maps/shadow, ngl_set_display_mode, ngl_switch_resolution, ngl_shitty_zbuffer and 16-bit warning dialog |
+| aascreen_settings::load_screen_assets | 428 | Max Texture Size, Force 16-Bit Textures, Lighting Scope, Environment Maps, Shadows |
+| aascreen_settings::activate | 898 | ngl_get_max_texture_size, ngl_get_texture_depth, ngl_get_lighting_scope, ngl_get_env_maps, ngl_get_shadow |
+| aascreen_settings::return_to_screen_options_1 | 272 | ngl_set_texture_settings, ngl_set_lighting_scope, ngl_set_env_maps, ngl_set_shadow |
+
+Each owner also has independent set_controls, key_down, mouse_press, change_focus and position/show/hide functions. These references identify scope and possible mutation paths; they do not prove which branch is taken or establish safe replacement behavior. In particular, hiding Defaults/Custom Setup alone would not ensure read-only settings: return paths also reference graphics setters. Do not remove the entire return handler (it performs callback cleanup/navigation). Keep the display-mode list separate from actual active internal backbuffer dimensions. Native maximum quality is already requested by launcher configure_hd_quality, but must still be verified in game. Next implementation must preserve Back/Escape and prevent only verified settings mutations, using a scoped visual comparison with the actual Video Options screen. No new executable for the audit.
