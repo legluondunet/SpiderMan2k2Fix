@@ -16,7 +16,7 @@ int main() {
     if(!o.record(3101,1,s)||o.record(4101,1,s))return 6;
     if(!o.due(1,1)||o.record(1,1,s))return 7;
     // Explicit F7 samples are bounded independently of ordinary HUD logs.
-    for(unsigned i=2;i<=28;++i)if(!o.record(i,i,s))return 8;
-    if(o.due(99999,29))return 9;
+    for(unsigned i=2;i<=29;++i)if(!o.record(i,i,s))return 8;
+    if(o.due(99999,30))return 9;
     return 0;
 }
