@@ -47,6 +47,33 @@ thread_local bool combat_panel_seen=false;
 thread_local bool pause_confirmation_seen=false;
 thread_local loading_tip_timing::Tracker loading_tip_tracker;
 thread_local unsigned loading_tip_reports=0;
+bool loading_trial_enabled() noexcept {
+    static const bool enabled=[] {
+        wchar_t value[8]{};
+        return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_LOADING_TRIAL",value,8)==2&&
+               std::wcscmp(value,L"on")==0;
+    }();
+    return enabled;
+}
+struct LoadingFrameState {
+    loading_tip_timing::ReadingSession session;
+    void* device=nullptr;
+    void* submitted_device=nullptr;
+    HWND window=nullptr;
+    ULONGLONG last=0,submitted=0;
+    unsigned glyphs=0,serial=0,reports=0;
+    bool active=false;
+    void clear() noexcept {
+        session.cancel();device=nullptr;window=nullptr;active=false;
+        submitted_device=nullptr;glyphs=0;submitted=0;last=0;
+    }
+    void glyph(void* d,ULONGLONG now) noexcept {
+        if(submitted_device!=d||now<submitted||now-submitted>250)glyphs=0;
+        submitted_device=d;submitted=now;
+        if(glyphs<100)++glyphs;
+    }
+};
+thread_local LoadingFrameState loading_frame;
 thread_local unsigned combat_geometry_samples=0;
 void log_line(const std::string& line,bool capture=false,bool focus=false,bool script=false) noexcept {
     static unsigned regular_lines=0,capture_lines=0,focus_lines=0,script_lines=0;
@@ -250,6 +277,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
         return draw(d,primitive,count,vertices,stride);
     }
     const void* chosen=vertices;
+    bool submitted_loading_tip=false;
     ui_quad::Quad corrected{};
     try {
         const bool enabled=ui_enabled();
@@ -285,6 +313,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             // signal. Never delay a draw, alter loading state or assume that
             // elapsed draw time is the same as actual readable display time.
             const bool tip_draw=loading_text&&ui_quad::combat_depth(in,.0000499148f,499167.f);
+            submitted_loading_tip=tip_draw&&loading_trial_enabled();
             if(typography_enabled()&&loading_tip_reports<16) {
                 const auto timing=loading_tip_tracker.sample(now,focused,tip_draw);
                 if(timing.ended) {
@@ -422,8 +451,88 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 log_line(line.str());first=false;++samples;
             }
         }
-    }catch(...) {chosen=vertices;}
-    return draw(d,primitive,count,chosen,stride);
+    }catch(...) {chosen=vertices;submitted_loading_tip=false;}
+    const auto result=draw(d,primitive,count,chosen,stride);
+    if(submitted_loading_tip&&SUCCEEDED(result))loading_frame.glyph(d,GetTickCount64());
+    return result;
+}
+
+// Explicit loading-screen trial. Observe the native Present result;
+// hold its last frame before teardown without replaying loader operations.
+// Release to native message handling on focus/device loss or queued events.
+namespace {
+using LoadingPresent=HRESULT (WINAPI*)(void*,const RECT*,const RECT*,HWND,const RGNDATA*);
+using LoadingCooperative=HRESULT (WINAPI*)(void*);
+bool loading_window_focused(HWND window) noexcept {
+    if(!window||!IsWindow(window)||IsIconic(window)||GetForegroundWindow()!=window)return false;
+    DWORD pid=0;
+    return GetWindowThreadProcessId(window,&pid)==GetCurrentThreadId()&&pid==GetCurrentProcessId();
+}
+}
+extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* source,
+    const RECT* dest,HWND override_window,const RGNDATA* dirty) {
+    if(!d)return E_POINTER;
+    const HRESULT result=method<LoadingPresent>(d,15)(d,source,dest,override_window,dirty);
+    if(!loading_trial_enabled())return result;
+    auto& state=loading_frame;
+    ++state.serial;
+    const auto now=GetTickCount64();
+    const auto window=observed_focus_window;
+    const bool tip=result==S_OK&&state.glyphs>=4&&state.submitted_device==d&&
+        now>=state.submitted&&now-state.submitted<=250&&
+        (!override_window||override_window==window)&&loading_window_focused(window);
+    state.glyphs=0;state.submitted_device=nullptr;
+    if(!tip){state.clear();return result;}
+    if(!state.active||state.device!=d||state.window!=window||now<state.last||now-state.last>250) {
+        state.session.begin();state.active=true;state.device=d;state.window=window;
+    }
+    state.last=now;
+    state.session.sample(now,true,true,false,false);
+    return result;
+}
+extern "C" void __cdecl SpiderMan2k2FixLoadingFinal(void* owner) {
+    using Refresh=void (__thiscall*)(void*);
+    const auto image=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    const auto refresh=reinterpret_cast<Refresh>(image+0x1c2050);
+    auto& state=loading_frame;
+    const auto previous_serial=state.serial;
+    refresh(owner);
+    if(!loading_trial_enabled())return;
+    const auto started=GetTickCount64();
+    const auto prior=state.session.readable_ms();
+    const char* reason="no_presented_tip";
+    // The verified last native refresh is followed by teardown. Subsequent
+    // finalization runs normally; a confirmation only ends our reading hold.
+    if(state.active&&state.serial!=previous_serial&&state.device&&
+       started>=state.last&&started-state.last<=250) {
+        reason="deadline";
+        for(;;) {
+            const auto now=GetTickCount64();
+            if(!loading_window_focused(state.window)){reason="focus_lost";break;}
+            if(method<LoadingCooperative>(state.device,3)(state.device)!=S_OK){reason="device_unavailable";break;}
+            const bool confirm=(GetAsyncKeyState(VK_RETURN)&0x8000)||(GetAsyncKeyState(VK_SPACE)&0x8000);
+            const auto decision=state.session.sample(now,true,true,true,confirm);
+            if(decision==loading_tip_timing::Decision::continue_automatic){reason="minimum_reached";break;}
+            if(decision==loading_tip_timing::Decision::continue_confirmed){reason="confirmed";break;}
+            if(now<started||now-started>=5000)break;
+            // Do not swallow WM_CLOSE/WM_QUIT or dispatch callbacks
+            // reentrantly while the game is still in its native loader.
+            if(HIWORD(GetQueueStatus(QS_ALLINPUT))!=0){reason="pending_messages";break;}
+            const auto wait=MsgWaitForMultipleObjectsEx(0,nullptr,20,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+            if(wait==WAIT_FAILED){reason="wait_failed";break;}
+        }
+    }
+    if(state.reports<16) {
+        ++state.reports;
+        try {
+            log_line("loading_read_hold="+std::string(reason)+
+                " prior_presented_ms="+std::to_string(prior)+
+                " readable_ms="+std::to_string(state.session.readable_ms())+
+                " held_ms="+std::to_string(GetTickCount64()-started)+
+                " mode=last_presented_frame\n",true);
+        }catch(...) {}
+    }
+    state.clear();
 }
 
 // The original widget transform at RVA 0x3c0720 reads only normalized x/y

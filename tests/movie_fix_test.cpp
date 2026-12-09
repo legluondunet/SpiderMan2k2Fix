@@ -4,6 +4,7 @@
 #include "ui_quad_patch.h"
 #include "script_observer_patch.h"
 #include "pause_typography_patch.h"
+#include "loading_screen_patch.h"
 #include "script_observation.h"
 #include "fov_test.h"
 int main() {
@@ -162,5 +163,29 @@ int main() {
        !std::equal(before_typo.begin()+extra+0x120,before_typo.begin()+extra+0x130,audio_ui.begin()+extra+0x120)||
        !std::equal(before_typo.begin()+extra+0x1d8,before_typo.begin()+extra+0x200,audio_ui.begin()+extra+0x1d8)||
        !std::equal(pause_typography_patch::thunk.begin(),pause_typography_patch::thunk.end(),audio_ui.begin()+pause_typography_patch::cave))return 42;
+    using namespace loading_screen_patch;
+    std::copy(final_original.begin(),final_original.end(),audio_ui.begin()+final_at);
+    std::copy(present_original.begin(),present_original.end(),audio_ui.begin()+present_at);
+    std::fill_n(audio_ui.begin()+final_cave,final_bridge.size(),0xcc);
+    std::fill_n(audio_ui.begin()+present_cave,present_bridge.size(),0xcc);
+    auto invalid_loading=audio_ui;
+    invalid_loading[present_at]^=1;
+    auto unchanged_loading=invalid_loading;
+    try{loading_screen_patch::apply(invalid_loading);return 43;}catch(const std::runtime_error&){}
+    if(invalid_loading!=unchanged_loading)return 44;
+    auto before_loading=audio_ui;
+    loading_screen_patch::apply(audio_ui);
+    if(audio_ui[0x509300]!=0x5a||
+       !std::equal(before_loading.begin()+extra+0x120,before_loading.begin()+extra+0x134,audio_ui.begin()+extra+0x120)||
+       get32(audio_ui,extra+240)!=extra_rva+0x300||
+       get32(audio_ui,extra+0x134)!=extra_rva+0x320||
+       get32(audio_ui,extra+0x138)!=extra_rva+0x360||
+       get32(audio_ui,extra+0x13c)!=0||
+       get32(audio_ui,extra+0x31c)!=0||
+       final_at+5+get32(audio_ui,final_at+1)!=final_cave||
+       present_at+14+get32(audio_ui,present_at+10)!=present_cave||
+       final_cave+6+get32(audio_ui,final_cave+9)!=extra_rva+0x134||
+       present_cave+25+get32(audio_ui,present_cave+28)!=extra_rva+0x138)return 45;
+    try{loading_screen_patch::apply(audio_ui);return 46;}catch(const std::runtime_error&){}
     return 0;
 }

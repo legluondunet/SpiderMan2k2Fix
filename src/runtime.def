@@ -9,3 +9,5 @@ EXPORTS
     SpiderMan2k2FixWidgetTransform
     SpiderMan2k2FixObserveScript
     SpiderMan2k2FixPauseLiteral
+    SpiderMan2k2FixLoadingFinal
+    SpiderMan2k2FixLoadingPresent
