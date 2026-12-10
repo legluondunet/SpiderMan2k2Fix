@@ -14,6 +14,7 @@
 #include "compass_layout.h"
 #include "video_mode_observation.h"
 #include "video_information.h"
+#include "video_menu_lock.h"
 #include <bcrypt.h>
 #include <vector>
 #include <cstring>
@@ -56,6 +57,14 @@ bool loading_trial_enabled() noexcept {
     static const bool enabled=[] {
         wchar_t value[8]{};
         return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_LOADING_TRIAL",value,8)==2&&
+               std::wcscmp(value,L"on")==0;
+    }();
+    return enabled;
+}
+bool video_lock_trial_enabled() noexcept {
+    static const bool enabled=[] {
+        wchar_t value[8]{};
+        return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_VIDEO_LOCK_TRIAL",value,8)==2&&
                std::wcscmp(value,L"on")==0;
     }();
     return enabled;
@@ -886,11 +895,17 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                     if(m.count==1)line<<"@"<<m.offset;
                 }
                 const auto digest=script_sha(copy.data(),copy.size());
+                auto resource_digest=digest;
                 auto plan_digest=digest;
                 const bool dialog_trial=typography_enabled()&&ui_enabled();
+                bool video_already_locked=false;
+                if(dialog_trial&&video_lock_trial_enabled()&&digest==video_menu_lock::combined_sha) {
+                    video_already_locked=video_menu_lock::transform(copy.data(),copy.size(),digest,false,script_sha);
+                    if(video_already_locked)resource_digest=std::string(frontend_typography::dialog_scaled_sha);
+                }
                 bool dialog_already_scaled=false;
-                if(dialog_trial&&digest==frontend_typography::dialog_scaled_sha) {
-                    dialog_already_scaled=frontend_typography::normalize_dialog_copy(copy.data(),copy.size(),digest,script_sha);
+                if(dialog_trial&&resource_digest==frontend_typography::dialog_scaled_sha) {
+                    dialog_already_scaled=frontend_typography::normalize_dialog_copy(copy.data(),copy.size(),resource_digest,script_sha);
                     if(dialog_already_scaled)plan_digest=std::string(frontend_typography::script_sha);
                 }
                 line<<" unique_pause_functions="<<unique<<" unique_combat_functions="<<combat_unique<<" unique_contrast_functions="<<contrast_unique<<" sha256="<<digest;
@@ -931,6 +946,36 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                         }
                         line<<" frontend_dialog_scale="<<status;
                         if(dialog_modified)line<<" dialog_scale_normal=1.5 dialog_scale_selected=2.1";
+                        if(video_lock_trial_enabled()) {
+                            const char* lock_status="guard_rejected";
+                            if(video_already_locked&&dialog_already_scaled)lock_status="already_applied";
+                            else if(dialog_modified) {
+                                // The loader buffer is still owned by the original
+                                // script loader; verify the exact scaled resource
+                                // before committing the eight menu-specific edits.
+                                const auto address=reinterpret_cast<std::uintptr_t>(result);
+                                const auto region_base=reinterpret_cast<std::uintptr_t>(region.BaseAddress);
+                                const bool writable=region_ok&&region.State==MEM_COMMIT&&
+                                    (region.Protect==PAGE_READWRITE||region.Protect==PAGE_WRITECOPY)&&
+                                    address>=region_base&&address-region_base<=region.RegionSize&&
+                                    size<=region.RegionSize-(address-region_base);
+                                if(!writable)lock_status="buffer_not_writable";
+                                else {
+                                    auto* live=static_cast<unsigned char*>(result);
+                                    if(std::string_view(script_sha(live,size))==frontend_typography::dialog_scaled_sha) {
+                                        std::vector<unsigned char> candidate(live,live+size);
+                                        if(video_menu_lock::transform(candidate.data(),candidate.size(),
+                                                frontend_typography::dialog_scaled_sha,true,script_sha)&&
+                                           video_menu_lock::operands_match(live,size,false)) {
+                                            for(const auto& edit:video_menu_lock::edits)
+                                                std::memcpy(live+edit.offset,candidate.data()+edit.offset,edit.length);
+                                            lock_status="applied";
+                                        }
+                                    }
+                                }
+                            }
+                            line<<" video_menu_lock="<<lock_status<<" visual_redesign=0";
+                        }
                     }
                 }
             }
