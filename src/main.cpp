@@ -29,6 +29,7 @@
 #include <mmsystem.h>
 #include "runtime_payload.h"
 #include "graphics_settings.h"
+#include "video_information.h"
 #include "graphics_plan.h"
 #include "window_observations.h"
 #include "d3d8_probe.h"
@@ -2306,16 +2307,8 @@ static void merge_movie_trace(const fs::path& path) {
 static void configure_hd_quality(const fs::path& game) {
     const auto ini=game/L"game.ini";
     require(regular_file(ini),"HD quality configuration requires local game.ini");
-    struct Setting {const wchar_t* key;const wchar_t* value;const char* label;};
-    constexpr Setting values[]={
-        {L"GAME_DEPTH",L"32","depth"},
-        {L"DETAIL_LEVEL",L"2","detail_custom"},
-        {L"TEXTURE_MAX_SIZE",L"0","texture_max_size"},
-        {L"TEXTURE_DEPTH_16BPP",L"0","texture_depth_16bpp"},
-        {L"DYNAMIC_LIGHTING_ON",L"3","dynamic_lighting"},
-        {L"ENVMAP_ON",L"1","environment_mapping"},
-        {L"SHADOW_DETAIL",L"2","shadow_detail"}
-    };
+    using Setting=video_information::Setting;
+    const auto& values=video_information::quality_settings;
     auto matches=[](const fs::path& path,const Setting& setting) {
         wchar_t value[32]{};
         const auto n=GetPrivateProfileStringW(L"Flags",setting.key,L"",value,32,path.c_str());

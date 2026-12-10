@@ -80,3 +80,7 @@ This section supersedes earlier pending-status statements, not the original tech
 5. Resume SDL3 after graphics acceptance, following the existing controller integration plan. Enhanced shadows and Xbox mission import are separate future research, not a prerequisite for stabilizing the base presentation.
 
 Build 120 is the current accepted transition baseline; CI 48388556807 passed all 22 tests. Keep one executable per test and one-day artifact retention.
+
+### Accepted Video Options redesign (2026-12-10)
+
+Maintainer approves one read-only information page, retaining the original visual identity and replacing Video Options plus Custom Setup. Seven aligned rows: actual Screen Resolution and Color Depth, Max Texture Size, Force 16-Bit Textures, Lighting Scope, Environment Maps, Shadows. No editable arrows, Defaults, or Custom Setup link. Back is the only selection, Escape returns to the previous menu. Keep the existing launcher INI aspect selection. Build 122 establishes that the native menu reports 1024x768 while D3D8 reports 1920x1080 X8R8G8B8. The initial implementation centralizes the unchanged quality policy and builds a separately tested page model; native rendering, ownership and mutation prevention remain pending. Do not describe the original menu as locked until integration has been tested.

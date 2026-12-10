@@ -13,6 +13,7 @@
 #include "transition_history.h"
 #include "compass_layout.h"
 #include "video_mode_observation.h"
+#include "video_information.h"
 #include <bcrypt.h>
 #include <vector>
 #include <cstring>
@@ -247,6 +248,20 @@ void observe_video_mode(void* d,ULONGLONG now,unsigned marker,const Viewport& vi
             <<" multisample="<<sample.surface.multisample;
         line<<"\n";
         log_line(line.str(),true);
+        // Preview the approved information model without mutating the
+        // original menu or claiming its native controls are locked.
+        if(sample.available) {
+            const auto page=video_information::rows(sample);
+            const auto layout=video_information::layout(int(sample.surface.width),int(sample.surface.height));
+            std::ostringstream model;
+            model<<"video_information_model=prepared native_menu_locked=0"
+                 <<" resolution=\""<<page[0].value<<"\" depth=\""<<page[1].value<<"\""
+                 <<" left="<<layout.left<<" right="<<layout.right
+                 <<" first_row_y="<<layout.row_y.front()<<" last_row_y="<<layout.row_y.back()
+                 <<" back="<<layout.back_x<<","<<layout.back_y
+                 <<" quality_source=requested_ini\n";
+            log_line(model.str(),true);
+        }
     }catch(...) {}
 }
 // Only the explicit loading trial collects this rolling history. Keep

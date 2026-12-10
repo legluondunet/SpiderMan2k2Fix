@@ -161,3 +161,8 @@ add_executable(video_mode_observation_test tests/video_mode_observation_test.cpp
 target_compile_features(video_mode_observation_test PRIVATE cxx_std_17)
 target_include_directories(video_mode_observation_test PRIVATE src)
 add_test(NAME video_mode_observation COMMAND video_mode_observation_test)
+
+add_executable(video_information_test tests/video_information_test.cpp)
+target_compile_features(video_information_test PRIVATE cxx_std_17)
+target_include_directories(video_information_test PRIVATE src)
+add_test(NAME video_information COMMAND video_information_test)
