@@ -515,7 +515,8 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                         video_page_frame.begin(w,h);
                         if(video_page_frame.previous&&!video_signature_reported) {
                             video_signature_reported=true;
-                            log_line("video_information_signature=matched arrows=15 labels=63\n",true);
+                            log_line(std::string("video_information_signature=matched arrows=15 labels=")+
+                                 (video_page_frame.previous_full?"63":"15+")+" mode=early_two_frame\n",true);
                         }
                     }
                     if(video_page_frame.width!=w||video_page_frame.height!=h)video_page_frame.reset();
@@ -555,7 +556,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 frontend_width=ui_quad::restore_frontend_width(in,corrected,bounds,int(v.width),int(v.height));
                 if(frontend_width==ui_quad::FrontendWidth::none) {
                     if(ui_quad::enlarge_control_options_label(in,corrected,bounds,int(v.width),int(v.height),
-                            control_options_arrows,frontend_carousel.submenu()))
+                            control_options_arrows,!frontend_carousel.seen()))
                         frontend_menu_text=ui_quad::FrontendMenuText::entry;
                     else frontend_menu_text=ui_quad::enlarge_frontend_menu_text(in,corrected,bounds,int(v.width),int(v.height),frontend_carousel.seen(),frontend_carousel.submenu());
                 }
@@ -707,7 +708,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
        frontend_carousel.submenu()&&latest_video_sample.available&&
        latest_video_sample.surface.width==unsigned(video_page_frame.width)&&
        latest_video_sample.surface.height==unsigned(video_page_frame.height)&&
-       video_page_frame.native_candidate()&&!video_page_frame.previous&&!video_page_frame.drawn&&
+       video_page_frame.native_candidate()&&!video_page_frame.drawn&&
        !video_page_frame.present_checked&&video_page_frame.deferred<3&&
        (!override_window||override_window==observed_focus_window)&&
        loading_window_focused(observed_focus_window)&&

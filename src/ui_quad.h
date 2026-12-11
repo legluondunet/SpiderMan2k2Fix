@@ -531,10 +531,10 @@ inline FrontendMenuText enlarge_frontend_menu_text(const Quad& in,Quad& out,cons
 }
 // The mixed-case text uses a different atlas row from the uppercase
 // menu labels. Check actual glyph geometry, never large artwork.
-inline bool detail_glyph(const Quad& in,const Bounds& b,float row) {
+inline bool detail_glyph(const Quad& in,const Bounds& b,float row,bool allow_fade=false) {
     float ul=in[0].u,ur=ul,vt=in[0].v,vb=vt;
     for(const auto& v:in) {
-        if(v.diffuse!=0xffffffffu||!std::isfinite(v.u)||!std::isfinite(v.v)||
+        if((allow_fade?(v.diffuse&0xffffffu)!=0xffffffu:v.diffuse!=0xffffffffu)||!std::isfinite(v.u)||!std::isfinite(v.v)||
            v.u<0||v.u>1||v.v<0||v.v>1)return false;
         ul=(std::min)(ul,v.u);ur=(std::max)(ur,v.u);
         vt=(std::min)(vt,v.v);vb=(std::max)(vb,v.v);
@@ -562,21 +562,21 @@ inline unsigned control_options_arrow(const Quad& q,const Bounds& b,int w,int h)
        !near_value(b.r-b.l,.05f*w))return 0;
     const bool left=near_value(b.l,.625f*w),right=near_value(b.l,.925f*w);
     if(left==right)return 0;
-    for(const auto& v:q)if(v.diffuse!=0xffffffffu||
+    for(const auto& v:q)if((v.diffuse&0xffffffu)!=0xffffffu||
        !(std::fabs(v.u-1.f/128)<.0001f||std::fabs(v.u-127.f/128)<.0001f)||
        !(std::fabs(v.v-1.f/256)<.0001f||std::fabs(v.v-255.f/256)<.0001f))return 0;
     if(std::fabs(q[0].u-(left?127.f/128:1.f/128))>.0001f)return 0;
     return left?1u:2u;
 }
 inline bool enlarge_control_options_label(const Quad& in,Quad& out,const Bounds& b,int w,int h,
-                                          unsigned arrows,bool stable_submenu) {
-    if(arrows!=3||!stable_submenu||!combat_layout_size(w,h)||
+                                          unsigned arrows,bool non_carousel) {
+    if(arrows!=3||!non_carousel||!combat_layout_size(w,h)||
        !combat_depth(in,.000248333f,248333.f)||
        b.l<.20f*w||b.r>.40f*w||b.r-b.l>.035f*w||
        std::fabs(b.b-b.t-29.4f*w/1920.f)>1.f)return false;
     const float top=b.t+22.499f*w/1920.f;
     if(std::fabs(top-.60f*h)>2.f&&std::fabs(top-.70f*h)>2.f)return false;
-    if(!detail_glyph(in,b,.080078125f))return false;
+    if(!detail_glyph(in,b,.080078125f,true))return false;
     scale_text_run(in,out,b,w,h,.30f*w,1.4f);
     return true;
 }

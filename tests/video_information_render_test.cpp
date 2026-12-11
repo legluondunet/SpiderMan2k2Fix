@@ -2,10 +2,10 @@
 int main() {
     using namespace video_information_render;
     Frame f;f.begin(1920,1080);if(f.ready())return 1;
-    f.note_arrow(15);f.note_label(31);
+    f.note_arrow(15);f.note_label(7);
     f.begin(1920,1080);if(f.previous)return 2;
     f.note_arrow(15);f.note_label(63);
-    f.begin(1920,1080);if(f.ready()||!f.previous)return 3;
+    f.begin(1920,1080);if(f.ready()||!f.previous||!f.previous_full)return 3;
     f.note_arrow(15);if(!f.ready())return 4;
     f.note_label(63);f.begin(1920,1200);if(f.previous)return 11;
     f.note_arrow(15);f.note_label(63);f.reset();
@@ -18,11 +18,13 @@ int main() {
     if(p.defer_native_present())return 18;
     p.begin(1920,1080);p.note_arrow(15);p.note_label(15);
     if(!p.defer_native_present()||p.defer_native_present())return 19;
-    p.begin(1920,1080);p.note_arrow(15);p.note_label(63);
-    if(!p.defer_native_present())return 20;
-    p.begin(1920,1080);p.note_arrow(15);p.note_label(63);
-    if(!p.ready()||p.defer_native_present())return 21;
-    p.drawn=true;p.begin(1920,1080);
+    // Wine trace: labels=15 precedes the complete signature.
+    p.begin(1920,1080);p.note_arrow(15);p.note_label(15);
+    if(!p.ready()||p.previous_full||!p.defer_native_present())return 20;
+    p.begin(1920,1080);p.note_arrow(15);p.note_label(15);
+    if(!p.ready())return 21;
+    p.drawn=true;if(p.defer_native_present())return 26;
+    p.begin(1920,1080);
     if(p.deferred!=0)return 22;
     p.reset();
     for(unsigned i=0;i<4;++i) {

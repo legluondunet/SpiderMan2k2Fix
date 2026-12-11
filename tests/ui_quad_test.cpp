@@ -666,6 +666,17 @@ int main() {
         if(enlarge_control_options_label(*glyph,out,bb,1920,1080,1,true)||
            enlarge_control_options_label(*glyph,out,bb,1920,1080,3,false))return 164;
     }
+    auto fade_arrow=left_arrow;
+    for(auto& v:fade_arrow)v.diffuse=0x80ffffffu;
+    if(!bounds(fade_arrow,bb)||control_options_arrow(fade_arrow,bb,1920,1080)!=1)return 167;
+    auto fade_control=first_control;
+    for(auto& v:fade_control)v.diffuse=0x80ffffffu;
+    if(!bounds(fade_control,bb)||!map(fade_control,out,1920,1080)||
+       !enlarge_control_options_label(fade_control,out,bb,1920,1080,3,true)||
+       !bounds(out,after)||std::fabs(after.b-after.t-41.16f)>.03f)return 168;
+    for(const auto& v:out)if(v.diffuse!=0x80ffffffu)return 169;
+    if(enlarge_control_options_label(fade_control,out,bb,1920,1080,3,false)||
+       enlarge_control_options_label(fade_control,out,bb,1920,1080,1,true))return 170;
     for(auto& a:first_control)a.y+=108.f;
     if(!bounds(first_control,bb)||!map(first_control,out,1920,1080)||
        !enlarge_control_options_label(first_control,out,bb,1920,1080,3,true))return 165;

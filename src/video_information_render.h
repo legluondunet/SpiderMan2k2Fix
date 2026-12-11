@@ -80,7 +80,7 @@ inline unsigned label_bits(const ui_quad::Quad& q,const ui_quad::Bounds& b,int w
 struct Frame {
     unsigned arrows=0,labels=0;
     int width=0,height=0;
-    bool started=false,previous=false,drawn=false,present_checked=false;
+    bool started=false,previous=false,previous_full=false,drawn=false,present_checked=false;
     unsigned deferred=0;
     void reset() noexcept {*this={};}
     bool native_candidate() const noexcept {
@@ -91,17 +91,18 @@ struct Frame {
     void begin(int w,int h) noexcept {
         const bool same=started&&width==w&&height==h;
         if(!same||!native_candidate()||drawn)deferred=0;
-        previous=same&&arrows==15&&labels==63;
+        previous=same&&native_candidate();
+        previous_full=previous&&labels==63;
         started=true;width=w;height=h;
         arrows=labels=0;drawn=false;present_checked=false;
     }
     bool defer_native_present() noexcept {
-        // Do not alter the multi-frame recognition of the replacement.
+        // Recognize the transition before Custom Setup appears.
         // Keep the last displayed image for at most three candidate
         // frames, and never defer the same backdrop twice.
         if(present_checked)return false;
         present_checked=true;
-        if(!native_candidate()||previous||drawn||deferred>=3)return false;
+        if(!native_candidate()||drawn||deferred>=3)return false;
         ++deferred;
         return true;
     }
