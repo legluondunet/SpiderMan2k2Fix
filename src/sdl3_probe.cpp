@@ -5,6 +5,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include "sdl3_probe.h"
+#include "sdl3_ownership.h"
 #include <array>
 #include <cstdint>
 #include <cstdlib>
@@ -108,6 +109,9 @@ int run_sdl3_probe(const std::filesystem::path& dll,bool smoke) {
     api.start(dll);
     const auto start=GetTickCount64();
     ULONGLONG next_scan=0;
+    sdl3_ownership::Policy owner_policy;
+    sdl3_ownership::Result previous_owner{};
+    unsigned owner_changes=0,owner_reports=0;
     unsigned scans=0,errors=0,added=0,removed=0,changes=0,reports=0;
     std::size_t last_raw=static_cast<std::size_t>(-1),last_mapped=last_raw;
     if(!smoke)std::cout<<"Connect a controller, test buttons and sticks, disconnect and reconnect. 45 second test.\n"<<std::flush;
@@ -143,6 +147,7 @@ int run_sdl3_probe(const std::filesystem::path& dll,bool smoke) {
                 }
             }
         }
+        sdl3_ownership::Samples samples;
         for(auto& entry:api.pads) {
             auto& pad=entry.second;
             if(!api.connected(pad.handle))continue;
@@ -161,12 +166,25 @@ int run_sdl3_probe(const std::filesystem::path& dll,bool smoke) {
                 }
             }
             pad.sampled=true;pad.buttons=buttons;pad.axes=axes;
+            samples.emplace(entry.first,sdl3_ownership::Sample{buttons,axes});
         }
+        const auto selection=owner_policy.update(samples);
+        if(selection.owner!=previous_owner.owner)++owner_changes;
+        if(selection.owner!=previous_owner.owner||selection.ready!=previous_owner.ready||
+           selection.ambiguous!=previous_owner.ambiguous) {
+            if(owner_reports<200) {
+                ++owner_reports;
+                std::cout<<"gamepad_owner ms="<<elapsed<<" id="<<selection.owner
+                    <<" neutral_armed="<<selection.ready<<" ambiguous="<<selection.ambiguous<<"\n";
+            }
+        }
+        previous_owner=selection;
         if(smoke)break;
         std::cout<<std::flush;
         Sleep(20);
     }while(GetTickCount64()-start<45000);
     std::cout<<"sdl3_probe_result=complete scans="<<scans<<" errors="<<errors
-        <<" opened="<<added<<" disconnected="<<removed<<" sample_changes="<<changes<<" sample_reports="<<reports<<"\n";
+        <<" opened="<<added<<" disconnected="<<removed<<" sample_changes="<<changes<<" sample_reports="<<reports
+        <<" owner_changes="<<owner_changes<<" final_owner="<<previous_owner.owner<<"\n";
     return errors?1:0;
 }

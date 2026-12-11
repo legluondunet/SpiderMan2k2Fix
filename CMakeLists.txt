@@ -186,3 +186,8 @@ add_executable(video_information_render_test tests/video_information_render_test
 target_compile_features(video_information_render_test PRIVATE cxx_std_17)
 target_include_directories(video_information_render_test PRIVATE src)
 add_test(NAME video_information_render COMMAND video_information_render_test)
+
+add_executable(sdl3_ownership_test tests/sdl3_ownership_test.cpp)
+target_compile_features(sdl3_ownership_test PRIVATE cxx_std_17)
+target_include_directories(sdl3_ownership_test PRIVATE src)
+add_test(NAME sdl3_ownership COMMAND sdl3_ownership_test)
