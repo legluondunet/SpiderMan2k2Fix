@@ -28,3 +28,9 @@ Build 143 Wine log: two mapped pads at boot, Sony owns first, disconnect transfe
 Maintainer observed continuous camera rotation with a connected controller in both `--launch-sdl3-test` and `--launch-video-lock-test`, but a stationary camera with no controller. SDL3 reports neutral trigger states and near-neutral sticks; it does not drive engine actions yet. A native mapping issue is suspected, not a confirmed trigger assignment.
 
 `--launch-sdl3-isolation-test` additionally bypasses the verified joystick-specific logical-to-object lookup (US 1.3 VA 0x8218f9 -> existing unsupported control return at 0x821a03). Mouse and keyboard branches remain untouched. DirectInput enumeration and polling still run, and SDL3 remains read-only. This is a narrow A/B diagnostic, not final native controller replacement. Test camera stability using keyboard with a connected pad; compare with `--launch-sdl3-test`. If rotation remains, audit the other native controller consumers and device-enumeration path before changing calibration.
+
+## Native isolation acceptance (build 145)
+
+Wine: maintainer confirmed the camera is stationary with the DualShock 4 connected under `--launch-sdl3-isolation-test`. Prior comparison had rotation with a connected pad both with and without SDL3, absent without a pad. SDL3 remained read-only; the trigger-specific cause is unproven. CI passed. Game exit 40 instead of earlier 38 remains unexplained. No full removal of native enumeration/polling is claimed.
+
+Next step: use `tools/inspect_controller_consumers.py` against the exact original US 1.3 executable, alongside `tools/inspect_mouse_input.py`. Identify controller vtable candidates and script-control registration references before choosing the semantic bridge. Existing isolation remains the A/B reference; no additional executable changes in this audit-only commit.
