@@ -61,5 +61,26 @@ int main() {
     const auto unknown_fast=data;
     if(normalize(data.data(),data.size(),timing_hash)||data!=unknown_fast)return 14;
     if(prepare(data.data(),data.size()-1,timing_hash))return 15;
+    data=with_waits;
+    for(const auto& edit:mouse_menu::edits)
+        std::copy_n(edit.original.begin(),edit.length,data.begin()+edit.offset);
+    const auto mouse_original=data;
+    if(!mouse_menu::matches(data.data(),data.size(),false))return 16;
+    mouse_menu::copy_edits(data.data(),true);
+    if(!mouse_menu::matches(data.data(),data.size(),true))return 17;
+    mouse_menu::copy_edits(data.data(),false);
+    if(data!=mouse_original)return 18;
+    data[mouse_menu::edits.back().offset]^=1;
+    if(mouse_menu::matches(data.data(),data.size(),false))return 19;
+    if(mouse_menu::matches(data.data(),data.size()-1,false))return 20;
+    // Confirm each new unconditional jump lands on the audited boundary.
+    const std::size_t mouse_destinations[]={98222+1480,98222+1576,
+        99840+180,99840+360,99840+500,100774+422,91982+604};
+    unsigned jumps=0;
+    for(const auto& e:mouse_menu::edits) {
+        if(e.trial[0]!=5||e.trial[1]!=3)continue;
+        if(jumps>=7||e.offset+4+e.trial[2]+256u*e.trial[3]!=mouse_destinations[jumps++])return 21;
+    }
+    if(jumps!=7)return 22;
     return 0;
 }

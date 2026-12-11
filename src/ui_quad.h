@@ -580,6 +580,24 @@ inline bool enlarge_control_options_label(const Quad& in,Quad& out,const Bounds&
     scale_text_run(in,out,b,w,h,.30f*w,1.4f);
     return true;
 }
+// Compact Control Options: its vibration row has moved from y=.60 to
+// y=.50. Scale the complete native label and value about their own column
+// centers; the generic centered-entry rule splits this off-center run.
+inline bool enlarge_compact_vibration(const Quad& in,Quad& out,const Bounds& b,int w,int h,
+                                      bool compact_controls) {
+    if(!compact_controls||!combat_layout_size(w,h)||
+       !combat_depth(in,.000248333f,248333.f))return false;
+    const float cy=(b.t+b.b)*.5f;
+    if(std::fabs(cy-.493f*h)>.018f*h||
+       b.b-b.t<.018f*h||b.b-b.t>.052f*h||
+       b.r-b.l<=0||b.r-b.l>.045f*w||
+       !detail_glyph(in,b,.080078125f,true))return false;
+    const bool label=b.l>=.15f*w&&b.r<=.45f*w;
+    const bool value=b.l>=.73f*w&&b.r<=.87f*w;
+    if(!label&&!value)return false;
+    scale_text_run(in,out,b,w,h,(label?.30f:.80f)*w,1.4f);
+    return true;
+}
 // Loading F7: Please Wait and central hints share the 28/512 atlas
 // row but occupy separate depths. Preserve line centers and logo.
 inline bool enlarge_loading_text(const Quad& in,Quad& out,const Bounds& b,int w,int h) {

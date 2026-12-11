@@ -113,4 +113,48 @@ bool prepare(unsigned char* bytes,std::size_t size,Hash hash) {
 }
 } // namespace reveal_timing
 
+// First mouse-removal trial: Control Options only. Keep the original
+// widgets allocated for native cleanup; never show the mouse-only rows.
+// Native main-page selection becomes 0=controller, 1=keyboard, 2=vibration.
+// All offsets and instruction boundaries are from the US 1.3 mouse audit.
+namespace mouse_menu {
+inline constexpr std::array<Edit,14> edits{{
+    // position_buttons: compact vibration row, omit mouse widgets/arrows.
+    {98222+524,6,{0x01,0x1d,0x19,0x3f,0x9a,0x99},{0x01,0x1d,0x00,0x3f,0x00,0x00}},
+    {98222+658,6,{0x01,0x1d,0x19,0x3f,0x9a,0x99},{0x01,0x1d,0x00,0x3f,0x00,0x00}},
+    {98222+1454,4,{0x06,0x1d,0xfc,0xff},{0x05,0x03,0x16,0x00}},
+    {98222+1520,4,{0x06,0x1d,0xfc,0xff},{0x05,0x03,0x34,0x00}},
+    // show_buttons: same omissions on return from either setup submenu.
+    {99840+120,4,{0x06,0x1d,0xfc,0xff},{0x05,0x03,0x38,0x00}},
+    {99840+300,4,{0x06,0x1d,0xfc,0xff},{0x05,0x03,0x38,0x00}},
+    {99840+412,4,{0x06,0x1d,0xfc,0xff},{0x05,0x03,0x54,0x00}},
+    // change_focus_main: wrap at 2; bypass old mouse focus branch,
+    // map vibration to 2 and align the native selection indicator.
+    {100774+94,6,{0x01,0x1d,0x80,0x40,0,0},{0x01,0x1d,0x00,0x40,0,0}},
+    {100774+116,6,{0x01,0x0d,0x80,0x40,0,0},{0x01,0x0d,0x00,0x40,0,0}},
+    {100774+328,4,{0x06,0x1d,0xf8,0xff},{0x05,0x03,0x5a,0x00}},
+    {100774+430,6,{0x01,0x0b,0x40,0x40,0,0},{0x01,0x0b,0x00,0x40,0,0}},
+    {100774+452,6,{0x01,0x1d,0x19,0x3f,0x9a,0x99},{0x01,0x1d,0x00,0x3f,0x00,0x00}},
+    // make_selection_main: vibration now index 2, which also makes the
+    // old mouse setup case unreachable (the earlier case exits directly).
+    {107090+8,6,{0x01,0x0b,0x40,0x40,0,0},{0x01,0x0b,0x00,0x40,0,0}},
+    // set_controls: retain controller and keyboard, skip mouse callbacks.
+    {91982+490,6,{0x0b,0x1d,0x00,0x00,0x01,0x00},{0x05,0x03,0x6e,0x00,0x00,0x1e}}
+}};
+inline bool matches(const unsigned char* bytes,std::size_t size,bool applied) noexcept {
+    if(!bytes||size!=frontend_typography::script_size)return false;
+    for(const auto& e:edits) {
+        const auto& expected=applied?e.trial:e.original;
+        if(!std::equal(expected.begin(),expected.begin()+e.length,bytes+e.offset))return false;
+    }
+    return true;
+}
+inline void copy_edits(unsigned char* bytes,bool applied) noexcept {
+    for(const auto& e:edits) {
+        const auto& value=applied?e.trial:e.original;
+        std::copy_n(value.begin(),e.length,bytes+e.offset);
+    }
+}
+} // namespace mouse_menu
+
 }

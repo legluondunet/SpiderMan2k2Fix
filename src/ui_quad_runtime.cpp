@@ -3,6 +3,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <commctrl.h>
 #include "ui_quad.h"
 #include "script_observation.h"
 #include "pause_typography.h"
@@ -138,6 +139,49 @@ using GetCreation=HRESULT (WINAPI*)(void*,CreationParameters*);
 HWND observed_focus_window=nullptr;
 HHOOK focus_hook=nullptr;
 unsigned focus_events=0;
+// Mouse-free trial: change only the cursor of the game's own client area.
+// Do not alter ShowCursor's display counter, the class cursor, capture,
+// clipping, pointer position or any other window's message handling.
+HWND cursor_policy_window=nullptr;
+constexpr UINT_PTR cursor_subclass_id=0x534d3246u;
+bool cursor_window_active(HWND window) noexcept {
+    if(!window||GetForegroundWindow()!=window||IsIconic(window))return false;
+    DWORD pid=0;
+    return GetWindowThreadProcessId(window,&pid)==GetCurrentThreadId()&&pid==GetCurrentProcessId();
+}
+void hide_game_cursor(HWND window) noexcept {
+    if(window!=cursor_policy_window||!cursor_window_active(window)||!GetCursor())return;
+    POINT position{};
+    if(!GetCursorPos(&position)||WindowFromPoint(position)!=window)return;
+    RECT client{};
+    if(!ScreenToClient(window,&position)||!GetClientRect(window,&client)||!PtInRect(&client,position))return;
+    SetCursor(nullptr);
+}
+LRESULT CALLBACK mouse_cursor_subclass(HWND window,UINT message,WPARAM wp,LPARAM lp,
+    UINT_PTR id,DWORD_PTR) {
+    if(message==WM_SETCURSOR&&reinterpret_cast<HWND>(wp)==window&&
+       LOWORD(lp)==HTCLIENT&&cursor_window_active(window)) {
+        SetCursor(nullptr);
+        return TRUE;
+    }
+    if(message==WM_NCDESTROY) {
+        RemoveWindowSubclass(window,mouse_cursor_subclass,id);
+        if(cursor_policy_window==window)cursor_policy_window=nullptr;
+    }
+    return DefSubclassProc(window,message,wp,lp);
+}
+void install_game_cursor_policy(HWND window) noexcept {
+    if(!video_lock_trial_enabled()||!window||cursor_policy_window)return;
+    DWORD pid=0;
+    if(GetWindowThreadProcessId(window,&pid)!=GetCurrentThreadId()||pid!=GetCurrentProcessId())return;
+    const bool installed=SetWindowSubclass(window,mouse_cursor_subclass,cursor_subclass_id,0)!=FALSE;
+    if(installed) {
+        cursor_policy_window=window;
+        hide_game_cursor(window);
+    }
+    log_line(installed?"mouse_cursor_policy=installed scope=foreground_game_client showcursor_counter=unchanged\n":
+        "mouse_cursor_policy=failed scope=foreground_game_client\n",false,true);
+}
 const char* focus_message(UINT m) noexcept {
     switch(m) {
         case WM_ACTIVATEAPP:return "WM_ACTIVATEAPP";
@@ -209,6 +253,7 @@ void ensure_focus_observer(void* d,ULONGLONG now) noexcept {
                 <<" same_thread="<<(tid==GetCurrentThreadId())<<"\n";
             log_line(line.str(),false,true);return;
         }
+        install_game_cursor_policy(p.focus);
         observed_focus_window=p.focus;
         focus_hook=SetWindowsHookExW(WH_CALLWNDPROC,observe_focus_message,nullptr,tid);
         const DWORD error=focus_hook?0:GetLastError();
@@ -230,6 +275,7 @@ thread_local video_mode_observation::Sample latest_video_sample;
 thread_local video_information_render::Frame video_page_frame;
 thread_local unsigned control_options_arrows=0;
 thread_local std::uintptr_t video_locked_script=0;
+thread_local bool compact_mouse_menu=false;
 thread_local bool video_page_owner=false;
 thread_local unsigned video_page_reports=0;
 thread_local bool video_signature_reported=false;
@@ -573,7 +619,11 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             if(valid&&mapped&&frontend_geometry_enabled()) {
                 frontend_width=ui_quad::restore_frontend_width(in,corrected,bounds,int(v.width),int(v.height));
                 if(frontend_width==ui_quad::FrontendWidth::none) {
-                    if(ui_quad::enlarge_control_options_label(in,corrected,bounds,int(v.width),int(v.height),
+                    if(ui_quad::enlarge_compact_vibration(in,corrected,bounds,int(v.width),int(v.height),
+                            compact_mouse_menu&&menu_title_context.controls(frontend_carousel.submenu()))) {
+                        frontend_menu_text=ui_quad::FrontendMenuText::entry;
+                    }
+                    else if(ui_quad::enlarge_control_options_label(in,corrected,bounds,int(v.width),int(v.height),
                             menu_title_context.controls(frontend_carousel.submenu())?3u:control_options_arrows,
                             !frontend_carousel.seen())) {
                         frontend_menu_text=ui_quad::FrontendMenuText::entry;
@@ -729,6 +779,8 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     if(!d)return E_POINTER;
     const HRESULT result=method<LoadingPresent>(d,15)(d,source,dest,override_window,dirty);
     observe_presented_menu_title(result==S_OK);
+    // Also cover native SetCursor calls between window messages.
+    if(cursor_policy_window&&result==S_OK)hide_game_cursor(cursor_policy_window);
     if(!loading_trial_enabled())return result;
     auto& state=loading_frame;
     ++state.serial;
@@ -954,7 +1006,7 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
     typography_logged.fill(false);
     frontend_plan.clear();
     frontend_logged.fill(false);
-    video_locked_script=0;video_page_owner=false;video_page_frame.reset();control_options_arrows=0;menu_title_evidence={};menu_title_context.reset();
+    video_locked_script=0;compact_mouse_menu=false;video_page_owner=false;video_page_frame.reset();control_options_arrows=0;menu_title_evidence={};menu_title_context.reset();
     combat_panel_seen=false;
     combat_geometry_samples=0;
     pause_confirmation_seen=false;
@@ -991,6 +1043,18 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                 auto plan_digest=digest;
                 const bool dialog_trial=typography_enabled()&&ui_enabled();
                 bool video_already_locked=false;
+                // Normalize only the private snapshot, and require the complete
+                // known locked digest after reversing both independent edits.
+                bool mouse_already_applied=false;
+                if(dialog_trial&&video_lock_trial_enabled()&&
+                   video_menu_lock::mouse_menu::matches(copy.data(),copy.size(),true)) {
+                    auto normalized=copy;
+                    video_menu_lock::mouse_menu::copy_edits(normalized.data(),false);
+                    if(video_menu_lock::reveal_timing::normalize(normalized.data(),normalized.size(),script_sha)) {
+                        video_menu_lock::mouse_menu::copy_edits(copy.data(),false);
+                        mouse_already_applied=true;
+                    }
+                }
                 const bool reveal_already_fast=dialog_trial&&video_lock_trial_enabled()&&
                     video_menu_lock::reveal_timing::normalize(copy.data(),copy.size(),script_sha);
                 if(reveal_already_fast)resource_digest=std::string(video_menu_lock::combined_sha);
@@ -1093,6 +1157,23 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                                 }
                                 line<<" video_reveal_timing="<<reveal_status
                                     <<" native_delay_calls_preserved=1 target_wait_ms=0";
+                                const char* mouse_status="guard_rejected";
+                                if(mouse_already_applied)mouse_status="already_applied";
+                                else if(!writable)mouse_status="buffer_not_writable";
+                                else if(video_menu_lock::mouse_menu::matches(live,size,false)) {
+                                    std::vector<unsigned char> candidate(live,live+size);
+                                    if(video_menu_lock::reveal_timing::normalize(candidate.data(),candidate.size(),script_sha)) {
+                                        // Exact full image verified, with reveal edits reversed
+                                        // only on the private copy. Publish menu-specific bytes.
+                                        for(const auto& edit:video_menu_lock::mouse_menu::edits)
+                                            std::memcpy(live+edit.offset,edit.trial.data(),edit.length);
+                                        mouse_status="applied";
+                                    }
+                                }
+                                compact_mouse_menu=std::strcmp(mouse_status,"applied")==0||
+                                    std::strcmp(mouse_status,"already_applied")==0;
+                                line<<" mouse_menu_trial="<<mouse_status
+                                    <<" scope=control_options_only entries=3";
                             }
                             line<<" video_menu_lock="<<lock_status<<" visual_redesign=trial";
                         }
