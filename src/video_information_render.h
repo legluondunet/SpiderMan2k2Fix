@@ -80,12 +80,30 @@ inline unsigned label_bits(const ui_quad::Quad& q,const ui_quad::Bounds& b,int w
 struct Frame {
     unsigned arrows=0,labels=0;
     int width=0,height=0;
-    bool started=false,previous=false,drawn=false;
+    bool started=false,previous=false,drawn=false,present_checked=false;
+    unsigned deferred=0;
     void reset() noexcept {*this={};}
+    bool native_candidate() const noexcept {
+        // Four exact arrows plus the two leading glyphs of both
+        // native rows. Custom Setup may still be entering the panel.
+        return started&&arrows==15&&(labels&15)==15;
+    }
     void begin(int w,int h) noexcept {
-        previous=started&&width==w&&height==h&&arrows==15&&labels==63;
+        const bool same=started&&width==w&&height==h;
+        if(!same||!native_candidate()||drawn)deferred=0;
+        previous=same&&arrows==15&&labels==63;
         started=true;width=w;height=h;
-        arrows=labels=0;drawn=false;
+        arrows=labels=0;drawn=false;present_checked=false;
+    }
+    bool defer_native_present() noexcept {
+        // Do not alter the multi-frame recognition of the replacement.
+        // Keep the last displayed image for at most three candidate
+        // frames, and never defer the same backdrop twice.
+        if(present_checked)return false;
+        present_checked=true;
+        if(!native_candidate()||previous||drawn||deferred>=3)return false;
+        ++deferred;
+        return true;
     }
     void note_arrow(unsigned bit) noexcept {if(started)arrows|=bit;}
     void note_label(unsigned bit) noexcept {if(started)labels|=bit;}

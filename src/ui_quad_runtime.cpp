@@ -699,6 +699,27 @@ bool loading_window_focused(HWND window) noexcept {
 extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* source,
     const RECT* dest,HWND override_window,const RGNDATA* dirty) {
     if(!d)return E_POINTER;
+    // The native panel is recognized at draw time; its first complete
+    // signature is only usable by the replacement on the next frame.
+    // Avoid presenting that intermediate panel, not by sleeping or
+    // changing the game menu's input or transition logic.
+    if(video_lock_trial_enabled()&&ui_enabled()&&frontend_geometry_enabled()&&video_locked_script&&
+       frontend_carousel.submenu()&&latest_video_sample.available&&
+       latest_video_sample.surface.width==unsigned(video_page_frame.width)&&
+       latest_video_sample.surface.height==unsigned(video_page_frame.height)&&
+       video_page_frame.native_candidate()&&!video_page_frame.previous&&!video_page_frame.drawn&&
+       !video_page_frame.present_checked&&video_page_frame.deferred<3&&
+       (!override_window||override_window==observed_focus_window)&&
+       loading_window_focused(observed_focus_window)&&
+       method<LoadingCooperative>(d,3)(d)==S_OK&&video_page_frame.defer_native_present()) {
+        loading_frame.evidence.reset();loading_frame.submitted_device=nullptr;
+        try {
+            log_line("video_information_present=deferred arrows="+std::to_string(video_page_frame.arrows)+
+                " labels="+std::to_string(video_page_frame.labels)+
+                " count="+std::to_string(video_page_frame.deferred)+"\\n",true);
+        }catch(...) {}
+        return S_OK;
+    }
     const HRESULT result=method<LoadingPresent>(d,15)(d,source,dest,override_window,dirty);
     if(!loading_trial_enabled())return result;
     auto& state=loading_frame;

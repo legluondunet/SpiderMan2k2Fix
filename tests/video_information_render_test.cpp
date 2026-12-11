@@ -10,6 +10,30 @@ int main() {
     f.note_label(63);f.begin(1920,1200);if(f.previous)return 11;
     f.note_arrow(15);f.note_label(63);f.reset();
     f.begin(1920,1200);if(f.previous)return 12;
+    // Do not present an identified native transition frame, but keep
+    // unrelated menus and a successfully replaced frame untouched.
+    Frame p;p.begin(1920,1080);p.note_arrow(3);p.note_label(15);
+    if(p.defer_native_present())return 17;
+    p.begin(1920,1080);p.note_arrow(15);p.note_label(7);
+    if(p.defer_native_present())return 18;
+    p.begin(1920,1080);p.note_arrow(15);p.note_label(15);
+    if(!p.defer_native_present()||p.defer_native_present())return 19;
+    p.begin(1920,1080);p.note_arrow(15);p.note_label(63);
+    if(!p.defer_native_present())return 20;
+    p.begin(1920,1080);p.note_arrow(15);p.note_label(63);
+    if(!p.ready()||p.defer_native_present())return 21;
+    p.drawn=true;p.begin(1920,1080);
+    if(p.deferred!=0)return 22;
+    p.reset();
+    for(unsigned i=0;i<4;++i) {
+        p.begin(1920,1080);p.note_arrow(15);p.note_label(15);
+        if(p.defer_native_present()!=(i<3))return 23;
+    }
+    p.begin(1920,1080);p.begin(1920,1080);
+    p.note_arrow(15);p.note_label(63);
+    if(!p.defer_native_present())return 24;
+    p.reset();p.begin(1920,1080);p.note_arrow(15);p.note_label(63);p.drawn=true;
+    if(p.defer_native_present())return 25;
     video_mode_observation::Sample s{};ui_quad::Vertex v{0,0,.000248333f,248333.f,0xffffffff,0,0};
     if(!page(s,1920,1080,v).empty())return 5;
     s.available=true;s.surface.format=22;
