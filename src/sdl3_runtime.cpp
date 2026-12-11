@@ -25,8 +25,8 @@ struct Session {
     sdl3_menu_events::Policy menu;
     sdl3_menu_events::StartPolicy start;
     sdl3_gameplay_axes::Policy movement;
-    std::array<float,2> last_movement{};
-    unsigned movement_reports=0;
+    std::array<float,4> last_movement{};
+    std::array<unsigned,2> axis_reports{};
     unsigned reports=0,menu_reports=0,gate_reports=0,pause_reports=0;
     ULONGLONG next_gate_report=0;
     const char* gate="not_called";
@@ -74,15 +74,16 @@ const char* native_menu_gate(Session& s,void* self) noexcept {
         s.native_disable!=0,s.native_block!=0);
 }
 // The native jump thunk is shared by logical current-value consumers.
-// Always call its unmodified body, and augment only the two verified
-// player-one joystick actions. The native keyboard path remains intact.
+// Always call its unmodified body, and augment only the four verified
+// player-one joystick axes. The native keyboard path remains intact.
 constexpr std::uintptr_t current_thunk=0x401c94,current_body=0x7c43c0;
 constexpr unsigned char current_sig[]{0xe9,0x27,0x27,0x3c,0x00};
 std::array<unsigned char,5> movement_jump{};
 using NativeCurrent=float(__thiscall*)(void*,int);
 float __fastcall movement_current(void* manager,void*,int action) {
     const float native=reinterpret_cast<NativeCurrent>(current_body)(manager,action);
-    if(action!=sdl3_gameplay_axes::x_action&&action!=sdl3_gameplay_axes::y_action)return native;
+    const int axis=sdl3_gameplay_axes::axis_index(action);
+    if(axis<0)return native;
     if(owner_thread.load(std::memory_order_relaxed)!=GetCurrentThreadId()||!session)return native;
     auto& s=*session;
     if(manager!=*reinterpret_cast<void* const*>(0x9473a8)||
@@ -94,11 +95,13 @@ float __fastcall movement_current(void* manager,void*,int action) {
     if(!game||!game[8]||game[9]||game[16]||game[0x18b])return native;
     const float pad=s.movement.read(action);
     const float result=sdl3_gameplay_axes::combine(native,pad);
-    const unsigned i=action==sdl3_gameplay_axes::x_action?0:1;
-    if(s.movement_reports<80&&std::fabs(pad-s.last_movement[i])>.12f) {
-        ++s.movement_reports;s.last_movement[i]=pad;
+    const auto i=static_cast<unsigned>(axis);
+    auto& count=s.axis_reports[i/2];
+    if(count<80&&(std::fabs(pad-s.last_movement[i])>.12f||
+       (pad==0.f&&s.last_movement[i]!=0.f))) {
+        ++count;s.last_movement[i]=pad;
         try {
-            if(s.reporter)s.reporter("sdl3_movement_query action="+std::to_string(action)+
+            if(s.reporter)s.reporter(std::string(i<2?"sdl3_movement_query":"sdl3_camera_query")+" action="+std::to_string(action)+
                 " native="+std::to_string(native)+" pad="+std::to_string(pad)+
                 " result="+std::to_string(result)+" scope=gameplay\n");
         }catch(...){}
@@ -128,7 +131,7 @@ void install_movement_hook(Reporter report) noexcept {
         reinterpret_cast<std::uintptr_t>(&movement_current)-(current_thunk+5));
     std::memcpy(movement_jump.data()+1,&displacement,4);
     movement_hook_installed=write_current_thunk(movement_jump.data());
-    report(movement_hook_installed?"sdl3_movement_hook=installed actions=194,195 native_current=preserved\n":
+    report(movement_hook_installed?"sdl3_movement_hook=installed actions=194,195,196,197 native_current=preserved\n":
         "sdl3_movement_hook=rejected reason=protection\n");
 }
 void remove_movement_hook() noexcept {
