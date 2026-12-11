@@ -488,6 +488,7 @@ struct Snapshot {
     }
 } snapshot;
 ui_quad::FrontendCarouselContext frontend_carousel;
+thread_local ui_quad::FrontendCarouselContext sdl_menu_frame;
 }
 extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT count,
                                                     const void* vertices,UINT stride) {
@@ -573,9 +574,10 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             }
             const bool startup_notice_text=valid&&mapped&&typography_enabled()&&
                 !frontend_geometry_enabled()&&ui_quad::enlarge_startup_notice_text(in,corrected,bounds,int(v.width),int(v.height));
-            if(valid&&enabled&&frontend_geometry_enabled())
+            if(valid&&enabled&&frontend_geometry_enabled()) {
                 frontend_carousel.observe(in,bounds,int(v.width),int(v.height));
-            else frontend_carousel.reset();
+                sdl_menu_frame.observe(in,bounds,int(v.width),int(v.height));
+            }else frontend_carousel.reset();
             // The measured title precedes all menu body glyphs. Use the
             // last presented title, not a fully revealed native menu.
             if(enabled&&frontend_geometry_enabled()&&video_locked_script) {
@@ -794,7 +796,9 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     const auto window=observed_focus_window;
     using loading_frame_evidence::Kind;
     const bool focused=loading_window_focused(window);
-    sdl3_runtime::observe(focused&&result==S_OK,sdl_report);
+    const bool sdl_frontend=result==S_OK&&(sdl_menu_frame.seen()||sdl_menu_frame.submenu());
+    sdl_menu_frame.reset();
+    sdl3_runtime::observe(focused&&result==S_OK,sdl_frontend,sdl_report);
     const bool valid=result==S_OK&&state.submitted_device==d&&
         now>=state.submitted&&now-state.submitted<=250&&
         (!override_window||override_window==window)&&focused;

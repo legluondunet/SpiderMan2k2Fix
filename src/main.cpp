@@ -2405,10 +2405,11 @@ static void configure_hd_quality(const fs::path& game) {
 }
 
 static int native_launch(NativeMode mode=NativeMode::borderless,
-                         movie_fix::Policy policy=movie_fix::Policy::automatic,bool hd=false,bool trace_audio=false,bool audio_fix=false,bool local_media=true,bool ui_test=false,bool fov_trial=false,bool original_ui=false,bool typography_trial=false,bool force_classic=false,bool trace_loading=false,bool loading_trial=false,bool video_lock_trial=false,bool sdl3_trial=false,bool gamepad_mapping_trial=false) {
+                         movie_fix::Policy policy=movie_fix::Policy::automatic,bool hd=false,bool trace_audio=false,bool audio_fix=false,bool local_media=true,bool ui_test=false,bool fov_trial=false,bool original_ui=false,bool typography_trial=false,bool force_classic=false,bool trace_loading=false,bool loading_trial=false,bool video_lock_trial=false,bool sdl3_trial=false,bool gamepad_mapping_trial=false,bool sdl3_menu_trial=false) {
     const auto root=executable_dir(), game=root/L"game";
     require(!sdl3_trial||video_lock_trial,"SDL3 read-only trial requires combined menu trial");
     require(!gamepad_mapping_trial||sdl3_trial,"Native gamepad mapping isolation requires SDL3 observation");
+    require(!sdl3_menu_trial||gamepad_mapping_trial,"SDL3 frontend events require native isolation");
     require(!video_lock_trial||loading_trial,"Video menu lock trial requires the combined loading test");
     require(!trace_loading||typography_trial,"Loading diagnostic requires the verified typography trial");
     require(!loading_trial||(typography_trial&&!trace_loading),"Loading trial requires the verified typography mode without debugger");
@@ -2489,7 +2490,7 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
     BOOL created=FALSE;
     DWORD create_error=0;
     {
-        std::optional<ChildTraceEnvironment> env,aspect_env,ui_env,typography_env,loading_env,tip_duration_env,wait_duration_env,video_lock_env,sdl3_env;
+        std::optional<ChildTraceEnvironment> env,aspect_env,ui_env,typography_env,loading_env,tip_duration_env,wait_duration_env,video_lock_env,sdl3_env,sdl3_menu_env;
         if(hd) {
             env.emplace(L"SPIDERMAN2K2FIX_MOVIE_TRACE",trace_file.c_str());
             const bool automatic=settings.aspect==graphics::Aspect::automatic;
@@ -2500,7 +2501,10 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
             loading_env.emplace(L"SPIDERMAN2K2FIX_LOADING_TRIAL",loading_trial?L"on":L"off");
             video_lock_env.emplace(L"SPIDERMAN2K2FIX_VIDEO_LOCK_TRIAL",video_lock_trial?L"on":L"off");
             sdl3_env.emplace(L"SPIDERMAN2K2FIX_SDL3_TRIAL",sdl3_trial?L"on":L"off");
-            if(sdl3_trial)std::cout<<"sdl3_runtime_trial=read_only engine_input_writes=0\n";
+            sdl3_menu_env.emplace(L"SPIDERMAN2K2FIX_SDL3_MENU_TRIAL",sdl3_menu_trial?L"on":L"off");
+            if(sdl3_trial)std::cout<<(sdl3_menu_trial?
+                "sdl3_runtime_trial=frontend_events native_mapping=isolated\n":
+                "sdl3_runtime_trial=read_only engine_input_writes=0\n");
             if(video_lock_trial)std::cout<<"video_menu_lock_trial=1 visual_redesign=0\n";
             if(loading_trial) {
                 tip_duration_env.emplace(L"SPIDERMAN2K2FIX_LOADING_TIPS_MS",std::to_wstring(loading.tips_ms).c_str());
@@ -3007,7 +3011,7 @@ static bool runtime_log_enabled() {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--audit-cd2-resources [image]\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--launch-classic\n--launch-ui-test [--original-ui]\n--launch-fov-test [--original-ui]\n--launch-typography-test\n--diagnose-loading\n--launch-loading-test\n--launch-video-lock-test\n--launch-sdl3-test\n--launch-sdl3-isolation-test\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--inspect-menu-resources [package]\n--inspect-script-index\n--probe-controller-hotplug\n--probe-sdl3\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--audit-cd2-resources [image]\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--launch-classic\n--launch-ui-test [--original-ui]\n--launch-fov-test [--original-ui]\n--launch-typography-test\n--diagnose-loading\n--launch-loading-test\n--launch-video-lock-test\n--launch-sdl3-test\n--launch-sdl3-isolation-test\n--launch-sdl3-menu-test\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--inspect-menu-resources [package]\n--inspect-script-index\n--probe-controller-hotplug\n--probe-sdl3\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
@@ -3036,6 +3040,7 @@ static int run(const std::vector<fs::path>& args) {
         else if(args.size()==2 && args[1]=="--launch-windowed") return logged_action("launch-windowed",[]{return native_launch(NativeMode::windowed);},false,runtime_log_enabled());
         else if(args.size()==2 && args[1]=="--launch-movie-fix") return logged_action("launch-movie-fix",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::forced);});
         else if(args.size()==2&&args[1]=="--launch-loading-test") return logged_action("launch-loading-test",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,false,true,false,false,true);});
+        else if(args.size()==2&&args[1]=="--launch-sdl3-menu-test") return logged_action("launch-sdl3-menu-test",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,false,true,false,false,true,true,true,true,true);});
         else if(args.size()==2&&args[1]=="--launch-sdl3-isolation-test") return logged_action("launch-sdl3-isolation-test",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,false,true,false,false,true,true,true,true);});
         else if(args.size()==2&&args[1]=="--launch-sdl3-test") return logged_action("launch-sdl3-test",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,false,true,false,false,true,true,true);});
         else if(args.size()==2&&args[1]=="--launch-video-lock-test") return logged_action("launch-video-lock-test",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,false,true,false,false,true,true);});
