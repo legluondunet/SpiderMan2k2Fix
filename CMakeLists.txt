@@ -201,3 +201,8 @@ add_executable(sdl3_menu_events_test tests/sdl3_menu_events_test.cpp)
 target_compile_features(sdl3_menu_events_test PRIVATE cxx_std_17)
 target_include_directories(sdl3_menu_events_test PRIVATE src)
 add_test(NAME sdl3_menu_events COMMAND sdl3_menu_events_test)
+
+add_executable(sdl3_gameplay_axes_test tests/sdl3_gameplay_axes_test.cpp)
+target_compile_features(sdl3_gameplay_axes_test PRIVATE cxx_std_17)
+target_include_directories(sdl3_gameplay_axes_test PRIVATE src)
+add_test(NAME sdl3_gameplay_axes COMMAND sdl3_gameplay_axes_test)
