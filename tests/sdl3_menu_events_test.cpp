@@ -48,5 +48,11 @@ int main(){
     s={};if(start.update(s,2,true)!=-1)return 29;
     s.buttons=1u<<6;if(start.update(s,2,true)!=28)return 30;
     if(start.update(s,0,true)!=-1||start.update(s,2,true)!=-1)return 31;
+    if(pause_action(true,false,false)!=PauseAction::open||
+       pause_action(false,true,true)!=PauseAction::resume||
+       pause_action(true,false,true)!=PauseAction::none||
+       pause_action(false,true,false)!=PauseAction::none||
+       pause_action(false,false,false)!=PauseAction::none||
+       pause_action(true,true,true)!=PauseAction::none)return 32;
     return 0;
 }

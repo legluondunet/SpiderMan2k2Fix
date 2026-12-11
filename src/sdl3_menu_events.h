@@ -33,6 +33,13 @@ inline unsigned mask(const State& s,unsigned previous=0) noexcept {
 // Start remains latched across gameplay/pause transitions. A held
 // button never reopens/closes the next scene. Losing eligibility or
 // ownership requires a fresh release before a subsequent press.
+enum class PauseAction { none,open,resume };
+inline constexpr PauseAction pause_action(bool gameplay,bool pause,bool paused) noexcept {
+    if(gameplay==pause)return PauseAction::none;
+    if(gameplay&&!paused)return PauseAction::open;
+    if(pause&&paused)return PauseAction::resume;
+    return PauseAction::none;
+}
 class StartPolicy {
     Id owner_=0;
     bool armed_=false,held_=false;

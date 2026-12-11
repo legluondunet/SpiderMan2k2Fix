@@ -3,7 +3,7 @@
 // Called exclusively from the existing game's GUI thread. Diagnostic only.
 namespace sdl3_runtime {
 using Reporter=void(*)(const std::string&) noexcept;
-enum class MenuContext { none,frontend,pause,gameplay };
+enum class MenuContext { none,frontend,pause,gameplay,exit_dialog };
 void observe(bool focused,MenuContext context,Reporter report) noexcept;
 void focus_lost(Reporter report) noexcept;
 void shutdown(Reporter report) noexcept;

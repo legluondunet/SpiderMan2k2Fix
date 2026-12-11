@@ -23,7 +23,7 @@ struct Session {
     Reporter reporter=nullptr;
     sdl3_menu_events::Policy menu;
     sdl3_menu_events::StartPolicy start;
-    unsigned reports=0,menu_reports=0,gate_reports=0;
+    unsigned reports=0,menu_reports=0,gate_reports=0,pause_reports=0;
     ULONGLONG next_gate_report=0;
     const char* gate="not_called";
     unsigned native_enable=0,native_disable=0,native_arbitration=0,native_abort=0,native_block=0;
@@ -39,6 +39,10 @@ constexpr std::uintptr_t controller_table=0x899f48,controller_array=0x9143b8;
 constexpr std::uintptr_t update_original=0x405f33,dispatch_original=0x405e48;
 using NativeUpdate=void(__thiscall*)(void*);
 using NativeDispatch=void(__thiscall*)(void*,int);
+using NativePause=void(__thiscall*)(void*);
+constexpr std::uintptr_t pause_on=0x40ff92,pause_off=0x404ae3;
+constexpr unsigned char pause_on_sig[]{0xe9,0xa9,0x5c,0x1b,0x00};
+constexpr unsigned char pause_off_sig[]{0xe9,0x38,0x13,0x1c,0x00};
 bool menu_trial() noexcept {
     static const bool result=[] {
         wchar_t value[8]{};
@@ -64,6 +68,41 @@ const char* native_menu_gate(Session& s,void* self) noexcept {
     return sdl3_menu_events::native_dispatch_gate(s.native_enable!=0,
         s.native_disable!=0,s.native_block!=0);
 }
+void handle_start_press(Session& s) noexcept {
+    // The global script pause_game(num) calls these exact no-argument
+    // thiscall methods on the current game object. is_paused() reads
+    // byte +0x18b. Require the rendered context to agree with it; do
+    // not toggle an unknown or transitional state.
+    if(std::memcmp(reinterpret_cast<const void*>(pause_on),pause_on_sig,sizeof(pause_on_sig))||
+       std::memcmp(reinterpret_cast<const void*>(pause_off),pause_off_sig,sizeof(pause_off_sig))) {
+        if(s.reporter)s.reporter("sdl3_pause_action=rejected reason=signature\n");
+        return;
+    }
+    auto* game=*reinterpret_cast<unsigned char**>(0x920690);
+    if(!game)return;
+    const auto paused=game[0x18b]!=0;
+    const auto action=sdl3_menu_events::pause_action(
+        s.menu_context==MenuContext::gameplay,s.menu_context==MenuContext::pause,paused);
+    if(action==sdl3_menu_events::PauseAction::none) {
+        if(s.reporter)s.reporter("sdl3_pause_action=rejected reason=context_state_mismatch\n");
+        return;
+    }
+    const bool opening=action==sdl3_menu_events::PauseAction::open;
+    menu_dispatching=true;
+    reinterpret_cast<NativePause>(opening?pause_on:pause_off)(game);
+    menu_dispatching=false;
+    // The native method may have changed the scene. Only read state
+    // again if the original game object is still current.
+    if(session==&s&&s.reporter&&s.pause_reports<48) {
+        ++s.pause_reports;
+        const auto current=*reinterpret_cast<unsigned char**>(0x920690);
+        try {
+            s.reporter(std::string("sdl3_pause_action=")+(opening?"open":"resume")+
+                " native_call=1 paused_before="+std::to_string(paused)+
+                " paused_after="+(current==game?std::to_string(current[0x18b]!=0):"unknown")+"\n");
+        }catch(...){}
+    }
+}
 void __fastcall menu_update(void* self,void*) {
     menu_calls.fetch_add(1,std::memory_order_relaxed);
     // Original update, including keyboard dispatch/arbitration, runs first.
@@ -87,13 +126,16 @@ void __fastcall menu_update(void* self,void*) {
     const auto normalized=sdl3_normalized::convert(s.previous_sample);
     const bool start_allowed=s.menu_context==MenuContext::pause||
         (s.menu_context==MenuContext::gameplay&&!s.native_arbitration);
-    const bool menu_allowed=s.menu_context==MenuContext::frontend||s.menu_context==MenuContext::pause;
+    const bool menu_allowed=s.menu_context==MenuContext::frontend||s.menu_context==MenuContext::pause||
+        s.menu_context==MenuContext::exit_dialog;
     const int start_id=s.start.update(normalized,s.previous.owner,start_allowed);
     int id=-1;
     if(start_id>=0){
-        // A Start edge wins the current tick; discard simultaneous
-        // menu edges and require neutral before ordinary navigation.
-        s.menu.reset();id=start_id;
+        // Start press calls the PC pause method; release only clears
+        // the latch. Do not send the ignored script Start events too.
+        s.menu.reset();
+        if(start_id==28)handle_start_press(s);
+        return;
     }else if(menu_allowed) {
         id=s.menu.update(normalized,s.previous.owner,true);
     }else s.menu.reset();
@@ -101,7 +143,7 @@ void __fastcall menu_update(void* self,void*) {
     if(id<0)return;
     const auto arbitration=s.native_arbitration;
     const auto scope=s.menu_context==MenuContext::pause?"pause":
-        s.menu_context==MenuContext::gameplay?"gameplay":"frontend";
+        s.menu_context==MenuContext::exit_dialog?"exit":"frontend";
     menu_dispatching=true;
     reinterpret_cast<NativeDispatch>(dispatch_original)(self,id);
     menu_dispatching=false;
@@ -117,6 +159,7 @@ const char* context_name(MenuContext c) noexcept {
         case MenuContext::frontend:return "frontend";
         case MenuContext::pause:return "pause";
         case MenuContext::gameplay:return "gameplay";
+        case MenuContext::exit_dialog:return "exit";
         default:return "none";
     }
 }
@@ -127,12 +170,12 @@ void report_menu_gate(Session& s,ULONGLONG now,Reporter report) {
     std::ostringstream line;
     line<<"sdl3_menu_gate tick_ms="<<now<<" calls="<<menu_calls.load(std::memory_order_relaxed)
         <<" foreign_calls="<<menu_foreign_calls.load(std::memory_order_relaxed)
-        <<" context="<<(s.menu_context==MenuContext::frontend||s.menu_context==MenuContext::pause)<<" context_kind="<<context_name(s.menu_context)<<" gate="<<s.gate<<" native_enable="<<s.native_enable
+        <<" context="<<(s.menu_context==MenuContext::frontend||s.menu_context==MenuContext::pause||s.menu_context==MenuContext::exit_dialog)<<" context_kind="<<context_name(s.menu_context)<<" gate="<<s.gate<<" native_enable="<<s.native_enable
         <<" native_disable="<<s.native_disable<<" native_arbitration="<<s.native_arbitration
         <<" native_abort="<<s.native_abort<<" native_block="<<s.native_block
         <<" owner="<<s.previous.owner<<" armed="<<s.previous.ready
         <<" mask="<<sdl3_menu_events::mask(sdl3_normalized::convert(s.previous_sample))
-        <<" events="<<s.menu_reports<<"\n";
+        <<" events="<<s.menu_reports<<" pause_calls="<<s.pause_reports<<"\n";
     report(line.str());
 }
 void install_menu_hook(Reporter report) noexcept {
@@ -283,9 +326,9 @@ void observe(bool focused,MenuContext context,Reporter report) noexcept {
         s.reporter=report;s.window=GetForegroundWindow();
         if(s.menu_context!=context&&menu_trial()) {
             s.menu.reset();
-            if(context==MenuContext::none||context==MenuContext::frontend)s.start.reset();
+            if(context==MenuContext::none||context==MenuContext::frontend||context==MenuContext::exit_dialog)s.start.reset();
             report(std::string("sdl3_menu_context=")+
-                ((context==MenuContext::frontend||context==MenuContext::pause)?"active":"inactive")+
+                ((context==MenuContext::frontend||context==MenuContext::pause||context==MenuContext::exit_dialog)?"active":"inactive")+
                 " kind="+context_name(context)+"\n");
         }
         s.menu_context=context;

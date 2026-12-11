@@ -490,6 +490,8 @@ struct Snapshot {
 ui_quad::FrontendCarouselContext frontend_carousel;
 thread_local ui_quad::FrontendCarouselContext sdl_menu_frame;
 thread_local void* sdl_pause_frame_device=nullptr;
+thread_local void* sdl_exit_frame_device=nullptr;
+thread_local unsigned sdl_exit_frame_panels=0;
 }
 extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT count,
                                                     const void* vertices,UINT stride) {
@@ -518,6 +520,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
     }
     const void* chosen=vertices;
     bool submitted_loading_tip=false,submitted_loading_wait=false,submitted_pause_backdrop=false;
+    unsigned submitted_exit_panel=0;
     unsigned submitted_loading_tile=0;
     ui_quad::Quad corrected{};
     try {
@@ -622,6 +625,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 }
             }else video_page_frame.reset();
             if(valid&&enabled&&frontend_geometry_enabled()) {
+                submitted_exit_panel=ui_quad::exit_dialog_panel(in,bounds,int(v.width),int(v.height));
                 if(video_information_render::backdrop(in,bounds,int(v.width),int(v.height)))control_options_arrows=0;
                 control_options_arrows|=ui_quad::control_options_arrow(in,bounds,int(v.width),int(v.height));
             }else if(!frontend_geometry_enabled())control_options_arrows=0;
@@ -759,9 +763,14 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 log_line(line.str());first=false;++samples;
             }
         }
-    }catch(...) {chosen=vertices;submitted_loading_tip=false;submitted_loading_wait=false;submitted_loading_tile=0;submitted_pause_backdrop=false;}
+    }catch(...) {chosen=vertices;submitted_loading_tip=false;submitted_loading_wait=false;submitted_loading_tile=0;submitted_pause_backdrop=false;submitted_exit_panel=0;}
     const auto result=draw(d,primitive,count,chosen,stride);
     if(submitted_pause_backdrop&&SUCCEEDED(result))sdl_pause_frame_device=d;
+    if(submitted_exit_panel&&SUCCEEDED(result)) {
+        if(sdl_exit_frame_device!=d)sdl_exit_frame_panels=0;
+        sdl_exit_frame_device=d;
+        sdl_exit_frame_panels|=submitted_exit_panel;
+    }
     if((submitted_loading_tip||submitted_loading_wait||submitted_loading_tile)&&SUCCEEDED(result))
         loading_frame.submit(d,GetTickCount64(),submitted_loading_tip,submitted_loading_wait,submitted_loading_tile);
     return result;
@@ -802,6 +811,9 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     const bool focused=loading_window_focused(window);
     const bool sdl_frontend=result==S_OK&&(sdl_menu_frame.seen()||sdl_menu_frame.submenu());
     const bool sdl_pause=result==S_OK&&sdl_pause_frame_device==d;
+    const bool sdl_exit=result==S_OK&&sdl_exit_frame_device==d&&sdl_exit_frame_panels==3&&
+        frontend_geometry_enabled();
+    sdl_exit_frame_device=nullptr;sdl_exit_frame_panels=0;
     sdl_menu_frame.reset();
     sdl_pause_frame_device=nullptr;
     const bool valid=result==S_OK&&state.submitted_device==d&&
@@ -814,7 +826,8 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     // the non-arbitrated controller update for gameplay.
     const bool sdl_gameplay=result==S_OK&&combat_geometry_enabled()&&
         !frontend_geometry_enabled()&&kind==Kind::none&&!state.active;
-    const auto sdl_context=sdl_frontend?sdl3_runtime::MenuContext::frontend:
+    const auto sdl_context=sdl_exit?sdl3_runtime::MenuContext::exit_dialog:
+        sdl_frontend?sdl3_runtime::MenuContext::frontend:
         sdl_pause?sdl3_runtime::MenuContext::pause:
         sdl_gameplay?sdl3_runtime::MenuContext::gameplay:sdl3_runtime::MenuContext::none;
     sdl3_runtime::observe(focused&&result==S_OK,sdl_context,sdl_report);
