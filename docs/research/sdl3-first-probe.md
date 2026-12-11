@@ -16,3 +16,9 @@ No change to ordinary game launch, original game files, mouse-free trial or nati
 - Wine: DualShock 4 054C:05C4 detected, all tested controls sampled, disconnect/reconnect changed the SDL instance ID from 1 to 2, no errors.
 - Wine: DualShock 4 and Xbox 360 045E:028E simultaneously connected. Initial automatic selection at 5744 ms, Xbox attached at 19681 ms without stealing ownership, claimed by stick activity at 21907 ms, Sony reclaimed at 40310 ms by South button. 174 scans, 221 state changes, 0 errors, 3 owner changes including first selection.
 - Automatic fallback now resets arming of all surviving devices after active-owner loss, preventing already held inputs from being forwarded. A gated selected sample returns neutral for no owner, unavailable or unarmed owner. Synthetic tests cover held buttons, sticks, focus loss and multiple survivors. Live active-device removal with a second pad held remains to verify.
+
+## In-game read-only trial
+
+Build 143 Wine log: two mapped pads at boot, Sony owns first, disconnect transfers ownership to Xbox, Sony reconnects with new instance ID and reclaims on deliberate activity. 174 scans, no errors. No held-input fallback was exercised live; synthetic regression tests cover it.
+
+`--launch-sdl3-test` deploys the verified x86 DLL and license next to fix.dll. In-game discovery and state sampling run on the original GUI thread after the existing successful Present path, using explicit SDL_UpdateGamepads, no native event pumping. New handles and focus recovery have a 150 ms settling interval before neutral arming. Loss of focus clears ownership. Window destruction explicitly shuts SDL down when observed; process termination is not a DllMain cleanup path. No SDL-driven gameplay or menu writes, and existing native joystick behavior is unchanged. Normal launch is unchanged.

@@ -17,6 +17,7 @@
 #include "video_information.h"
 #include "video_menu_lock.h"
 #include "video_information_render.h"
+#include "sdl3_runtime.h"
 #include <bcrypt.h>
 #include <vector>
 #include <cstring>
@@ -108,10 +109,10 @@ struct LoadingFrameState {
 };
 thread_local LoadingFrameState loading_frame;
 thread_local unsigned combat_geometry_samples=0;
-void log_line(const std::string& line,bool capture=false,bool focus=false,bool script=false,bool history=false) noexcept {
-    static unsigned regular_lines=0,capture_lines=0,focus_lines=0,script_lines=0,history_lines=0;
-    auto& lines=history?history_lines:script?script_lines:focus?focus_lines:capture?capture_lines:regular_lines;
-    if(lines>=(history?640u:script?160u:focus?256u:capture?2048u:128u))return;
+void log_line(const std::string& line,bool capture=false,bool focus=false,bool script=false,bool history=false,bool sdl=false) noexcept {
+    static unsigned regular_lines=0,capture_lines=0,focus_lines=0,script_lines=0,history_lines=0,sdl_lines=0;
+    auto& lines=sdl?sdl_lines:history?history_lines:script?script_lines:focus?focus_lines:capture?capture_lines:regular_lines;
+    if(lines>=(sdl?384u:history?640u:script?160u:focus?256u:capture?2048u:128u))return;
     try {
         constexpr wchar_t key[]=L"SPIDERMAN2K2FIX_MOVIE_TRACE";
         const DWORD length=GetEnvironmentVariableW(key,nullptr,0);
@@ -182,6 +183,7 @@ void install_game_cursor_policy(HWND window) noexcept {
     log_line(installed?"mouse_cursor_policy=installed scope=foreground_game_client showcursor_counter=unchanged\n":
         "mouse_cursor_policy=failed scope=foreground_game_client\n",false,true);
 }
+void sdl_report(const std::string& line) noexcept {log_line(line,false,false,false,false,true);}
 const char* focus_message(UINT m) noexcept {
     switch(m) {
         case WM_ACTIVATEAPP:return "WM_ACTIVATEAPP";
@@ -199,6 +201,9 @@ LRESULT CALLBACK observe_focus_message(int code,WPARAM wp,LPARAM lp) {
     if(code>=0&&lp) {
         const auto& m=*reinterpret_cast<const CWPSTRUCT*>(lp);
         if(m.hwnd==observed_focus_window) {
+            if(m.message==WM_KILLFOCUS||(m.message==WM_ACTIVATEAPP&&!m.wParam)||
+               (m.message==WM_ACTIVATE&&LOWORD(m.wParam)==WA_INACTIVE))
+                sdl3_runtime::focus_lost(sdl_report);
             if(const auto name=focus_message(m.message)) {
                 if(focus_events<240) {
                     ++focus_events;
@@ -222,6 +227,7 @@ LRESULT CALLBACK observe_focus_message(int code,WPARAM wp,LPARAM lp) {
                     }catch(...) {}
                 }
                 if(m.message==WM_NCDESTROY) {
+                    sdl3_runtime::shutdown(sdl_report);
                     const HHOOK old=focus_hook;
                     focus_hook=nullptr;observed_focus_window=nullptr;
                     const auto result=CallNextHookEx(old,code,wp,lp);
@@ -788,6 +794,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     const auto window=observed_focus_window;
     using loading_frame_evidence::Kind;
     const bool focused=loading_window_focused(window);
+    sdl3_runtime::observe(focused&&result==S_OK,sdl_report);
     const bool valid=result==S_OK&&state.submitted_device==d&&
         now>=state.submitted&&now-state.submitted<=250&&
         (!override_window||override_window==window)&&focused;
