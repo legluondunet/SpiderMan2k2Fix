@@ -43,6 +43,7 @@
 #include "script_observer_patch.h"
 #include "pause_typography_patch.h"
 #include "loading_screen_patch.h"
+#include "mouse_input_patch.h"
 #include "loading_settings.h"
 #include "fov_test.h"
 #include "menu_resources.h"
@@ -2180,7 +2181,7 @@ public:
     MovieTestImage()=default;
     MovieTestImage(const MovieTestImage&)=delete;
     MovieTestImage& operator=(const MovieTestImage&)=delete;
-    void prepare(const fs::path& original,std::optional<hd_test::Size> hd={},bool audio=false,bool correct_movie=true,bool local_media=false,bool ui_test=false,bool fov_trial=false,bool original_ui=false,bool typography_trial=false,bool loading_trial=false) {
+    void prepare(const fs::path& original,std::optional<hd_test::Size> hd={},bool audio=false,bool correct_movie=true,bool local_media=false,bool ui_test=false,bool fov_trial=false,bool original_ui=false,bool typography_trial=false,bool loading_trial=false,bool mouse_trial=false) {
         auto image=read_exact(original,static_cast<unsigned>(movie_fix::image_size));
         require(bytes_sha(image)==patch13::exe_sha,"Movie test requires exact official US 1.3");
         if(correct_movie) {
@@ -2230,6 +2231,11 @@ public:
                 require(bytes_sha(image)=="e7c919a09c0d443e7b8df00646574f985dea289b0810fd21310f9189885d1b51",
                         "Local media fix output SHA-256 mismatch");
             }
+        }
+        if(mouse_trial) {
+            require(loading_trial&&typography_trial,"Mouse input trial requires combined menu trial");
+            mouse_input_patch::apply(image);
+            std::cout<<"mouse_input_trial=applied directinput_state=neutral absolute_axis=native_state cursor_visibility=unchanged\n";
         }
         digest_=bytes_sha(image);
         auto target=original.parent_path()/(typography_trial?L"SpiderMan.hd-typography-test.exe":fov_trial?L"SpiderMan.hd-fov-test.exe":ui_test?L"SpiderMan.hd-ui-test.exe":audio_&&hd_?L"SpiderMan.hd-audio-test.exe":audio_?L"SpiderMan.audio-test.exe":hd_?L"SpiderMan.hd-test.exe":correct_movie?L"SpiderMan.movie-test.exe":L"SpiderMan.local-runtime.exe");
@@ -2394,7 +2400,7 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
     if(hd)std::cout<<"movie_fix_required_by_hd=1\n";
     std::cout<<"local_media_fix_requested="<<local_media<<"\n";
     if(corrected||audio_fix||local_media) {
-        movie_test.prepare(exe,target,audio_fix,corrected,local_media,ui_test,fov_trial,original_ui,typography_trial,loading_trial);exe=movie_test.path();
+        movie_test.prepare(exe,target,audio_fix,corrected,local_media,ui_test,fov_trial,original_ui,typography_trial,loading_trial,video_lock_trial);exe=movie_test.path();
     }
     if(hd)configure_hd_quality(game);
     STARTUPINFOW startup{};startup.cb=sizeof(startup);

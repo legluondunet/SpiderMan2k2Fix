@@ -5,6 +5,7 @@
 #include "script_observer_patch.h"
 #include "pause_typography_patch.h"
 #include "loading_screen_patch.h"
+#include "mouse_input_patch.h"
 #include "script_observation.h"
 #include "fov_test.h"
 int main() {
@@ -187,5 +188,32 @@ int main() {
        final_cave+6+get32(audio_ui,final_cave+9)!=extra_rva+0x134||
        present_cave+25+get32(audio_ui,present_cave+28)!=extra_rva+0x138)return 45;
     try{loading_screen_patch::apply(audio_ui);return 46;}catch(const std::runtime_error&){}
+    // Mouse-only patch: all guards are checked before any write.
+    namespace mi=mouse_input_patch;
+    std::vector<unsigned char> mouse(image_size,0x55);
+    std::copy(mi::original.begin(),mi::original.end(),mouse.begin()+mi::poll_at);
+    std::copy(mi::absolute_original.begin(),mi::absolute_original.end(),mouse.begin()+mi::absolute_at);
+    std::copy(mi::mouse_constructor.begin(),mi::mouse_constructor.end(),mouse.begin()+0x420f33);
+    const std::array<unsigned char,7> mt{0xc7,0x45,0x04,0x0a,0,0,0};
+    std::copy(mt.begin(),mt.end(),mouse.begin()+0x420f45);
+    std::fill_n(mouse.begin()+mi::cave,mi::thunk.size(),0xcc);
+    for(auto at:{mi::poll_at,mi::absolute_at,mi::cave,std::size_t(0x420f33),std::size_t(0x420f45)}) {
+        auto wrong=mouse;wrong[at]^=1;auto saved_mouse=wrong;
+        try{mi::apply(wrong);return 80;}catch(const std::runtime_error&){}
+        if(wrong!=saved_mouse)return 81;
+    }
+    auto expected_mouse=mouse;
+    std::copy(mi::branch.begin(),mi::branch.end(),expected_mouse.begin()+mi::poll_at);
+    std::copy(mi::absolute_branch.begin(),mi::absolute_branch.end(),expected_mouse.begin()+mi::absolute_at);
+    std::copy(mi::thunk.begin(),mi::thunk.end(),expected_mouse.begin()+mi::cave);
+    mi::apply(mouse);
+    if(mouse!=expected_mouse)return 82;
+    try{mi::apply(mouse);return 83;}catch(const std::runtime_error&){}
+    // Verify relative jump destinations, including both native paths.
+    auto target=[&](std::size_t at) {
+        return static_cast<std::uint32_t>(at+5)+movie_scale_patch::get32(mouse,at+1);
+    };
+    if(target(mi::poll_at)!=mi::cave||target(mi::absolute_at)!=0x4222ff||
+       target(mi::cave+0x2b)!=0x422555||target(mi::cave+0x36)!=0x4224db)return 84;
     return 0;
 }
