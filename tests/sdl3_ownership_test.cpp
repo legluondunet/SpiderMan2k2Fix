@@ -33,7 +33,8 @@ int main() {
     s[2].axes[0]=12000;
     if(p.update(s).owner!=2)return 13;
     s.erase(2);
-    if(p.update(s).owner!=1)return 14;
+    r=p.update(s);
+    if(r.owner!=1||r.ready||selected_sample(s,r).buttons)return 14;
     if(p.update(s,false).owner)return 15;
     r=p.update(s);
     if(r.owner!=1||r.ready)return 16; // focus regain, held button blocked
@@ -52,5 +53,41 @@ int main() {
     s[3]={};s[4]={};p.update(s);
     s[4].axes[5]=12000;
     if(p.update(s).owner!=4)return 21;
+    // An inactive pad can still have a held command when the current
+    // owner disconnects. Neither held buttons nor axes may leak through.
+    Policy fallback;Samples f;
+    f[10]={};fallback.update(f);
+    f[20]={};fallback.update(f);
+    f[20].buttons=1;fallback.update(f);
+    f[10].buttons=2;fallback.update(f);
+    f[20].axes[0]=20000;
+    if(fallback.update(f).owner!=20)return 22;
+    f.erase(20);
+    r=fallback.update(f);
+    if(r.owner!=10||r.ready||selected_sample(f,r).buttons)return 23;
+    f[10].axes[0]=20000;f[10].buttons=0;
+    r=fallback.update(f);
+    if(r.ready||selected_sample(f,r).axes[0])return 24;
+    f[10]={};r=fallback.update(f);
+    if(!r.ready)return 25;
+    f[10].buttons=1;r=fallback.update(f);
+    if(selected_sample(f,r).buttons!=1)return 26;
+    // Focus loss and a stale selection both expose a neutral snapshot.
+    if(selected_sample(f,fallback.update(f,false)).buttons)return 27;
+    f.clear();if(selected_sample(f,r).buttons)return 28;
+    // A surviving pair must not inherit stale claims from a third pad.
+    Policy multi;Samples g;
+    g[1]={};multi.update(g);
+    g[2]={};g[3]={};multi.update(g);
+    g[2].buttons=1;multi.update(g);
+    g[3].buttons=2;multi.update(g);
+    g[1].buttons=4;
+    if(multi.update(g).owner!=1)return 29;
+    g.erase(1);
+    r=multi.update(g);
+    if(r.owner||r.ready)return 30;
+    g[2]={};multi.update(g);
+    g[2].buttons=1;
+    if(multi.update(g).owner!=2)return 31;
     return 0;
 }

@@ -34,6 +34,12 @@ inline std::uint32_t activity(const Sample& s,std::uint32_t previous) noexcept {
     return result;
 }
 struct Result {Id owner=0;bool ready=false;bool ambiguous=false;};
+// A consumer must use this gated snapshot, never the raw sample of an
+// unarmed owner. Also fail closed if the owner vanished between scans.
+inline Sample selected_sample(const Samples& samples,const Result& selection) noexcept {
+    const auto it=samples.find(selection.owner);
+    return selection.owner&&selection.ready&&it!=samples.end()?it->second:Sample{};
+}
 class Policy {
     struct State {bool armed=false;std::uint32_t previous=0;};
     std::map<Id,State> states_;
@@ -44,7 +50,13 @@ public:
         for(auto it=states_.begin();it!=states_.end();) {
             if(!samples.count(it->first))it=states_.erase(it);else ++it;
         }
-        if(!samples.count(owner_))owner_=0;
+        // If the active pad disappears, discard every previous arming
+        // state. An already held button/stick on a surviving pad must
+        // not become a fresh game command through automatic fallback.
+        if(owner_&&!samples.count(owner_)) {
+            owner_=0;
+            states_.clear();
+        }
         Id claimant=0;
         unsigned claims=0;
         for(const auto& item:samples) {

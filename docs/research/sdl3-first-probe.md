@@ -10,3 +10,9 @@ The next stage is isolated SDL3 discovery and normalized sampling, not game inpu
 * Sample bit indices are SDL3 semantic button indices (0 South, 1 East, 2 West, 3 North, 4 Back, 5 Guide, 6 Start, 7/8 stick clicks, 9/10 shoulders, 11–14 D-pad). Axes: left X/Y, right X/Y, left/right trigger. No engine mapping is inferred from this diagnostic.
 
 No change to ordinary game launch, original game files, mouse-free trial or native input yet. The future in-game deployment will place SDL3.dll and license next to fix.dll, with initialization outside DllMain. Next: verify native action layout and implement neutral-first activity ownership, then bridge explicit menu/gameplay contexts without duplicated input.
+
+## Ownership acceptance (builds 141–142)
+
+- Wine: DualShock 4 054C:05C4 detected, all tested controls sampled, disconnect/reconnect changed the SDL instance ID from 1 to 2, no errors.
+- Wine: DualShock 4 and Xbox 360 045E:028E simultaneously connected. Initial automatic selection at 5744 ms, Xbox attached at 19681 ms without stealing ownership, claimed by stick activity at 21907 ms, Sony reclaimed at 40310 ms by South button. 174 scans, 221 state changes, 0 errors, 3 owner changes including first selection.
+- Automatic fallback now resets arming of all surviving devices after active-owner loss, preventing already held inputs from being forwarded. A gated selected sample returns neutral for no owner, unavailable or unarmed owner. Synthetic tests cover held buttons, sticks, focus loss and multiple survivors. Live active-device removal with a second pad held remains to verify.

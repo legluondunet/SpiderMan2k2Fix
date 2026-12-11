@@ -175,7 +175,9 @@ int run_sdl3_probe(const std::filesystem::path& dll,bool smoke) {
             if(owner_reports<200) {
                 ++owner_reports;
                 std::cout<<"gamepad_owner ms="<<elapsed<<" id="<<selection.owner
-                    <<" neutral_armed="<<selection.ready<<" ambiguous="<<selection.ambiguous<<"\n";
+                    <<" neutral_armed="<<selection.ready<<" ambiguous="<<selection.ambiguous
+                    <<" effective_buttons=0x"<<std::hex<<sdl3_ownership::selected_sample(samples,selection).buttons
+                    <<std::dec<<"\n";
             }
         }
         previous_owner=selection;
