@@ -1,4 +1,5 @@
 #include "sdl3_menu_events.h"
+#include <cstring>
 using namespace sdl3_menu_events;
 int main(){
     Policy p;State s{};
@@ -26,5 +27,9 @@ int main(){
     s={};p.update(s,2,true);s.buttons=2;
     if(p.update(s,2,true)!=6)return 16;
     if(p.update(s,0,true)!=-1)return 17;
+    if(std::strcmp(native_dispatch_gate(true,false,false),"ready")!=0||
+       std::strcmp(native_dispatch_gate(false,false,false),"native_disabled")!=0||
+       std::strcmp(native_dispatch_gate(true,true,false),"native_disabled")!=0||
+       std::strcmp(native_dispatch_gate(true,false,true),"controller_disabled")!=0)return 18;
     return 0;
 }

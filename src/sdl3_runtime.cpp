@@ -54,14 +54,13 @@ const char* native_menu_gate(Session& s,void* self) noexcept {
     s.native_enable=flags[8];s.native_disable=flags[9];s.native_arbitration=flags[16];
     s.native_abort=*reinterpret_cast<const unsigned char*>(0x8c8ba1);
     s.native_block=static_cast<const unsigned char*>(self)[4]&1;
-    if(!s.native_enable||s.native_disable)return "native_disabled";
-    if(s.native_abort)return "native_abort";
-    if(s.native_block)return "controller_disabled";
-    // Native update has already processed its arbitration queue, if
-    // enabled (0x53141f -> 0x52f2f0 -> the same slot-4 dispatcher).
-    // SDL ownership is already resolved independently. Do not select
-    // a legacy device, touch its arbitration queue or change flags.
-    return "ready";
+    // 0x8c8ba1 starts at 1 in the original image. It terminates the
+    // device scan, not dispatch: the native tail at 0x53140d still
+    // flushes its event list and the dispatcher at 0x4a09d0 does not
+    // test this byte. Keep it as diagnostic data only.
+    // The original update has already completed before this query.
+    return sdl3_menu_events::native_dispatch_gate(s.native_enable!=0,
+        s.native_disable!=0,s.native_block!=0);
 }
 void __fastcall menu_update(void* self,void*) {
     menu_calls.fetch_add(1,std::memory_order_relaxed);

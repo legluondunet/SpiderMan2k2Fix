@@ -3,6 +3,13 @@
 namespace sdl3_menu_events {
 using Id=sdl3_ownership::Id;
 using State=sdl3_normalized::State;
+// Native enable/disable and controller block are dispatch gates. The
+// legacy scan-stop flag is deliberately not part of this interface.
+inline constexpr const char* native_dispatch_gate(bool enabled,bool disabled,bool blocked) noexcept {
+    if(!enabled||disabled)return "native_disabled";
+    if(blocked)return "controller_disabled";
+    return "ready";
+}
 // Native script_controller event ordinals, not device object IDs.
 // left, right, up, down, South (X/A), East (Circle/B).
 inline constexpr std::array<int,6> pressed_ids{20,22,24,26,0,6};
