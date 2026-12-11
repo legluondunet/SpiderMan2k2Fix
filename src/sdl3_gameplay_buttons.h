@@ -41,6 +41,27 @@ public:
     }
     bool down() const noexcept {return down_;}
 };
+// Movie confirmation is a one-shot edge, not a held button. Repeated
+// native queries or a subsequent movie cannot reuse a consumed press.
+class MovieConfirm {
+    Id owner_=0;
+    bool armed_=false,held_=false,pending_=false;
+public:
+    void reset() noexcept {owner_=0;armed_=held_=pending_=false;}
+    void update(const State& s,Id owner,bool allowed) noexcept {
+        if(!allowed||!owner){reset();return;}
+        if(owner_!=owner){reset();owner_=owner;}
+        const bool held=(s.buttons&1u)!=0;
+        if(!held){armed_=true;pending_=false;}
+        else if(armed_&&!held_)pending_=true;
+        held_=held;
+    }
+    bool take() noexcept {
+        const bool pressed=pending_;
+        pending_=false;
+        return pressed;
+    }
+};
 class Policy {
     Id owner_=0;
     unsigned armed_=0,current_=0,previous_=0,raw_held_=0;

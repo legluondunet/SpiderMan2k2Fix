@@ -112,7 +112,7 @@ thread_local unsigned combat_geometry_samples=0;
 void log_line(const std::string& line,bool capture=false,bool focus=false,bool script=false,bool history=false,bool sdl=false) noexcept {
     static unsigned regular_lines=0,capture_lines=0,focus_lines=0,script_lines=0,history_lines=0,sdl_lines=0;
     auto& lines=sdl?sdl_lines:history?history_lines:script?script_lines:focus?focus_lines:capture?capture_lines:regular_lines;
-    if(lines>=(sdl?384u:history?640u:script?160u:focus?256u:capture?2048u:128u))return;
+    if(lines>=(sdl?1024u:history?640u:script?160u:focus?256u:capture?2048u:128u))return;
     try {
         constexpr wchar_t key[]=L"SPIDERMAN2K2FIX_MOVIE_TRACE";
         const DWORD length=GetEnvironmentVariableW(key,nullptr,0);
@@ -795,6 +795,12 @@ bool loading_window_focused(HWND window) noexcept {
     return GetWindowThreadProcessId(window,&pid)==GetCurrentThreadId()&&pid==GetCurrentProcessId();
 }
 }
+// Movie-specific draws may precede the ordinary UI Present observer.
+void sdl3_runtime::observe_movie_draw(void* device) noexcept {
+    if(!device||!movie_active())return;
+    ensure_focus_observer(device,GetTickCount64());
+    observe(loading_window_focused(observed_focus_window),MenuContext::movie,sdl_report);
+}
 extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* source,
     const RECT* dest,HWND override_window,const RGNDATA* dirty) {
     if(!d)return E_POINTER;
@@ -826,7 +832,8 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     // the non-arbitrated controller update for gameplay.
     const bool sdl_gameplay=result==S_OK&&combat_geometry_enabled()&&
         !frontend_geometry_enabled()&&kind==Kind::none&&!state.active;
-    const auto sdl_context=kind!=Kind::none?sdl3_runtime::MenuContext::loading:
+    const auto sdl_context=sdl3_runtime::movie_active()?sdl3_runtime::MenuContext::movie:
+        kind!=Kind::none?sdl3_runtime::MenuContext::loading:
         sdl_exit?sdl3_runtime::MenuContext::exit_dialog:
         sdl_frontend?sdl3_runtime::MenuContext::frontend:
         sdl_pause?sdl3_runtime::MenuContext::pause:

@@ -6,6 +6,7 @@
 #include "sdl3_gameplay_axes.h"
 #include "sdl3_gameplay_buttons.h"
 #include <cstring>
+#include <intrin.h>
 #include <atomic>
 #include <memory>
 #include <sstream>
@@ -29,6 +30,8 @@ struct Session {
     sdl3_gameplay_buttons::Policy buttons;
     std::array<float,sdl3_gameplay_buttons::action_count> last_buttons{},last_button_delta{};
     sdl3_gameplay_buttons::LoadingConfirm loading_confirm;
+    sdl3_gameplay_buttons::MovieConfirm movie_confirm;
+    unsigned movie_skip_reports=0;
     unsigned button_reports=0;
     std::array<float,4> last_movement{};
     std::array<unsigned,2> axis_reports{};
@@ -138,8 +141,34 @@ float __fastcall movement_current(void* manager,void*,int action) {
 constexpr std::uintptr_t delta_thunk=0x40a371,delta_body=0x7c4620;
 constexpr unsigned char delta_sig[]{0xe9,0xaa,0xa2,0x3b,0x00};
 std::array<unsigned char,5> button_jump{};
+constexpr std::uintptr_t movie_confirm_return=0x5ca053;
+constexpr unsigned char movie_confirm_sig[]{0x68,0xa8,0,0,0,0x8b,0xcd,0xe8,0x1e,0x03,0xe4,0xff,
+    0xd8,0x1d,0x24,0xff,0x89,0,0xdf,0xe0,0xf6,0xc4,0x44,0x7b,0x5d};
 float __fastcall button_delta(void* manager,void*,int action) {
+    const auto caller=reinterpret_cast<std::uintptr_t>(_ReturnAddress());
     const float native=reinterpret_cast<NativeCurrent>(delta_body)(manager,action);
+    // Exact native Bink loop query: 1.0 takes the original close/cleanup
+    // branch at 0x5ca0bd. Do not alter action a8 anywhere else.
+    if(action==0xa8&&caller==movie_confirm_return&&
+       owner_thread.load(std::memory_order_relaxed)==GetCurrentThreadId()&&session&&
+       movie_active()) {
+        auto& s=*session;
+        if(s.menu_context==MenuContext::movie&&s.focused&&s.window&&
+           GetForegroundWindow()==s.window&&!IsIconic(s.window)&&s.sampled&&
+           GetTickCount64()<=s.next_poll+100&&s.previous.ready&&s.previous.owner&&
+           manager==*reinterpret_cast<void* const*>(0x9473a8)&&
+           !*reinterpret_cast<void* const*>(static_cast<unsigned char*>(manager)+0x2c)&&
+           !menu_dispatching&&s.movie_confirm.take()) {
+            if(native==0.f) {
+                if(s.reporter&&s.movie_skip_reports<32) {
+                    ++s.movie_skip_reports;
+                    s.reporter("sdl3_movie_skip=confirmed action=168 native_cleanup=1\n");
+                }
+                return 1.f;
+            }
+        }
+        return native;
+    }
     if(sdl3_gameplay_buttons::index(action)<0||
        owner_thread.load(std::memory_order_relaxed)!=GetCurrentThreadId()||!session)return native;
     auto& s=*session;
@@ -223,7 +252,7 @@ void handle_start_press(Session& s) noexcept {
         return;
     }
     const bool opening=action==sdl3_menu_events::PauseAction::open;
-    s.movement.reset();s.buttons.reset();s.loading_confirm.reset();
+    s.movement.reset();s.buttons.reset();s.loading_confirm.reset();s.movie_confirm.reset();
     menu_dispatching=true;
     reinterpret_cast<NativePause>(opening?pause_on:pause_off)(game);
     menu_dispatching=false;
@@ -305,6 +334,7 @@ const char* context_name(MenuContext c) noexcept {
         case MenuContext::gameplay:return "gameplay";
         case MenuContext::exit_dialog:return "exit";
         case MenuContext::loading:return "loading";
+        case MenuContext::movie:return "movie";
         default:return "none";
     }
 }
@@ -382,7 +412,7 @@ std::filesystem::path bundled_dll() {
 }
 void reset_focus(Session& s,Reporter report) {
     if(!s.focused)return;
-    s.focused=false;s.sampled=false;s.menu_context=MenuContext::none;s.menu.reset();s.start.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();s.previous={};s.previous_sample={};s.gate="not_focused";
+    s.focused=false;s.sampled=false;s.menu_context=MenuContext::none;s.menu.reset();s.start.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();s.movie_confirm.reset();s.previous={};s.previous_sample={};s.gate="not_focused";
     s.policy.update({},false);
     report("sdl3_runtime_focus=lost owner=0 effective_buttons=0x0 effective_axes=neutral\n");
 }
@@ -395,7 +425,7 @@ void sample(Session& s,ULONGLONG now,Reporter report) {
         bool ok=false;
         const auto mapped=s.api.enumerate(s.api.gamepads,ok);
         if(!ok) {
-            s.policy.update({},false);s.previous={};s.previous_sample={};s.sampled=false;s.menu.reset();s.start.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();
+            s.policy.update({},false);s.previous={};s.previous_sample={};s.sampled=false;s.menu.reset();s.start.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();s.movie_confirm.reset();
             report("sdl3_runtime_scan=failed effective_input=neutral\n");
             return;
         }
@@ -455,7 +485,19 @@ void sample(Session& s,ULONGLONG now,Reporter report) {
         s.menu_context==MenuContext::gameplay);
     s.loading_confirm.update(normalized,owner.ready?owner.owner:0,
         menu_trial()&&s.menu_context==MenuContext::loading);
+    s.movie_confirm.update(normalized,owner.ready?owner.owner:0,
+        menu_trial()&&s.menu_context==MenuContext::movie);
 }
+}
+bool movie_active() noexcept {
+    if(!enabled()||!menu_trial()||
+       reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr))!=0x400000)return false;
+    static const bool verified=!std::memcmp(reinterpret_cast<const void*>(0x5ca047),
+        movie_confirm_sig,sizeof(movie_confirm_sig));
+    if(!verified)return false;
+    // The movie loop itself checks this object and its active byte.
+    const auto* movie=*reinterpret_cast<const unsigned char* const*>(0x1484940);
+    return movie&&movie[0x10]!=0&&*reinterpret_cast<void* const*>(movie+0x28)!=nullptr;
 }
 void observe(bool focused,MenuContext context,Reporter report) noexcept {
     if(!enabled()||failed||busy||!report)return;
@@ -475,7 +517,7 @@ void observe(bool focused,MenuContext context,Reporter report) noexcept {
         if(!focused){reset_focus(s,report);return;}
         s.reporter=report;s.window=GetForegroundWindow();
         if(s.menu_context!=context&&menu_trial()) {
-            s.menu.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();
+            s.menu.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();s.movie_confirm.reset();
             if(context==MenuContext::none||context==MenuContext::frontend||context==MenuContext::exit_dialog)s.start.reset();
             report(std::string("sdl3_menu_context=")+
                 ((context==MenuContext::frontend||context==MenuContext::pause||context==MenuContext::exit_dialog)?"active":"inactive")+

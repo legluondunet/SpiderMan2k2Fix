@@ -53,5 +53,19 @@ int main() {
     s.buttons=1;confirm.update(s,2,true);if(!confirm.down())return 24;
     confirm.update(s,2,false);if(confirm.down())return 25;
     confirm.update(s,2,true);if(confirm.down())return 26;
+    MovieConfirm movie;s={};s.buttons=1;
+    movie.update(s,1,true);if(movie.take())return 27;
+    s.buttons=0;movie.update(s,1,true);if(movie.take())return 28;
+    s.buttons=1;movie.update(s,1,true);if(!movie.take()||movie.take())return 29;
+    movie.update(s,1,true);if(movie.take())return 30;
+    movie.update(s,2,true);if(movie.take())return 31;
+    s.buttons=0;movie.update(s,2,true);
+    s.buttons=1;movie.update(s,2,true);if(!movie.take())return 32;
+    movie.update(s,2,false);movie.update(s,2,true);
+    if(movie.take())return 33;
+    s.buttons=0;movie.update(s,2,true);
+    s.buttons=2;movie.update(s,2,true);if(movie.take())return 34;
+    s.buttons=1;movie.update(s,2,true);
+    s.buttons=0;movie.update(s,2,true);if(movie.take())return 35;
     return 0;
 }
