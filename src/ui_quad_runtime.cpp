@@ -716,7 +716,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
         try {
             log_line("video_information_present=deferred arrows="+std::to_string(video_page_frame.arrows)+
                 " labels="+std::to_string(video_page_frame.labels)+
-                " count="+std::to_string(video_page_frame.deferred)+"\\n",true);
+                " count="+std::to_string(video_page_frame.deferred)+"\n",true);
         }catch(...) {}
         return S_OK;
     }
