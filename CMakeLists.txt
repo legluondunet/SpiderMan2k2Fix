@@ -44,7 +44,16 @@ if(WIN32)
       "$<TARGET_FILE:fix>" "${payload_dir}/runtime_payload.cpp"
     DEPENDS fix "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_runtime.py"
     VERBATIM)
-  target_sources(SpiderMan2k2Fix PRIVATE "${payload_dir}/runtime_payload.cpp" src/d3d8_probe.cpp src/audio_focus_probe.cpp)
+  set(sdl3_dir "${CMAKE_CURRENT_BINARY_DIR}/sdl3")
+  add_custom_command(
+    OUTPUT "${payload_dir}/sdl3_payload.cpp"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${payload_dir}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/package_sdl3_x86.py" "${sdl3_dir}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_sdl3.py"
+      "${sdl3_dir}" "${payload_dir}/sdl3_payload.cpp"
+    DEPENDS tools/package_sdl3_x86.py tools/embed_sdl3.py third_party/SDL3-LICENSE.txt
+    VERBATIM)
+  target_sources(SpiderMan2k2Fix PRIVATE "${payload_dir}/runtime_payload.cpp" "${payload_dir}/sdl3_payload.cpp" src/d3d8_probe.cpp src/audio_focus_probe.cpp src/sdl3_probe.cpp)
   target_include_directories(SpiderMan2k2Fix PRIVATE src)
   target_link_libraries(SpiderMan2k2Fix PRIVATE bcrypt user32 gdi32)
 endif()
@@ -70,6 +79,7 @@ if(WIN32)
   target_include_directories(runtime_link_test PRIVATE src)
   target_link_libraries(runtime_link_test PRIVATE fix)
   add_test(NAME runtime_link COMMAND runtime_link_test)
+  add_test(NAME sdl3_embedded_smoke COMMAND SpiderMan2k2Fix --probe-sdl3-smoke)
 endif()
 add_executable(graphics_settings_test tests/graphics_settings_test.cpp)
 target_compile_features(graphics_settings_test PRIVATE cxx_std_17)

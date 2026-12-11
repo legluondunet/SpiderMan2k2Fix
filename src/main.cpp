@@ -28,6 +28,7 @@
 #include <endpointvolume.h>
 #include <mmsystem.h>
 #include "runtime_payload.h"
+#include "sdl3_probe.h"
 #include "graphics_settings.h"
 #include "video_information.h"
 #include "graphics_plan.h"
@@ -1349,6 +1350,27 @@ static void deploy_runtime(const fs::path& game,bool separate_update_log=true) {
         require(logged_action("update-runtime",update,true)==0,"Runtime installation or update failed; see installer log");
         std::cout<<"runtime_dll=installed_or_updated\nruntime_abi=1\nruntime_sha256="<<expected<<"\n";
     }else update();
+}
+// The first SDL3 trial runs entirely in the launcher. Stage and verify
+// the bundled DLL + license beside each other, then delete on exit.
+static int probe_sdl3(bool smoke) {
+    const auto root=executable_dir();
+    safe_directory(root);
+    Stage stage(root);
+    auto write_payload=[&](const wchar_t* name,const unsigned char* data,std::size_t size) {
+        require(size>0&&size<16*1024*1024,"Invalid bundled SDL3 payload");
+        const auto target=stage.path()/name;
+        std::ofstream out(target,std::ios::binary|std::ios::trunc);
+        require(bool(out),"Cannot stage SDL3 payload");
+        out.write(reinterpret_cast<const char*>(data),static_cast<std::streamsize>(size));
+        out.close();
+        Sha256 sha;sha.add(const_cast<unsigned char*>(data),static_cast<unsigned>(size));
+        require(bool(out)&&regular_file(target)&&fs::file_size(target)==size&&file_sha(target)==sha.finish(),
+                "SDL3 payload read-back failed");
+    };
+    write_payload(L"SDL3.dll",sdl3_payload,sdl3_payload_size);
+    write_payload(L"SDL3-LICENSE.txt",sdl3_license_payload,sdl3_license_payload_size);
+    return run_sdl3_probe(stage.path()/L"SDL3.dll",smoke);
 }
 static int runtime_check() {
     auto root=executable_dir();
@@ -2945,7 +2967,7 @@ static bool runtime_log_enabled() {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--audit-cd2-resources [image]\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--launch-classic\n--launch-ui-test [--original-ui]\n--launch-fov-test [--original-ui]\n--launch-typography-test\n--diagnose-loading\n--launch-loading-test\n--launch-video-lock-test\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--inspect-menu-resources [package]\n--inspect-script-index\n--probe-controller-hotplug\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--audit-cd2-resources [image]\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--launch-classic\n--launch-ui-test [--original-ui]\n--launch-fov-test [--original-ui]\n--launch-typography-test\n--diagnose-loading\n--launch-loading-test\n--launch-video-lock-test\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--inspect-menu-resources [package]\n--inspect-script-index\n--probe-controller-hotplug\n--probe-sdl3\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
@@ -2960,6 +2982,8 @@ static int run(const std::vector<fs::path>& args) {
             return inspect_menu_resources({data/L"COMMON.pkg",data/L"bonus"/L"MENU.pkg"});
         });
         else if(args.size()==2 && args[1]=="--inspect-audio-calls") return logged_action("inspect-audio-calls",[]{return inspect_audio_calls();});
+        else if(args.size()==2 && (args[1]=="--probe-sdl3"||args[1]=="--probe-sdl3-smoke"))
+            return logged_action("probe-sdl3",[&]{return probe_sdl3(args[1]=="--probe-sdl3-smoke");});
         else if(args.size()==2 && args[1]=="--probe-controller-hotplug") return logged_action("probe-controller-hotplug",[]{return probe_controller_hotplug();});
         else if(args.size()==2 && args[1]=="--probe-audio-focus") return logged_action("probe-audio-focus",[]{return run_audio_focus_probe();});
         else if(args.size()==2 && args[1]=="--probe-movie-scale") return logged_action("probe-movie-scale",[]{return run_d3d8_movie_scale_probe();});
