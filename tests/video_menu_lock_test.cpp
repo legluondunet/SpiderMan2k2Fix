@@ -35,5 +35,31 @@ int main() {
         if(e.trial[0]!=5||e.trial[1]!=3||
            e.offset+4+e.trial[2]+256u*e.trial[3]!=expected[i])return 8;
     }
+    // The audited waits are scoped to the two video objects. Verify
+    // all eight adjacent call signatures, full input hash, round trip,
+    // rejection of a partial edit and rejection of an unknown image.
+    using namespace reveal_timing;
+    data=locked;
+    for(auto at:offsets)std::copy(reveal_timing::original.begin(),reveal_timing::original.end(),data.begin()+at);
+    const auto with_waits=data;
+    auto timing_hash=[&](const unsigned char* p,std::size_t n)->std::string {
+        if(n==with_waits.size()&&std::equal(with_waits.begin(),with_waits.end(),p))
+            return std::string(combined_sha);
+        return "mismatch";
+    };
+    if(!prepare(data.data(),data.size(),timing_hash)||!matches(data.data(),data.size(),true))return 9;
+    const auto fast=data;
+    if(prepare(data.data(),data.size(),timing_hash)||data!=fast)return 10;
+    if(!normalize(data.data(),data.size(),timing_hash)||data!=with_waits)return 11;
+    data[offsets.back()+6]^=1;
+    const auto bad_call=data;
+    if(prepare(data.data(),data.size(),timing_hash)||data!=bad_call)return 12;
+    data=with_waits;data[0]^=1;
+    const auto unknown=data;
+    if(prepare(data.data(),data.size(),timing_hash)||data!=unknown)return 13;
+    data=fast;data[0]^=1;
+    const auto unknown_fast=data;
+    if(normalize(data.data(),data.size(),timing_hash)||data!=unknown_fast)return 14;
+    if(prepare(data.data(),data.size()-1,timing_hash))return 15;
     return 0;
 }

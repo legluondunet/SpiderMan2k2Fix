@@ -1,15 +1,64 @@
 #include "video_information_render.h"
 int main() {
     using namespace video_information_render;
+    TitleContext title;
+    if(title.video(true)||title.controls(true))return 27;
+    title.present("VIDEO?OPTIONS",true,true);
+    if(!title.video(true)||title.video(false)||title.controls(true))return 28;
+    // The first native body can have zero recognized labels and no
+    // arrows; the already presented title alone identifies the page.
+    Frame first;first.begin(1920,1080);
+    if(first.ready()||!title.video(true))return 29;
+    title.present("CONTROL?OPTIONS",true,true);
+    if(!title.controls(true)||title.video(true)||title.controls(false))return 30;
+    title.present("OPTIONS",true,true);
+    if(title.controls(true)||title.video(true))return 31;
+    for(const auto* name:{"VIDEO","VIDEO?OPTIONS?","CONTROL?OPTIONS?"}) {
+        title.present(name,true,true);
+        if(title.video(true)||title.controls(true))return 32;
+    }
+    title.present("VIDEO?OPTIONS",true,true);
+    title.present("VIDEO?OPTIONS",false,true);
+    if(title.video(true))return 33;
+    title.present("CONTROL?OPTIONS",true,false);
+    if(title.controls(true))return 34;
+    title.present("CONTROL?OPTIONS",true,true);
+    title.reset();if(title.controls(true))return 35;
     Frame f;f.begin(1920,1080);if(f.ready())return 1;
-    f.note_arrow(15);f.note_label(31);
+    f.note_arrow(15);f.note_label(7);
     f.begin(1920,1080);if(f.previous)return 2;
     f.note_arrow(15);f.note_label(63);
-    f.begin(1920,1080);if(f.ready()||!f.previous)return 3;
+    f.begin(1920,1080);if(f.ready()||!f.previous||!f.previous_full)return 3;
     f.note_arrow(15);if(!f.ready())return 4;
     f.note_label(63);f.begin(1920,1200);if(f.previous)return 11;
     f.note_arrow(15);f.note_label(63);f.reset();
     f.begin(1920,1200);if(f.previous)return 12;
+    // Do not present an identified native transition frame, but keep
+    // unrelated menus and a successfully replaced frame untouched.
+    Frame p;p.begin(1920,1080);p.note_arrow(3);p.note_label(15);
+    if(p.defer_native_present())return 17;
+    p.begin(1920,1080);p.note_arrow(15);p.note_label(7);
+    if(p.defer_native_present())return 18;
+    p.begin(1920,1080);p.note_arrow(15);p.note_label(15);
+    if(!p.defer_native_present()||p.defer_native_present())return 19;
+    // Wine trace: labels=15 precedes the complete signature.
+    p.begin(1920,1080);p.note_arrow(15);p.note_label(15);
+    if(!p.ready()||p.previous_full||!p.defer_native_present())return 20;
+    p.begin(1920,1080);p.note_arrow(15);p.note_label(15);
+    if(!p.ready())return 21;
+    p.drawn=true;if(p.defer_native_present())return 26;
+    p.begin(1920,1080);
+    if(p.deferred!=0)return 22;
+    p.reset();
+    for(unsigned i=0;i<4;++i) {
+        p.begin(1920,1080);p.note_arrow(15);p.note_label(15);
+        if(p.defer_native_present()!=(i<3))return 23;
+    }
+    p.begin(1920,1080);p.begin(1920,1080);
+    p.note_arrow(15);p.note_label(63);
+    if(!p.defer_native_present())return 24;
+    p.reset();p.begin(1920,1080);p.note_arrow(15);p.note_label(63);p.drawn=true;
+    if(p.defer_native_present())return 25;
     video_mode_observation::Sample s{};ui_quad::Vertex v{0,0,.000248333f,248333.f,0xffffffff,0,0};
     if(!page(s,1920,1080,v).empty())return 5;
     s.available=true;s.surface.format=22;

@@ -60,4 +60,57 @@ bool transform(unsigned char* bytes,std::size_t size,std::string_view digest,boo
     copy_edits(bytes,!lock);
     return false;
 }
+// Audio synchronization trial: the early replacement renders the full
+// page before the original progressive reveal has finished. Remove only
+// the four 0.2 s waits in each position_buttons function. Preserve
+// activate's initial 0.5 s wait, every native show and sound call,
+// callback and return path. These offsets come from MENU.SX descriptors
+// and the original US 1.3 MENU.SXL instruction audit.
+namespace reveal_timing {
+inline constexpr std::array<std::size_t,8> offsets{{
+    5382+2450,5382+2490,5382+2558,5382+2598,
+    57560+1922,57560+1962,57560+2002,57560+2028
+}};
+inline constexpr std::array<unsigned char,12> original{{
+    0x01,0x1d,0x4c,0x3e,0xcd,0xcc, // push float 0.2
+    0x0a,0x04,0x0d,0x00,0x0e,0x00  // dilated_delay(num)
+}};
+inline constexpr std::array<unsigned char,12> trial{{
+    0x01,0x1d,0x00,0x00,0x00,0x00,
+    0x0a,0x04,0x0d,0x00,0x0e,0x00
+}};
+inline bool matches(const unsigned char* bytes,std::size_t size,bool fast) noexcept {
+    if(!bytes||size!=frontend_typography::script_size)return false;
+    const auto& expected=fast?trial:original;
+    for(auto at:offsets)
+        if(!std::equal(expected.begin(),expected.end(),bytes+at))return false;
+    return true;
+}
+inline void copy_literals(unsigned char* bytes,bool fast) noexcept {
+    const auto& value=fast?trial:original;
+    for(auto at:offsets)std::copy_n(value.begin()+2,4,bytes+at+2);
+}
+// Reversibility proves that the only changed bytes are the eight float
+// operands. A normalized copy must reproduce the known full locked hash.
+template<class Hash>
+bool normalize(unsigned char* bytes,std::size_t size,Hash hash) {
+    if(!matches(bytes,size,true))return false;
+    copy_literals(bytes,false);
+    try {
+        if(hash(bytes,size)==combined_sha)return true;
+    } catch(...) {
+        copy_literals(bytes,true);
+        throw;
+    }
+    copy_literals(bytes,true);
+    return false;
+}
+template<class Hash>
+bool prepare(unsigned char* bytes,std::size_t size,Hash hash) {
+    if(!matches(bytes,size,false)||hash(bytes,size)!=combined_sha)return false;
+    copy_literals(bytes,true);
+    return true;
+}
+} // namespace reveal_timing
+
 }
