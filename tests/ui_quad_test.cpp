@@ -710,5 +710,13 @@ int main() {
     exit_lower[0].diffuse=0xff000000u;
     for(auto& v:exit_lower)v.z=.000665833f;
     if(exit_dialog_panel(exit_lower,bb,1920,1080))return 178;
+    auto movie_top=make_build99_quad(0,0,1920,225,.000165833f,165833.f,.5f,.5f,.5f,.5f);
+    auto movie_bottom=make_build99_quad(0,855,1920,1080,.000165833f,165833.f,.5f,.5f,.5f,.5f);
+    auto movie_full=make_build99_quad(0,0,1920,1080,.000165833f,165833.f,.5f,.5f,.5f,.5f);
+    if(!bounds(movie_top,bb)||cinematic_band(movie_top,bb,1920,1080)!=1)return 179;
+    if(!bounds(movie_bottom,bb)||cinematic_band(movie_bottom,bb,1920,1080)!=2)return 180;
+    if(!bounds(movie_full,bb)||cinematic_band(movie_full,bb,1920,1080)!=0)return 181;
+    for(auto& v:movie_top)v.z=.0003325f;
+    if(!bounds(movie_top,bb)||cinematic_band(movie_top,bb,1920,1080)!=0)return 182;
     return 0;
 }

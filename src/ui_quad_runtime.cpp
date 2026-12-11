@@ -492,6 +492,8 @@ thread_local ui_quad::FrontendCarouselContext sdl_menu_frame;
 thread_local void* sdl_pause_frame_device=nullptr;
 thread_local void* sdl_exit_frame_device=nullptr;
 thread_local unsigned sdl_exit_frame_panels=0;
+thread_local void* sdl_cinematic_frame_device=nullptr;
+thread_local unsigned sdl_cinematic_frame_bands=0;
 }
 extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT count,
                                                     const void* vertices,UINT stride) {
@@ -520,7 +522,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
     }
     const void* chosen=vertices;
     bool submitted_loading_tip=false,submitted_loading_wait=false,submitted_pause_backdrop=false;
-    unsigned submitted_exit_panel=0;
+    unsigned submitted_exit_panel=0,submitted_cinematic_band=0;
     unsigned submitted_loading_tile=0;
     ui_quad::Quad corrected{};
     try {
@@ -659,6 +661,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             const bool pause_confirmation_border=valid&&mapped&&combat_geometry_enabled()&&
                 !frontend_geometry_enabled()&&ui_quad::pause_confirmation_vertical(in,corrected,bounds,int(v.width),int(v.height));
             if(valid&&enabled&&combat_geometry_enabled()&&!frontend_geometry_enabled()) {
+                submitted_cinematic_band=ui_quad::cinematic_band(in,bounds,int(v.width),int(v.height));
                 if(ui_quad::combat_pause_backdrop(in,bounds,int(v.width),int(v.height))) {
                     pause_confirmation_seen=false;
                     submitted_pause_backdrop=true;
@@ -763,9 +766,14 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 log_line(line.str());first=false;++samples;
             }
         }
-    }catch(...) {chosen=vertices;submitted_loading_tip=false;submitted_loading_wait=false;submitted_loading_tile=0;submitted_pause_backdrop=false;submitted_exit_panel=0;}
+    }catch(...) {chosen=vertices;submitted_loading_tip=false;submitted_loading_wait=false;submitted_loading_tile=0;submitted_pause_backdrop=false;submitted_exit_panel=0;submitted_cinematic_band=0;}
     const auto result=draw(d,primitive,count,chosen,stride);
     if(submitted_pause_backdrop&&SUCCEEDED(result))sdl_pause_frame_device=d;
+    if(submitted_cinematic_band&&SUCCEEDED(result)) {
+        if(sdl_cinematic_frame_device!=d)sdl_cinematic_frame_bands=0;
+        sdl_cinematic_frame_device=d;
+        sdl_cinematic_frame_bands|=submitted_cinematic_band;
+    }
     if(submitted_exit_panel&&SUCCEEDED(result)) {
         if(sdl_exit_frame_device!=d)sdl_exit_frame_panels=0;
         sdl_exit_frame_device=d;
@@ -819,6 +827,8 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     const bool sdl_pause=result==S_OK&&sdl_pause_frame_device==d;
     const bool sdl_exit=result==S_OK&&sdl_exit_frame_device==d&&sdl_exit_frame_panels==3&&
         frontend_geometry_enabled();
+    const bool cinematic_bands=result==S_OK&&focused&&sdl_cinematic_frame_device==d&&sdl_cinematic_frame_bands==3;
+    sdl_cinematic_frame_device=nullptr;sdl_cinematic_frame_bands=0;
     sdl_exit_frame_device=nullptr;sdl_exit_frame_panels=0;
     sdl_menu_frame.reset();
     sdl_pause_frame_device=nullptr;
@@ -838,7 +848,9 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
         sdl_frontend?sdl3_runtime::MenuContext::frontend:
         sdl_pause?sdl3_runtime::MenuContext::pause:
         sdl_gameplay?sdl3_runtime::MenuContext::gameplay:sdl3_runtime::MenuContext::none;
-    sdl3_runtime::observe(focused&&result==S_OK,sdl_context,sdl_report);
+    sdl3_runtime::observe(focused&&result==S_OK,sdl_context,sdl_report,
+        cinematic_bands&&kind==Kind::none&&!sdl_frontend&&!sdl_pause&&!sdl_exit&&
+        sdl_context!=sdl3_runtime::MenuContext::movie);
     try{snapshot.poll(focused,now);}catch(...){}
     if(focused)transition_trace.present(now,result==S_OK,kind==Kind::tip);
     state.evidence.reset();state.submitted_device=nullptr;

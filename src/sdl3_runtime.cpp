@@ -6,6 +6,7 @@
 #include "sdl3_gameplay_axes.h"
 #include "sdl3_gameplay_buttons.h"
 #include <cstring>
+#include <utility>
 #include <intrin.h>
 #include <atomic>
 #include <memory>
@@ -32,6 +33,13 @@ struct Session {
     sdl3_gameplay_buttons::LoadingConfirm loading_confirm;
     sdl3_gameplay_buttons::MovieConfirm movie_confirm;
     unsigned movie_skip_reports=0;
+    bool cinematic_bands=false;
+    unsigned cinematic_reports=0,action_query_reports=0,cinematic_input_reports=0;
+    ULONGLONG action_query_next=0;
+    float previous_action_query=0;
+    bool cinematic_south=false;
+    std::array<std::pair<std::uintptr_t,int>,64> cinematic_queries{};
+    unsigned cinematic_query_count=0;
     unsigned button_reports=0;
     std::array<float,4> last_movement{};
     std::array<unsigned,2> axis_reports{};
@@ -147,6 +155,37 @@ constexpr unsigned char movie_confirm_sig[]{0x68,0xa8,0,0,0,0x8b,0xcd,0xe8,0x1e,
 float __fastcall button_delta(void* manager,void*,int action) {
     const auto caller=reinterpret_cast<std::uintptr_t>(_ReturnAddress());
     const float native=reinterpret_cast<NativeCurrent>(delta_body)(manager,action);
+    // Observe original script input queries without changing their result.
+    // 0x51fb6b is the verified is_action_button_down() caller.
+    if(owner_thread.load(std::memory_order_relaxed)==GetCurrentThreadId()&&session) {
+        auto& s=*session;
+        if(s.reporter&&s.focused&&s.window&&GetForegroundWindow()==s.window&&
+           manager==*reinterpret_cast<void* const*>(0x9473a8)) {
+            const auto now=GetTickCount64();
+            if(action==0x22&&caller==0x51fb70&&s.action_query_reports<64&&
+               (now>=s.action_query_next||native!=s.previous_action_query)) {
+                ++s.action_query_reports;s.action_query_next=now+1000;s.previous_action_query=native;
+                try {
+                    s.reporter("sdl3_script_action_query tick_ms="+std::to_string(now)+
+                        " native="+std::to_string(native)+" bands="+std::to_string(s.cinematic_bands)+
+                        " south="+std::to_string((s.previous_sample.buttons&1u)!=0)+"\n");
+                }catch(...){}
+            }
+            if(s.cinematic_bands&&s.cinematic_query_count<s.cinematic_queries.size()) {
+                const auto key=std::make_pair(caller,action);
+                const auto end=s.cinematic_queries.begin()+s.cinematic_query_count;
+                if(std::find(s.cinematic_queries.begin(),end,key)==end) {
+                    s.cinematic_queries[s.cinematic_query_count++]=key;
+                    try {
+                        std::ostringstream line;
+                        line<<"sdl3_cinematic_delta_query caller=0x"<<std::hex<<caller<<std::dec
+                            <<" action="<<action<<" native="<<native<<" tick_ms="<<now<<"\n";
+                        s.reporter(line.str());
+                    }catch(...){}
+                }
+            }
+        }
+    }
     // Exact native Bink loop query: 1.0 takes the original close/cleanup
     // branch at 0x5ca0bd. Do not alter action a8 anywhere else.
     if(action==0xa8&&caller==movie_confirm_return&&
@@ -412,6 +451,7 @@ std::filesystem::path bundled_dll() {
 }
 void reset_focus(Session& s,Reporter report) {
     if(!s.focused)return;
+    s.cinematic_bands=false;s.cinematic_south=false;
     s.focused=false;s.sampled=false;s.menu_context=MenuContext::none;s.menu.reset();s.start.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();s.movie_confirm.reset();s.previous={};s.previous_sample={};s.gate="not_focused";
     s.policy.update({},false);
     report("sdl3_runtime_focus=lost owner=0 effective_buttons=0x0 effective_axes=neutral\n");
@@ -479,6 +519,12 @@ void sample(Session& s,ULONGLONG now,Reporter report) {
             <<" engine_input_writes=0\n";
         report(line.str());
     }
+    const bool south=(effective.buttons&1u)!=0;
+    if(s.cinematic_bands&&south!=s.cinematic_south&&s.cinematic_input_reports<64) {
+        ++s.cinematic_input_reports;
+        report("sdl3_cinematic_south="+std::to_string(south)+" tick_ms="+std::to_string(now)+"\n");
+    }
+    s.cinematic_south=south;
     s.previous=owner;s.previous_sample=effective;s.sampled=true;
     const auto normalized=sdl3_normalized::convert(effective);
     s.movement.update(normalized,owner.ready?owner.owner:0,
@@ -499,7 +545,7 @@ bool movie_active() noexcept {
     const auto* movie=*reinterpret_cast<const unsigned char* const*>(0x1484940);
     return movie&&movie[0x10]!=0&&*reinterpret_cast<void* const*>(movie+0x28)!=nullptr;
 }
-void observe(bool focused,MenuContext context,Reporter report) noexcept {
+void observe(bool focused,MenuContext context,Reporter report,bool cinematic_bands) noexcept {
     if(!enabled()||failed||busy||!report)return;
     if(owner_thread&&owner_thread!=GetCurrentThreadId())return;
     if(!focused&&!session)return;
@@ -516,6 +562,15 @@ void observe(bool focused,MenuContext context,Reporter report) noexcept {
         auto& s=*session;
         if(!focused){reset_focus(s,report);return;}
         s.reporter=report;s.window=GetForegroundWindow();
+        if(menu_trial()&&s.cinematic_bands!=cinematic_bands) {
+            s.cinematic_bands=cinematic_bands;
+            s.cinematic_south=(s.previous_sample.buttons&1u)!=0;
+            if(s.cinematic_reports<32) {
+                ++s.cinematic_reports;
+                report("sdl3_cinematic_bands="+std::to_string(cinematic_bands)+
+                    " tick_ms="+std::to_string(GetTickCount64())+" diagnostic_only=1\n");
+            }
+        }
         if(s.menu_context!=context&&menu_trial()) {
             s.menu.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();s.movie_confirm.reset();
             if(context==MenuContext::none||context==MenuContext::frontend||context==MenuContext::exit_dialog)s.start.reset();
