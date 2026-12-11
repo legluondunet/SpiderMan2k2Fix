@@ -233,10 +233,8 @@ thread_local std::uintptr_t video_locked_script=0;
 thread_local bool video_page_owner=false;
 thread_local unsigned video_page_reports=0;
 thread_local bool video_signature_reported=false;
-struct MenuTransitionEvidence {
-    unsigned body=0,faded=0,arrows=0,control_corrected=0,native_forwarded=0,native_replaced=0;
-    unsigned alpha_min=255,alpha_max=0;
-    float bx=0,by=0,bh=0,ax=0,ay=0,ah=0;
+// Per-frame native title recognition is part of the actual menu fix.
+struct MenuTitleEvidence {
     std::array<char,32> title{};
     unsigned title_length=0;
     void observe(const ui_quad::Quad& q,const ui_quad::Bounds& b,int w,int h) noexcept {
@@ -251,24 +249,9 @@ struct MenuTransitionEvidence {
             }
             title[title_length++]=ch;
         }
-        if(ui_quad::combat_depth(q,.000249167f,249167.f)&&
-           b.r-b.l>.015f*w&&b.r-b.l<.10f*w&&b.b-b.t>.025f*h&&b.b-b.t<.15f*h) {
-            if(!arrows){ax=b.l;ay=b.t;ah=b.b-b.t;}
-            ++arrows;
-        }
-        if(ui_quad::combat_depth(q,.000248333f,248333.f)&&
-           b.r-b.l<.06f*w&&b.b-b.t>8.f&&b.b-b.t<.10f*h&&
-           (q[0].diffuse&0xffffffu)==0xffffffu) {
-            if(!body){bx=b.l;by=b.t;bh=b.b-b.t;}
-            ++body;
-            const unsigned alpha=q[0].diffuse>>24;
-            if(alpha<255)++faded;
-            alpha_min=(std::min)(alpha_min,alpha);
-            alpha_max=(std::max)(alpha_max,alpha);
-        }
     }
 };
-thread_local MenuTransitionEvidence menu_transition;
+thread_local MenuTitleEvidence menu_title_evidence;
 thread_local video_information_render::TitleContext menu_title_context;
 void observe_video_mode(void* d,ULONGLONG now,unsigned marker,const Viewport& viewport) noexcept {
     static thread_local video_mode_observation::Observer observer;
@@ -508,7 +491,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             ui_quad::Bounds bounds{};
             const bool valid=ui_quad::bounds(in,bounds);
             if(valid&&video_lock_trial_enabled()&&video_locked_script&&frontend_geometry_enabled())
-                 menu_transition.observe(in,bounds,int(v.width),int(v.height));
+                 menu_title_evidence.observe(in,bounds,int(v.width),int(v.height));
              const bool mapped=enabled&&ui_quad::map(in,corrected,int(v.width),int(v.height));
             auto frontend_width=ui_quad::FrontendWidth::none;
             auto frontend_menu_text=ui_quad::FrontendMenuText::none;
@@ -563,7 +546,6 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                             return S_OK;
                     }
                     video_page_frame.note_label(label_bits(in,bounds,w,h));
-                     if(body_glyph(in,bounds,w,h))++menu_transition.native_forwarded;
                     if(mapped&&menu_title_context.video(frontend_carousel.submenu())&&body_glyph(in,bounds,w,h)) {
                         if(!video_page_frame.drawn) {
                             auto quads=page(latest_video_sample,w,h,in[0]);
@@ -580,7 +562,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                                 }
                             }
                         }
-                        if(video_page_frame.drawn){++menu_transition.native_replaced;return S_OK;}
+                        if(video_page_frame.drawn)return S_OK;
                     }
                 }
             }else video_page_frame.reset();
@@ -594,7 +576,6 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     if(ui_quad::enlarge_control_options_label(in,corrected,bounds,int(v.width),int(v.height),
                             menu_title_context.controls(frontend_carousel.submenu())?3u:control_options_arrows,
                             !frontend_carousel.seen())) {
-                        ++menu_transition.control_corrected;
                         frontend_menu_text=ui_quad::FrontendMenuText::entry;
                     }
                     else frontend_menu_text=ui_quad::enlarge_frontend_menu_text(in,corrected,bounds,int(v.width),int(v.height),frontend_carousel.seen(),frontend_carousel.submenu());
@@ -724,41 +705,11 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
     return result;
 }
 
-// Passive, bounded per-Present trace; no readback or changes to rendering.
-void report_menu_transition(bool presented,ULONGLONG now) noexcept {
-    static thread_local unsigned reports=0,serial=0;
-    static thread_local ULONGLONG last=0;
-    static thread_local std::string last_key;
-    const auto e=menu_transition;
-    menu_transition={};
-    ++serial;
-    menu_title_context.present(e.title.data(),frontend_carousel.submenu(),
+// Keep title ownership tied to a successfully presented native frame.
+void observe_presented_menu_title(bool presented) noexcept {
+    menu_title_context.present(menu_title_evidence.title.data(),frontend_carousel.submenu(),
         presented&&video_lock_trial_enabled()&&video_locked_script);
-    if(!video_lock_trial_enabled()||!video_locked_script||reports>=240)return;
-    try {
-        std::ostringstream key;
-        key<<e.title.data()<<':'<<e.body<<':'<<e.faded<<':'<<e.arrows<<':'
-           <<control_options_arrows<<':'<<e.native_forwarded<<':'<<e.native_replaced<<':'
-           <<video_page_frame.arrows<<':'<<video_page_frame.labels<<':'<<video_page_frame.drawn<<':'
-           <<presented<<':'<<frontend_carousel.submenu()<<':'<<e.control_corrected;
-        const auto value=key.str();
-        if(value==last_key&&now-last<250)return;
-        if(!e.title_length&&!e.body&&!e.arrows&&value==last_key)return;
-        last_key=value;last=now;++reports;
-        std::ostringstream line;
-        line<<"menu_transition=frame tick_ms="<<now<<" present_serial="<<serial
-            <<" presented="<<presented<<" title_cells="<<e.title.data()
-            <<" body_glyphs="<<e.body<<" faded="<<e.faded
-            <<" alpha_min="<<e.alpha_min<<" alpha_max="<<e.alpha_max
-            <<" first_body="<<e.bx<<','<<e.by<<','<<e.bh
-            <<" arrows="<<e.arrows<<" first_arrow="<<e.ax<<','<<e.ay<<','<<e.ah
-            <<" video_arrows="<<video_page_frame.arrows<<" video_labels="<<video_page_frame.labels
-            <<" video_previous="<<video_page_frame.previous<<" video_drawn="<<video_page_frame.drawn
-            <<" native_body_candidates="<<e.native_forwarded<<" native_body_replaced="<<e.native_replaced
-            <<" control_arrows="<<control_options_arrows<<" control_corrected="<<e.control_corrected
-            <<" stable_submenu="<<frontend_carousel.submenu()<<"\n";
-        log_line(line.str(),true);
-    }catch(...) {}
+    menu_title_evidence={};
 }
 
 // Explicit loading-screen trial. Observe the native Present result;
@@ -777,7 +728,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     const RECT* dest,HWND override_window,const RGNDATA* dirty) {
     if(!d)return E_POINTER;
     const HRESULT result=method<LoadingPresent>(d,15)(d,source,dest,override_window,dirty);
-    report_menu_transition(result==S_OK,GetTickCount64());
+    observe_presented_menu_title(result==S_OK);
     if(!loading_trial_enabled())return result;
     auto& state=loading_frame;
     ++state.serial;
@@ -1003,7 +954,7 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
     typography_logged.fill(false);
     frontend_plan.clear();
     frontend_logged.fill(false);
-    video_locked_script=0;video_page_owner=false;video_page_frame.reset();control_options_arrows=0;menu_transition={};menu_title_context.reset();
+    video_locked_script=0;video_page_owner=false;video_page_frame.reset();control_options_arrows=0;menu_title_evidence={};menu_title_context.reset();
     combat_panel_seen=false;
     combat_geometry_samples=0;
     pause_confirmation_seen=false;
