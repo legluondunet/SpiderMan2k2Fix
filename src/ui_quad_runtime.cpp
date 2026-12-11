@@ -826,7 +826,8 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     // the non-arbitrated controller update for gameplay.
     const bool sdl_gameplay=result==S_OK&&combat_geometry_enabled()&&
         !frontend_geometry_enabled()&&kind==Kind::none&&!state.active;
-    const auto sdl_context=sdl_exit?sdl3_runtime::MenuContext::exit_dialog:
+    const auto sdl_context=kind!=Kind::none?sdl3_runtime::MenuContext::loading:
+        sdl_exit?sdl3_runtime::MenuContext::exit_dialog:
         sdl_frontend?sdl3_runtime::MenuContext::frontend:
         sdl_pause?sdl3_runtime::MenuContext::pause:
         sdl_gameplay?sdl3_runtime::MenuContext::gameplay:sdl3_runtime::MenuContext::none;
@@ -868,10 +869,14 @@ extern "C" void __cdecl SpiderMan2k2FixLoadingFinal(void* owner) {
             try{snapshot.poll(focused,now);}catch(...){}
             if(!focused){reason="focus_lost";break;}
             if(method<LoadingCooperative>(state.device,3)(state.device)!=S_OK){reason="device_unavailable";break;}
-            const bool confirm=(GetAsyncKeyState(VK_RETURN)&0x8000)||(GetAsyncKeyState(VK_SPACE)&0x8000);
+            // No Present calls occur during the bounded final hold.
+            // Poll the selected gamepad here, without pumping messages.
+            sdl3_runtime::observe(true,sdl3_runtime::MenuContext::loading,sdl_report);
+            const bool pad_confirm=sdl3_runtime::loading_confirm_down();
+            const bool confirm=(GetAsyncKeyState(VK_RETURN)&0x8000)||(GetAsyncKeyState(VK_SPACE)&0x8000)||pad_confirm;
             const auto decision=state.session.sample(now,true,true,true,confirm);
             if(decision==loading_tip_timing::Decision::continue_automatic){reason="minimum_reached";break;}
-            if(decision==loading_tip_timing::Decision::continue_confirmed){reason="confirmed";break;}
+            if(decision==loading_tip_timing::Decision::continue_confirmed){reason=pad_confirm?"confirmed_gamepad":"confirmed";break;}
             if(now<started||now-started>=minimum)break;
             // Do not swallow WM_CLOSE/WM_QUIT or dispatch callbacks
             // reentrantly while the game is still in its native loader.

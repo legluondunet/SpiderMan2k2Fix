@@ -27,7 +27,8 @@ struct Session {
     sdl3_menu_events::StartPolicy start;
     sdl3_gameplay_axes::Policy movement;
     sdl3_gameplay_buttons::Policy buttons;
-    std::array<float,4> last_buttons{},last_button_delta{};
+    std::array<float,sdl3_gameplay_buttons::action_count> last_buttons{},last_button_delta{};
+    sdl3_gameplay_buttons::LoadingConfirm loading_confirm;
     unsigned button_reports=0;
     std::array<float,4> last_movement{};
     std::array<unsigned,2> axis_reports{};
@@ -194,7 +195,7 @@ void install_button_hook(Reporter report) noexcept {
         reinterpret_cast<std::uintptr_t>(&button_delta)-(delta_thunk+5));
     std::memcpy(button_jump.data()+1,&displacement,4);
     button_hook_installed=write_input_thunk(delta_thunk,button_jump.data());
-    report(button_hook_installed?"sdl3_button_hook=installed actions=184,185,186,187 native_delta=preserved\n":
+    report(button_hook_installed?"sdl3_button_hook=installed actions=184-193 native_delta=preserved\n":
         "sdl3_button_hook=rejected reason=protection\n");
 }
 void remove_button_hook() noexcept {
@@ -222,7 +223,7 @@ void handle_start_press(Session& s) noexcept {
         return;
     }
     const bool opening=action==sdl3_menu_events::PauseAction::open;
-    s.movement.reset();s.buttons.reset();
+    s.movement.reset();s.buttons.reset();s.loading_confirm.reset();
     menu_dispatching=true;
     reinterpret_cast<NativePause>(opening?pause_on:pause_off)(game);
     menu_dispatching=false;
@@ -303,6 +304,7 @@ const char* context_name(MenuContext c) noexcept {
         case MenuContext::pause:return "pause";
         case MenuContext::gameplay:return "gameplay";
         case MenuContext::exit_dialog:return "exit";
+        case MenuContext::loading:return "loading";
         default:return "none";
     }
 }
@@ -380,7 +382,7 @@ std::filesystem::path bundled_dll() {
 }
 void reset_focus(Session& s,Reporter report) {
     if(!s.focused)return;
-    s.focused=false;s.sampled=false;s.menu_context=MenuContext::none;s.menu.reset();s.start.reset();s.movement.reset();s.buttons.reset();s.previous={};s.previous_sample={};s.gate="not_focused";
+    s.focused=false;s.sampled=false;s.menu_context=MenuContext::none;s.menu.reset();s.start.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();s.previous={};s.previous_sample={};s.gate="not_focused";
     s.policy.update({},false);
     report("sdl3_runtime_focus=lost owner=0 effective_buttons=0x0 effective_axes=neutral\n");
 }
@@ -393,7 +395,7 @@ void sample(Session& s,ULONGLONG now,Reporter report) {
         bool ok=false;
         const auto mapped=s.api.enumerate(s.api.gamepads,ok);
         if(!ok) {
-            s.policy.update({},false);s.previous={};s.previous_sample={};s.sampled=false;s.menu.reset();s.start.reset();s.movement.reset();s.buttons.reset();
+            s.policy.update({},false);s.previous={};s.previous_sample={};s.sampled=false;s.menu.reset();s.start.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();
             report("sdl3_runtime_scan=failed effective_input=neutral\n");
             return;
         }
@@ -448,8 +450,11 @@ void sample(Session& s,ULONGLONG now,Reporter report) {
         report(line.str());
     }
     s.previous=owner;s.previous_sample=effective;s.sampled=true;
-    s.movement.update(sdl3_normalized::convert(effective),owner.ready?owner.owner:0,
+    const auto normalized=sdl3_normalized::convert(effective);
+    s.movement.update(normalized,owner.ready?owner.owner:0,
         s.menu_context==MenuContext::gameplay);
+    s.loading_confirm.update(normalized,owner.ready?owner.owner:0,
+        menu_trial()&&s.menu_context==MenuContext::loading);
 }
 }
 void observe(bool focused,MenuContext context,Reporter report) noexcept {
@@ -470,7 +475,7 @@ void observe(bool focused,MenuContext context,Reporter report) noexcept {
         if(!focused){reset_focus(s,report);return;}
         s.reporter=report;s.window=GetForegroundWindow();
         if(s.menu_context!=context&&menu_trial()) {
-            s.menu.reset();s.movement.reset();s.buttons.reset();
+            s.menu.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();
             if(context==MenuContext::none||context==MenuContext::frontend||context==MenuContext::exit_dialog)s.start.reset();
             report(std::string("sdl3_menu_context=")+
                 ((context==MenuContext::frontend||context==MenuContext::pause||context==MenuContext::exit_dialog)?"active":"inactive")+
@@ -496,6 +501,13 @@ void observe(bool focused,MenuContext context,Reporter report) noexcept {
         auto old=session;session=nullptr;delete old;failed=true;
         report("sdl3_runtime=disabled reason=initialization_or_sampling_failure native_input_unchanged=1\n");
     }
+}
+bool loading_confirm_down() noexcept {
+    if(!session||owner_thread!=GetCurrentThreadId()||!menu_trial())return false;
+    const auto& s=*session;
+    return s.focused&&s.window&&GetForegroundWindow()==s.window&&s.sampled&&
+        GetTickCount64()<=s.next_poll+100&&s.previous.ready&&s.previous.owner&&
+        s.menu_context==MenuContext::loading&&s.loading_confirm.down();
 }
 void focus_lost(Reporter report) noexcept {
     if(!session||busy||owner_thread!=GetCurrentThreadId()||!report)return;
