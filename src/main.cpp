@@ -45,6 +45,7 @@
 #include "pause_typography_patch.h"
 #include "loading_screen_patch.h"
 #include "mouse_input_patch.h"
+#include "native_gamepad_mapping_patch.h"
 #include "loading_settings.h"
 #include "fov_test.h"
 #include "menu_resources.h"
@@ -2232,7 +2233,7 @@ public:
     MovieTestImage()=default;
     MovieTestImage(const MovieTestImage&)=delete;
     MovieTestImage& operator=(const MovieTestImage&)=delete;
-    void prepare(const fs::path& original,std::optional<hd_test::Size> hd={},bool audio=false,bool correct_movie=true,bool local_media=false,bool ui_test=false,bool fov_trial=false,bool original_ui=false,bool typography_trial=false,bool loading_trial=false,bool mouse_trial=false) {
+    void prepare(const fs::path& original,std::optional<hd_test::Size> hd={},bool audio=false,bool correct_movie=true,bool local_media=false,bool ui_test=false,bool fov_trial=false,bool original_ui=false,bool typography_trial=false,bool loading_trial=false,bool mouse_trial=false,bool gamepad_mapping_trial=false) {
         auto image=read_exact(original,static_cast<unsigned>(movie_fix::image_size));
         require(bytes_sha(image)==patch13::exe_sha,"Movie test requires exact official US 1.3");
         if(correct_movie) {
@@ -2287,6 +2288,11 @@ public:
             require(loading_trial&&typography_trial,"Mouse input trial requires combined menu trial");
             mouse_input_patch::apply(image);
             std::cout<<"mouse_input_trial=applied directinput_state=neutral absolute_axis=native_state cursor_visibility=game_client_only_requested\n";
+        }
+        if(gamepad_mapping_trial) {
+            require(mouse_trial,"Native gamepad mapping isolation requires mouse-free trial");
+            native_gamepad_mapping_patch::apply(image);
+            std::cout<<"native_gamepad_mapping_trial=applied scope=joystick_logical_object_lookup native_poll=unchanged keyboard=unchanged\n";
         }
         digest_=bytes_sha(image);
         auto target=original.parent_path()/(typography_trial?L"SpiderMan.hd-typography-test.exe":fov_trial?L"SpiderMan.hd-fov-test.exe":ui_test?L"SpiderMan.hd-ui-test.exe":audio_&&hd_?L"SpiderMan.hd-audio-test.exe":audio_?L"SpiderMan.audio-test.exe":hd_?L"SpiderMan.hd-test.exe":correct_movie?L"SpiderMan.movie-test.exe":L"SpiderMan.local-runtime.exe");
@@ -2399,9 +2405,10 @@ static void configure_hd_quality(const fs::path& game) {
 }
 
 static int native_launch(NativeMode mode=NativeMode::borderless,
-                         movie_fix::Policy policy=movie_fix::Policy::automatic,bool hd=false,bool trace_audio=false,bool audio_fix=false,bool local_media=true,bool ui_test=false,bool fov_trial=false,bool original_ui=false,bool typography_trial=false,bool force_classic=false,bool trace_loading=false,bool loading_trial=false,bool video_lock_trial=false,bool sdl3_trial=false) {
+                         movie_fix::Policy policy=movie_fix::Policy::automatic,bool hd=false,bool trace_audio=false,bool audio_fix=false,bool local_media=true,bool ui_test=false,bool fov_trial=false,bool original_ui=false,bool typography_trial=false,bool force_classic=false,bool trace_loading=false,bool loading_trial=false,bool video_lock_trial=false,bool sdl3_trial=false,bool gamepad_mapping_trial=false) {
     const auto root=executable_dir(), game=root/L"game";
     require(!sdl3_trial||video_lock_trial,"SDL3 read-only trial requires combined menu trial");
+    require(!gamepad_mapping_trial||sdl3_trial,"Native gamepad mapping isolation requires SDL3 observation");
     require(!video_lock_trial||loading_trial,"Video menu lock trial requires the combined loading test");
     require(!trace_loading||typography_trial,"Loading diagnostic requires the verified typography trial");
     require(!loading_trial||(typography_trial&&!trace_loading),"Loading trial requires the verified typography mode without debugger");
@@ -2453,7 +2460,7 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
     if(hd)std::cout<<"movie_fix_required_by_hd=1\n";
     std::cout<<"local_media_fix_requested="<<local_media<<"\n";
     if(corrected||audio_fix||local_media) {
-        movie_test.prepare(exe,target,audio_fix,corrected,local_media,ui_test,fov_trial,original_ui,typography_trial,loading_trial,video_lock_trial);exe=movie_test.path();
+        movie_test.prepare(exe,target,audio_fix,corrected,local_media,ui_test,fov_trial,original_ui,typography_trial,loading_trial,video_lock_trial,gamepad_mapping_trial);exe=movie_test.path();
     }
     if(hd)configure_hd_quality(game);
     STARTUPINFOW startup{};startup.cb=sizeof(startup);
@@ -3000,7 +3007,7 @@ static bool runtime_log_enabled() {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--audit-cd2-resources [image]\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--launch-classic\n--launch-ui-test [--original-ui]\n--launch-fov-test [--original-ui]\n--launch-typography-test\n--diagnose-loading\n--launch-loading-test\n--launch-video-lock-test\n--launch-sdl3-test\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--inspect-menu-resources [package]\n--inspect-script-index\n--probe-controller-hotplug\n--probe-sdl3\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--audit-cd2-resources [image]\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--launch-classic\n--launch-ui-test [--original-ui]\n--launch-fov-test [--original-ui]\n--launch-typography-test\n--diagnose-loading\n--launch-loading-test\n--launch-video-lock-test\n--launch-sdl3-test\n--launch-sdl3-isolation-test\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--inspect-menu-resources [package]\n--inspect-script-index\n--probe-controller-hotplug\n--probe-sdl3\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
@@ -3029,6 +3036,7 @@ static int run(const std::vector<fs::path>& args) {
         else if(args.size()==2 && args[1]=="--launch-windowed") return logged_action("launch-windowed",[]{return native_launch(NativeMode::windowed);},false,runtime_log_enabled());
         else if(args.size()==2 && args[1]=="--launch-movie-fix") return logged_action("launch-movie-fix",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::forced);});
         else if(args.size()==2&&args[1]=="--launch-loading-test") return logged_action("launch-loading-test",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,false,true,false,false,true);});
+        else if(args.size()==2&&args[1]=="--launch-sdl3-isolation-test") return logged_action("launch-sdl3-isolation-test",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,false,true,false,false,true,true,true,true);});
         else if(args.size()==2&&args[1]=="--launch-sdl3-test") return logged_action("launch-sdl3-test",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,false,true,false,false,true,true,true);});
         else if(args.size()==2&&args[1]=="--launch-video-lock-test") return logged_action("launch-video-lock-test",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,false,true,false,false,true,true);});
         else if(args.size()==2&&args[1]=="--diagnose-loading") return logged_action("diagnose-loading",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,false,true,false,true);});

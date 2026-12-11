@@ -22,3 +22,9 @@ No change to ordinary game launch, original game files, mouse-free trial or nati
 Build 143 Wine log: two mapped pads at boot, Sony owns first, disconnect transfers ownership to Xbox, Sony reconnects with new instance ID and reclaims on deliberate activity. 174 scans, no errors. No held-input fallback was exercised live; synthetic regression tests cover it.
 
 `--launch-sdl3-test` deploys the verified x86 DLL and license next to fix.dll. In-game discovery and state sampling run on the original GUI thread after the existing successful Present path, using explicit SDL_UpdateGamepads, no native event pumping. New handles and focus recovery have a 150 ms settling interval before neutral arming. Loss of focus clears ownership. Window destruction explicitly shuts SDL down when observed; process termination is not a DllMain cleanup path. No SDL-driven gameplay or menu writes, and existing native joystick behavior is unchanged. Normal launch is unchanged.
+
+## Native controller isolation trial
+
+Maintainer observed continuous camera rotation with a connected controller in both `--launch-sdl3-test` and `--launch-video-lock-test`, but a stationary camera with no controller. SDL3 reports neutral trigger states and near-neutral sticks; it does not drive engine actions yet. A native mapping issue is suspected, not a confirmed trigger assignment.
+
+`--launch-sdl3-isolation-test` additionally bypasses the verified joystick-specific logical-to-object lookup (US 1.3 VA 0x8218f9 -> existing unsupported control return at 0x821a03). Mouse and keyboard branches remain untouched. DirectInput enumeration and polling still run, and SDL3 remains read-only. This is a narrow A/B diagnostic, not final native controller replacement. Test camera stability using keyboard with a connected pad; compare with `--launch-sdl3-test`. If rotation remains, audit the other native controller consumers and device-enumeration path before changing calibration.
