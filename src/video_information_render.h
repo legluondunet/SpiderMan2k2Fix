@@ -57,22 +57,39 @@ inline bool body_glyph(const ui_quad::Quad& q,const ui_quad::Bounds& b,int w,int
     }
     return max_u>min_u&&close_to(max_v-min_v,41.f/512,.0006f);
 }
-inline bool detail_start(const ui_quad::Quad& q,const ui_quad::Bounds& b,int w,int h) noexcept {
-    return body_glyph(q,b,w,h)&&close_to(b.l,.1f*w)&&
-        close_to(b.t,.45f*h-22.499f)&&close_to(b.b-b.t,29.4f,1.f)&&
-        close_to(q[0].u,404.f/512,.0001f)&&close_to(q[0].v,48.f/512,.0001f)&&
-        close_to(q[3].u,431.f/512,.0001f)&&close_to(q[3].v,89.f/512,.0001f);
+// Six independently observed leading glyphs: DEtail Level, COlor
+// Depth and CUstom Setup. Require the exact atlas cells and native
+// anchors, not just a generic submenu or an unobserved VM literal.
+inline unsigned label_bits(const ui_quad::Quad& q,const ui_quad::Bounds& b,int w,int h) noexcept {
+    if(!body_glyph(q,b,w,h))return 0;
+    const auto cell=[&](char ch,float x,float y,float height) {
+        const auto g=glyph(ch);
+        return close_to(b.l,x)&&close_to(b.t,y)&&close_to(b.b-b.t,height,1.f)&&
+            close_to(q[0].u,g.x/512.f,.0001f)&&close_to(q[0].v,g.y/512.f,.0001f)&&
+            close_to(q[3].u,(g.x+g.w)/512.f,.0001f)&&close_to(q[3].v,(g.y+41)/512.f,.0001f);
+    };
+    const float s=w/1920.f;
+    if(cell('D',.1f*w,.45f*h-22.499f*s,29.4f*s))return 1;
+    if(cell('E',.1f*w+18.9f*s,.45f*h-22.499f*s,29.4f*s))return 2;
+    if(cell('C',.1f*w,.35f*h-22.499f*s,29.4f*s))return 4;
+    if(cell('O',.1f*w+16.8f*s,.35f*h-22.499f*s,29.4f*s))return 8;
+    if(cell('C',.5f*w-89.775f*s,.60f*h-20.249f*s,26.46f*s))return 16;
+    if(cell('U',.5f*w-74.655f*s,.60f*h-20.249f*s,26.46f*s))return 32;
+    return 0;
 }
 struct Frame {
-    unsigned arrows=0;
-    bool detail=false,previous=false,drawn=false;
+    unsigned arrows=0,labels=0;
+    int width=0,height=0;
+    bool started=false,previous=false,drawn=false;
     void reset() noexcept {*this={};}
-    void begin() noexcept {
-        previous=arrows==15&&detail;
-        arrows=0;detail=false;drawn=false;
+    void begin(int w,int h) noexcept {
+        previous=started&&width==w&&height==h&&arrows==15&&labels==63;
+        started=true;width=w;height=h;
+        arrows=labels=0;drawn=false;
     }
-    void note_arrow(unsigned bit) noexcept {arrows|=bit;}
-    bool ready()const noexcept{return previous&&arrows==15;}
+    void note_arrow(unsigned bit) noexcept {if(started)arrows|=bit;}
+    void note_label(unsigned bit) noexcept {if(started)labels|=bit;}
+    bool ready()const noexcept{return started&&previous&&arrows==15;}
 };
 inline float text_width(std::string_view text,float scale) noexcept {
     float w=0;for(char ch:text)w+=glyph(ch).w*scale;return w;

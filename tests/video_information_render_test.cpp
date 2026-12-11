@@ -1,11 +1,15 @@
 #include "video_information_render.h"
 int main() {
     using namespace video_information_render;
-    Frame f;f.begin();if(f.ready())return 1;
-    f.note_arrow(1);f.note_arrow(2);f.note_arrow(4);f.note_arrow(8);f.detail=true;
-    f.begin();if(f.ready()||!f.previous)return 2;
-    f.note_arrow(15);if(!f.ready())return 3;
-    f.begin();if(f.previous)return 4;
+    Frame f;f.begin(1920,1080);if(f.ready())return 1;
+    f.note_arrow(15);f.note_label(31);
+    f.begin(1920,1080);if(f.previous)return 2;
+    f.note_arrow(15);f.note_label(63);
+    f.begin(1920,1080);if(f.ready()||!f.previous)return 3;
+    f.note_arrow(15);if(!f.ready())return 4;
+    f.note_label(63);f.begin(1920,1200);if(f.previous)return 11;
+    f.note_arrow(15);f.note_label(63);f.reset();
+    f.begin(1920,1200);if(f.previous)return 12;
     video_mode_observation::Sample s{};ui_quad::Vertex v{0,0,.000248333f,248333.f,0xffffffff,0,0};
     if(!page(s,1920,1080,v).empty())return 5;
     s.available=true;s.surface.format=22;
@@ -24,6 +28,27 @@ int main() {
                          {.57f*w,.292f*h,.000249167f,249167.f,0xffffffff,1.f/128,255.f/256}}};
         ui_quad::Bounds b{};ui_quad::bounds(q,b);if(arrow(q,b,w,h)!=1)return 9;
         q[0].diffuse=0xff000000;if(arrow(q,b,w,h))return 10;
+        // Exact captured Wine/Windows leading glyphs, at both heights.
+        struct Sample {char ch;float x,y,height,width;unsigned bit;};
+        const Sample samples[]={{'D',192,.45f*h-22.499f,29.4f,19.6f,1},
+          {'E',210.9f,.45f*h-22.499f,29.4f,16.8f,2},
+          {'C',192,.35f*h-22.499f,29.4f,17.5f,4},
+          {'O',208.8f,.35f*h-22.499f,29.4f,22.4f,8},
+          {'C',870.225f,.60f*h-20.249f,26.46f,15.75f,16},
+          {'U',885.345f,.60f*h-20.249f,26.46f,18.27f,32}};
+        unsigned mask=0;
+        for(const auto& a:samples) {
+            const auto g=glyph(a.ch);const float u=g.x/512.f,v=g.y/512.f,u1=(g.x+g.w)/512.f,v1=(g.y+41)/512.f;
+            const float x=a.x,y=a.y,r=x+a.width,bt=y+a.height;
+            ui_quad::Quad quad{{{x,y,.000248333f,248333.f,0xffffffff,u,v},
+                {r,y,.000248333f,248333.f,0xffffffff,u1,v},
+                {x,bt,.000248333f,248333.f,0xffffffff,u,v1},
+                {r,bt,.000248333f,248333.f,0xffffffff,u1,v1}}};
+            ui_quad::Bounds bounds{};ui_quad::bounds(quad,bounds);
+            const auto bit=label_bits(quad,bounds,w,h);if(bit!=a.bit)return 13;
+            mask|=bit;bounds.l+=8;if(label_bits(quad,bounds,w,h))return 14;
+        }
+        if(mask!=63)return 15;
     }
     return 0;
 }
