@@ -489,6 +489,7 @@ struct Snapshot {
 } snapshot;
 ui_quad::FrontendCarouselContext frontend_carousel;
 thread_local ui_quad::FrontendCarouselContext sdl_menu_frame;
+thread_local void* sdl_pause_frame_device=nullptr;
 }
 extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT count,
                                                     const void* vertices,UINT stride) {
@@ -516,7 +517,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
         return draw(d,primitive,count,vertices,stride);
     }
     const void* chosen=vertices;
-    bool submitted_loading_tip=false,submitted_loading_wait=false;
+    bool submitted_loading_tip=false,submitted_loading_wait=false,submitted_pause_backdrop=false;
     unsigned submitted_loading_tile=0;
     ui_quad::Quad corrected{};
     try {
@@ -654,8 +655,10 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             const bool pause_confirmation_border=valid&&mapped&&combat_geometry_enabled()&&
                 !frontend_geometry_enabled()&&ui_quad::pause_confirmation_vertical(in,corrected,bounds,int(v.width),int(v.height));
             if(valid&&enabled&&combat_geometry_enabled()&&!frontend_geometry_enabled()) {
-                if(ui_quad::combat_pause_backdrop(in,bounds,int(v.width),int(v.height)))
+                if(ui_quad::combat_pause_backdrop(in,bounds,int(v.width),int(v.height))) {
                     pause_confirmation_seen=false;
+                    submitted_pause_backdrop=true;
+                }
                 if(ui_quad::pause_confirmation_panel(in,bounds,int(v.width),int(v.height)))
                     pause_confirmation_seen=true;
             }else pause_confirmation_seen=false;
@@ -756,8 +759,9 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 log_line(line.str());first=false;++samples;
             }
         }
-    }catch(...) {chosen=vertices;submitted_loading_tip=false;submitted_loading_wait=false;submitted_loading_tile=0;}
+    }catch(...) {chosen=vertices;submitted_loading_tip=false;submitted_loading_wait=false;submitted_loading_tile=0;submitted_pause_backdrop=false;}
     const auto result=draw(d,primitive,count,chosen,stride);
+    if(submitted_pause_backdrop&&SUCCEEDED(result))sdl_pause_frame_device=d;
     if((submitted_loading_tip||submitted_loading_wait||submitted_loading_tile)&&SUCCEEDED(result))
         loading_frame.submit(d,GetTickCount64(),submitted_loading_tip,submitted_loading_wait,submitted_loading_tile);
     return result;
@@ -797,8 +801,12 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     using loading_frame_evidence::Kind;
     const bool focused=loading_window_focused(window);
     const bool sdl_frontend=result==S_OK&&(sdl_menu_frame.seen()||sdl_menu_frame.submenu());
+    const bool sdl_pause=result==S_OK&&sdl_pause_frame_device==d;
     sdl_menu_frame.reset();
-    sdl3_runtime::observe(focused&&result==S_OK,sdl_frontend,sdl_report);
+    sdl_pause_frame_device=nullptr;
+    const auto sdl_context=sdl_frontend?sdl3_runtime::MenuContext::frontend:
+        sdl_pause?sdl3_runtime::MenuContext::pause:sdl3_runtime::MenuContext::none;
+    sdl3_runtime::observe(focused&&result==S_OK,sdl_context,sdl_report);
     const bool valid=result==S_OK&&state.submitted_device==d&&
         now>=state.submitted&&now-state.submitted<=250&&
         (!override_window||override_window==window)&&focused;

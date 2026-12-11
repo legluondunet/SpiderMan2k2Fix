@@ -17,7 +17,8 @@ struct Session {
     sdl3_ownership::Result previous{};
     sdl3_ownership::Sample previous_sample{};
     ULONGLONG next_scan=0,next_poll=0,settle_until=0;
-    bool focused=false,sampled=false,menu_visible=false;
+    bool focused=false,sampled=false;
+    MenuContext menu_context=MenuContext::none;
     HWND window=nullptr;
     Reporter reporter=nullptr;
     sdl3_menu_events::Policy menu;
@@ -78,7 +79,7 @@ void __fastcall menu_update(void* self,void*) {
     // distinguish a missing tick from context/dispatch gating.
     const auto native_gate=native_menu_gate(s,self);
     if(!s.focused||!s.window||GetForegroundWindow()!=s.window)s.gate="not_focused";
-    else if(!s.menu_visible)s.gate="no_frontend";
+    else if(s.menu_context==MenuContext::none)s.gate="no_menu";
     else if(!s.sampled||GetTickCount64()>s.next_poll+100)s.gate="stale_sample";
     else if(!s.previous.ready||!s.previous.owner)s.gate="no_armed_owner";
     else s.gate=native_gate;
@@ -87,14 +88,22 @@ void __fastcall menu_update(void* self,void*) {
         s.previous.owner,true);
     if(id<0)return;
     const auto arbitration=s.native_arbitration;
+    const auto scope=s.menu_context==MenuContext::pause?"pause":"frontend";
     menu_dispatching=true;
     reinterpret_cast<NativeDispatch>(dispatch_original)(self,id);
     menu_dispatching=false;
     // Native callbacks may change the scene. Do not reuse the object.
     if(session==&s&&s.reporter&&s.menu_reports<96) {
         ++s.menu_reports;
-        try{s.reporter("sdl3_menu_event id="+std::to_string(id)+" scope=frontend native_dispatch=1 arbitration="+
+        try{s.reporter("sdl3_menu_event id="+std::to_string(id)+" scope="+scope+" native_dispatch=1 arbitration="+
             std::to_string(arbitration)+"\n");}catch(...){}
+    }
+}
+const char* context_name(MenuContext c) noexcept {
+    switch(c) {
+        case MenuContext::frontend:return "frontend";
+        case MenuContext::pause:return "pause";
+        default:return "none";
     }
 }
 void report_menu_gate(Session& s,ULONGLONG now,Reporter report) {
@@ -104,7 +113,7 @@ void report_menu_gate(Session& s,ULONGLONG now,Reporter report) {
     std::ostringstream line;
     line<<"sdl3_menu_gate tick_ms="<<now<<" calls="<<menu_calls.load(std::memory_order_relaxed)
         <<" foreign_calls="<<menu_foreign_calls.load(std::memory_order_relaxed)
-        <<" context="<<s.menu_visible<<" gate="<<s.gate<<" native_enable="<<s.native_enable
+        <<" context="<<(s.menu_context!=MenuContext::none)<<" context_kind="<<context_name(s.menu_context)<<" gate="<<s.gate<<" native_enable="<<s.native_enable
         <<" native_disable="<<s.native_disable<<" native_arbitration="<<s.native_arbitration
         <<" native_abort="<<s.native_abort<<" native_block="<<s.native_block
         <<" owner="<<s.previous.owner<<" armed="<<s.previous.ready
@@ -171,7 +180,7 @@ std::filesystem::path bundled_dll() {
 }
 void reset_focus(Session& s,Reporter report) {
     if(!s.focused)return;
-    s.focused=false;s.sampled=false;s.menu_visible=false;s.menu.reset();s.previous={};s.previous_sample={};s.gate="not_focused";
+    s.focused=false;s.sampled=false;s.menu_context=MenuContext::none;s.menu.reset();s.previous={};s.previous_sample={};s.gate="not_focused";
     s.policy.update({},false);
     report("sdl3_runtime_focus=lost owner=0 effective_buttons=0x0 effective_axes=neutral\n");
 }
@@ -241,7 +250,7 @@ void sample(Session& s,ULONGLONG now,Reporter report) {
     s.previous=owner;s.previous_sample=effective;s.sampled=true;
 }
 }
-void observe(bool focused,bool frontend,Reporter report) noexcept {
+void observe(bool focused,MenuContext context,Reporter report) noexcept {
     if(!enabled()||failed||busy||!report)return;
     if(owner_thread&&owner_thread!=GetCurrentThreadId())return;
     if(!focused&&!session)return;
@@ -258,11 +267,12 @@ void observe(bool focused,bool frontend,Reporter report) noexcept {
         auto& s=*session;
         if(!focused){reset_focus(s,report);return;}
         s.reporter=report;s.window=GetForegroundWindow();
-        if(s.menu_visible!=frontend&&menu_trial()) {
+        if(s.menu_context!=context&&menu_trial()) {
             s.menu.reset();
-            report(frontend?"sdl3_menu_context=active\n":"sdl3_menu_context=inactive\n");
+            report(std::string("sdl3_menu_context=")+(context==MenuContext::none?"inactive":"active")+
+                " kind="+context_name(context)+"\n");
         }
-        s.menu_visible=frontend;
+        s.menu_context=context;
         install_menu_hook(report);
         const auto now=GetTickCount64();
         if(!s.focused) {
