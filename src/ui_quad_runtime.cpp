@@ -230,6 +230,7 @@ thread_local video_mode_observation::Sample latest_video_sample;
 thread_local video_information_render::Frame video_page_frame;
 thread_local unsigned control_options_arrows=0;
 thread_local std::uintptr_t video_locked_script=0;
+thread_local bool compact_mouse_menu=false;
 thread_local bool video_page_owner=false;
 thread_local unsigned video_page_reports=0;
 thread_local bool video_signature_reported=false;
@@ -573,7 +574,11 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             if(valid&&mapped&&frontend_geometry_enabled()) {
                 frontend_width=ui_quad::restore_frontend_width(in,corrected,bounds,int(v.width),int(v.height));
                 if(frontend_width==ui_quad::FrontendWidth::none) {
-                    if(ui_quad::enlarge_control_options_label(in,corrected,bounds,int(v.width),int(v.height),
+                    if(ui_quad::enlarge_compact_vibration(in,corrected,bounds,int(v.width),int(v.height),
+                            compact_mouse_menu&&menu_title_context.controls(frontend_carousel.submenu()))) {
+                        frontend_menu_text=ui_quad::FrontendMenuText::entry;
+                    }
+                    else if(ui_quad::enlarge_control_options_label(in,corrected,bounds,int(v.width),int(v.height),
                             menu_title_context.controls(frontend_carousel.submenu())?3u:control_options_arrows,
                             !frontend_carousel.seen())) {
                         frontend_menu_text=ui_quad::FrontendMenuText::entry;
@@ -954,7 +959,7 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
     typography_logged.fill(false);
     frontend_plan.clear();
     frontend_logged.fill(false);
-    video_locked_script=0;video_page_owner=false;video_page_frame.reset();control_options_arrows=0;menu_title_evidence={};menu_title_context.reset();
+    video_locked_script=0;compact_mouse_menu=false;video_page_owner=false;video_page_frame.reset();control_options_arrows=0;menu_title_evidence={};menu_title_context.reset();
     combat_panel_seen=false;
     combat_geometry_samples=0;
     pause_confirmation_seen=false;
@@ -1118,6 +1123,8 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                                         mouse_status="applied";
                                     }
                                 }
+                                compact_mouse_menu=std::strcmp(mouse_status,"applied")==0||
+                                    std::strcmp(mouse_status,"already_applied")==0;
                                 line<<" mouse_menu_trial="<<mouse_status
                                     <<" scope=control_options_only entries=3";
                             }

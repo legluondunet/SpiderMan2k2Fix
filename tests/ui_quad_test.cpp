@@ -682,5 +682,22 @@ int main() {
        !enlarge_control_options_label(first_control,out,bb,1920,1080,3,true))return 165;
     for(auto& a:first_control)a.y-=54.f;
     if(!bounds(first_control,bb)||enlarge_control_options_label(first_control,out,bb,1920,1080,3,true))return 166;
+    // Build 136: the left and right columns must never use the generic
+    // centered anchor, including glyphs on either side of x=.25*w.
+    auto compact_first=make_build99_quad(408.7f,517.501f,426.2f,546.901f,.000248333f,248333.f,
+        .732421875f,.09375f,.779296875f,.173828125f);
+    auto compact_later=make_build99_quad(568.3f,517.501f,586.5f,546.901f,.000248333f,248333.f,
+        .66796875f,.18359375f,.716796875f,.263671875f);
+    auto compact_value=make_build99_quad(1517.1f,519.751f,1537.26f,546.211f,.000248333f,248333.f,
+        .47265625f,.18359375f,.533203125f,.263671875f);
+    for(const auto* glyph:{&compact_first,&compact_later,&compact_value}) {
+        if(!bounds(*glyph,bb)||!map(*glyph,out,1920,1080)||
+           !enlarge_compact_vibration(*glyph,out,bb,1920,1080,true)||!bounds(out,after))return 171;
+        const float anchor=bb.l>1400.f?1536.f:576.f;
+        if(std::fabs(after.l-(240.f+.75f*anchor+(bb.l-anchor)*1.4f))>.03f)return 172;
+        if(enlarge_compact_vibration(*glyph,out,bb,1920,1080,false))return 173;
+    }
+    for(auto& v:compact_first)v.y+=108.f;
+    if(!bounds(compact_first,bb)||enlarge_compact_vibration(compact_first,out,bb,1920,1080,true))return 174;
     return 0;
 }
