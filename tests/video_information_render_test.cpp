@@ -1,6 +1,29 @@
 #include "video_information_render.h"
 int main() {
     using namespace video_information_render;
+    TitleContext title;
+    if(title.video(true)||title.controls(true))return 27;
+    title.present("VIDEO?OPTIONS",true,true);
+    if(!title.video(true)||title.video(false)||title.controls(true))return 28;
+    // The first native body can have zero recognized labels and no
+    // arrows; the already presented title alone identifies the page.
+    Frame first;first.begin(1920,1080);
+    if(first.ready()||!title.video(true))return 29;
+    title.present("CONTROL?OPTIONS",true,true);
+    if(!title.controls(true)||title.video(true)||title.controls(false))return 30;
+    title.present("OPTIONS",true,true);
+    if(title.controls(true)||title.video(true))return 31;
+    for(const auto* name:{"VIDEO","VIDEO?OPTIONS?","CONTROL?OPTIONS?"}) {
+        title.present(name,true,true);
+        if(title.video(true)||title.controls(true))return 32;
+    }
+    title.present("VIDEO?OPTIONS",true,true);
+    title.present("VIDEO?OPTIONS",false,true);
+    if(title.video(true))return 33;
+    title.present("CONTROL?OPTIONS",true,false);
+    if(title.controls(true))return 34;
+    title.present("CONTROL?OPTIONS",true,true);
+    title.reset();if(title.controls(true))return 35;
     Frame f;f.begin(1920,1080);if(f.ready())return 1;
     f.note_arrow(15);f.note_label(7);
     f.begin(1920,1080);if(f.previous)return 2;

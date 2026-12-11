@@ -77,6 +77,22 @@ inline unsigned label_bits(const ui_quad::Quad& q,const ui_quad::Bounds& b,int w
     if(cell('U',.5f*w-74.655f*s,.60f*h-20.249f*s,26.46f*s))return 32;
     return 0;
 }
+// The exact native title is present for ~500 ms before the first body
+// glyph. Identify the menu on the last successfully presented frame,
+// never by a generic submenu or by waiting for its last row.
+enum class MenuTitle {none,video,controls};
+struct TitleContext {
+    MenuTitle previous=MenuTitle::none;
+    void reset() noexcept {previous=MenuTitle::none;}
+    void present(std::string_view cells,bool stable,bool success) noexcept {
+        reset();
+        if(!stable||!success)return;
+        if(cells=="VIDEO?OPTIONS")previous=MenuTitle::video;
+        else if(cells=="CONTROL?OPTIONS")previous=MenuTitle::controls;
+    }
+    bool video(bool stable)const noexcept {return stable&&previous==MenuTitle::video;}
+    bool controls(bool stable)const noexcept {return stable&&previous==MenuTitle::controls;}
+};
 struct Frame {
     unsigned arrows=0,labels=0;
     int width=0,height=0;
