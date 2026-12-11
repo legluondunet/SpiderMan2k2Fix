@@ -3,6 +3,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <commctrl.h>
 #include "ui_quad.h"
 #include "script_observation.h"
 #include "pause_typography.h"
@@ -138,6 +139,49 @@ using GetCreation=HRESULT (WINAPI*)(void*,CreationParameters*);
 HWND observed_focus_window=nullptr;
 HHOOK focus_hook=nullptr;
 unsigned focus_events=0;
+// Mouse-free trial: change only the cursor of the game's own client area.
+// Do not alter ShowCursor's display counter, the class cursor, capture,
+// clipping, pointer position or any other window's message handling.
+HWND cursor_policy_window=nullptr;
+constexpr UINT_PTR cursor_subclass_id=0x534d3246u;
+bool cursor_window_active(HWND window) noexcept {
+    if(!window||GetForegroundWindow()!=window||IsIconic(window))return false;
+    DWORD pid=0;
+    return GetWindowThreadProcessId(window,&pid)==GetCurrentThreadId()&&pid==GetCurrentProcessId();
+}
+void hide_game_cursor(HWND window) noexcept {
+    if(window!=cursor_policy_window||!cursor_window_active(window)||!GetCursor())return;
+    POINT position{};
+    if(!GetCursorPos(&position)||WindowFromPoint(position)!=window)return;
+    RECT client{};
+    if(!ScreenToClient(window,&position)||!GetClientRect(window,&client)||!PtInRect(&client,position))return;
+    SetCursor(nullptr);
+}
+LRESULT CALLBACK mouse_cursor_subclass(HWND window,UINT message,WPARAM wp,LPARAM lp,
+    UINT_PTR id,DWORD_PTR) {
+    if(message==WM_SETCURSOR&&reinterpret_cast<HWND>(wp)==window&&
+       LOWORD(lp)==HTCLIENT&&cursor_window_active(window)) {
+        SetCursor(nullptr);
+        return TRUE;
+    }
+    if(message==WM_NCDESTROY) {
+        RemoveWindowSubclass(window,mouse_cursor_subclass,id);
+        if(cursor_policy_window==window)cursor_policy_window=nullptr;
+    }
+    return DefSubclassProc(window,message,wp,lp);
+}
+void install_game_cursor_policy(HWND window) noexcept {
+    if(!video_lock_trial_enabled()||!window||cursor_policy_window)return;
+    DWORD pid=0;
+    if(GetWindowThreadProcessId(window,&pid)!=GetCurrentThreadId()||pid!=GetCurrentProcessId())return;
+    const bool installed=SetWindowSubclass(window,mouse_cursor_subclass,cursor_subclass_id,0)!=FALSE;
+    if(installed) {
+        cursor_policy_window=window;
+        hide_game_cursor(window);
+    }
+    log_line(installed?"mouse_cursor_policy=installed scope=foreground_game_client showcursor_counter=unchanged\n":
+        "mouse_cursor_policy=failed scope=foreground_game_client\n",false,true);
+}
 const char* focus_message(UINT m) noexcept {
     switch(m) {
         case WM_ACTIVATEAPP:return "WM_ACTIVATEAPP";
@@ -209,6 +253,7 @@ void ensure_focus_observer(void* d,ULONGLONG now) noexcept {
                 <<" same_thread="<<(tid==GetCurrentThreadId())<<"\n";
             log_line(line.str(),false,true);return;
         }
+        install_game_cursor_policy(p.focus);
         observed_focus_window=p.focus;
         focus_hook=SetWindowsHookExW(WH_CALLWNDPROC,observe_focus_message,nullptr,tid);
         const DWORD error=focus_hook?0:GetLastError();
@@ -734,6 +779,8 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     if(!d)return E_POINTER;
     const HRESULT result=method<LoadingPresent>(d,15)(d,source,dest,override_window,dirty);
     observe_presented_menu_title(result==S_OK);
+    // Also cover native SetCursor calls between window messages.
+    if(cursor_policy_window&&result==S_OK)hide_game_cursor(cursor_policy_window);
     if(!loading_trial_enabled())return result;
     auto& state=loading_frame;
     ++state.serial;

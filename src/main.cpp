@@ -2235,7 +2235,7 @@ public:
         if(mouse_trial) {
             require(loading_trial&&typography_trial,"Mouse input trial requires combined menu trial");
             mouse_input_patch::apply(image);
-            std::cout<<"mouse_input_trial=applied directinput_state=neutral absolute_axis=native_state cursor_visibility=unchanged\n";
+            std::cout<<"mouse_input_trial=applied directinput_state=neutral absolute_axis=native_state cursor_visibility=game_client_only_requested\n";
         }
         digest_=bytes_sha(image);
         auto target=original.parent_path()/(typography_trial?L"SpiderMan.hd-typography-test.exe":fov_trial?L"SpiderMan.hd-fov-test.exe":ui_test?L"SpiderMan.hd-ui-test.exe":audio_&&hd_?L"SpiderMan.hd-audio-test.exe":audio_?L"SpiderMan.audio-test.exe":hd_?L"SpiderMan.hd-test.exe":correct_movie?L"SpiderMan.movie-test.exe":L"SpiderMan.local-runtime.exe");
