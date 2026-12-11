@@ -228,6 +228,7 @@ void ensure_focus_observer(void* d,ULONGLONG now) noexcept {
 // No device state, render target, INI or menu value is modified.
 thread_local video_mode_observation::Sample latest_video_sample;
 thread_local video_information_render::Frame video_page_frame;
+thread_local unsigned control_options_arrows=0;
 thread_local std::uintptr_t video_locked_script=0;
 thread_local bool video_page_owner=false;
 thread_local unsigned video_page_reports=0;
@@ -546,10 +547,18 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     }
                 }
             }else video_page_frame.reset();
+            if(valid&&enabled&&frontend_geometry_enabled()) {
+                if(video_information_render::backdrop(in,bounds,int(v.width),int(v.height)))control_options_arrows=0;
+                control_options_arrows|=ui_quad::control_options_arrow(in,bounds,int(v.width),int(v.height));
+            }else if(!frontend_geometry_enabled())control_options_arrows=0;
             if(valid&&mapped&&frontend_geometry_enabled()) {
                 frontend_width=ui_quad::restore_frontend_width(in,corrected,bounds,int(v.width),int(v.height));
-                if(frontend_width==ui_quad::FrontendWidth::none)
-                    frontend_menu_text=ui_quad::enlarge_frontend_menu_text(in,corrected,bounds,int(v.width),int(v.height),frontend_carousel.seen(),frontend_carousel.submenu());
+                if(frontend_width==ui_quad::FrontendWidth::none) {
+                    if(ui_quad::enlarge_control_options_label(in,corrected,bounds,int(v.width),int(v.height),
+                            control_options_arrows,frontend_carousel.submenu()))
+                        frontend_menu_text=ui_quad::FrontendMenuText::entry;
+                    else frontend_menu_text=ui_quad::enlarge_frontend_menu_text(in,corrected,bounds,int(v.width),int(v.height),frontend_carousel.seen(),frontend_carousel.submenu());
+                }
                 if(frontend_width==ui_quad::FrontendWidth::none&&frontend_menu_text==ui_quad::FrontendMenuText::none)
                     frontend_detail=ui_quad::enlarge_frontend_detail(in,corrected,bounds,int(v.width),int(v.height),frontend_carousel.submenu());
                 exit_seam_centered=ui_quad::center_exit_seam(in,corrected,bounds,int(v.width),int(v.height));
@@ -916,7 +925,7 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
     typography_logged.fill(false);
     frontend_plan.clear();
     frontend_logged.fill(false);
-    video_locked_script=0;video_page_owner=false;video_page_frame.reset();
+    video_locked_script=0;video_page_owner=false;video_page_frame.reset();control_options_arrows=0;
     combat_panel_seen=false;
     combat_geometry_samples=0;
     pause_confirmation_seen=false;

@@ -647,5 +647,29 @@ int main() {
     wrong_button=button_ok;
     for(auto& v:wrong_button)v.diffuse=0xffffffffu;
     if(!bounds(wrong_button,bb)||enlarge_pause_confirmation_buttons(wrong_button,out,bb,1920,1200))return 161;
+    // Real F7 samples straddling the old .25*w cutoff.
+    auto left_arrow=make_build99_quad(1200,721.44f,1296,790.56f,.000249167f,249167.f,
+        127.f/128,1.f/256,1.f/128,255.f/256);
+    auto right_arrow=make_build99_quad(1776,721.44f,1872,790.56f,.000249167f,249167.f,
+        1.f/128,1.f/256,127.f/128,255.f/256);
+    if(!bounds(left_arrow,bb)||control_options_arrow(left_arrow,bb,1920,1080)!=1||
+       !bounds(right_arrow,bb)||control_options_arrow(right_arrow,bb,1920,1080)!=2)return 162;
+    auto first_control=make_build99_quad(408.7f,625.501f,426.2f,654.901f,.000248333f,248333.f,
+        .732421875f,.09375f,.779296875f,.173828125f);
+    auto later_control=make_build99_quad(483.6f,625.501f,501.8f,654.901f,.000248333f,248333.f,
+        .66796875f,.18359375f,.716796875f,.263671875f);
+    for(const auto* glyph:{&first_control,&later_control}) {
+        if(!bounds(*glyph,bb)||!map(*glyph,out,1920,1080)||
+           !enlarge_control_options_label(*glyph,out,bb,1920,1080,3,true)||!bounds(out,after)||
+           std::fabs(after.l-(672.f+(bb.l-576.f)*1.4f))>.03f||
+           std::fabs(after.b-after.t-41.16f)>.03f)return 163;
+        if(enlarge_control_options_label(*glyph,out,bb,1920,1080,1,true)||
+           enlarge_control_options_label(*glyph,out,bb,1920,1080,3,false))return 164;
+    }
+    for(auto& a:first_control)a.y+=108.f;
+    if(!bounds(first_control,bb)||!map(first_control,out,1920,1080)||
+       !enlarge_control_options_label(first_control,out,bb,1920,1080,3,true))return 165;
+    for(auto& a:first_control)a.y-=54.f;
+    if(!bounds(first_control,bb)||enlarge_control_options_label(first_control,out,bb,1920,1080,3,true))return 166;
     return 0;
 }

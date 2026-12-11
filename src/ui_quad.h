@@ -553,6 +553,33 @@ inline void scale_text_run(const Quad& in,Quad& out,const Bounds& b,int w,int h,
         out[i].y=cy+(in[i].y-cy)*scale;
     }
 }
+// The two lower Control Options labels cross the generic submenu's
+// .25*w glyph cutoff. Identify their own pair of arrows first.
+inline unsigned control_options_arrow(const Quad& q,const Bounds& b,int w,int h) {
+    if(!combat_layout_size(w,h)||!combat_depth(q,.000249167f,249167.f))return 0;
+    const auto near_value=[](float a,float c){return std::fabs(a-c)<=2.f;};
+    if(!near_value(b.t,.668f*h)||!near_value(b.b,.732f*h)||
+       !near_value(b.r-b.l,.05f*w))return 0;
+    const bool left=near_value(b.l,.625f*w),right=near_value(b.l,.925f*w);
+    if(left==right)return 0;
+    for(const auto& v:q)if(v.diffuse!=0xffffffffu||
+       !(std::fabs(v.u-1.f/128)<.0001f||std::fabs(v.u-127.f/128)<.0001f)||
+       !(std::fabs(v.v-1.f/256)<.0001f||std::fabs(v.v-255.f/256)<.0001f))return 0;
+    if(std::fabs(q[0].u-(left?127.f/128:1.f/128))>.0001f)return 0;
+    return left?1u:2u;
+}
+inline bool enlarge_control_options_label(const Quad& in,Quad& out,const Bounds& b,int w,int h,
+                                          unsigned arrows,bool stable_submenu) {
+    if(arrows!=3||!stable_submenu||!combat_layout_size(w,h)||
+       !combat_depth(in,.000248333f,248333.f)||
+       b.l<.20f*w||b.r>.40f*w||b.r-b.l>.035f*w||
+       std::fabs(b.b-b.t-29.4f*w/1920.f)>1.f)return false;
+    const float top=b.t+22.499f*w/1920.f;
+    if(std::fabs(top-.60f*h)>2.f&&std::fabs(top-.70f*h)>2.f)return false;
+    if(!detail_glyph(in,b,.080078125f))return false;
+    scale_text_run(in,out,b,w,h,.30f*w,1.4f);
+    return true;
+}
 // Loading F7: Please Wait and central hints share the 28/512 atlas
 // row but occupy separate depths. Preserve line centers and logo.
 inline bool enlarge_loading_text(const Quad& in,Quad& out,const Bounds& b,int w,int h) {

@@ -126,8 +126,6 @@ inline std::vector<ui_quad::Quad> page(const video_mode_observation::Sample& sam
         text(out,row.label,float(layout.left),float(layout.row_y[i]),scale,original);
         text(out,row.value,layout.right-text_width(row.value,scale),float(layout.row_y[i]),scale,original);
     }
-    constexpr std::string_view back="ESC - BACK";
-    text(out,back,layout.back_x-text_width(back,scale)*.5f,float(layout.back_y),scale,original);
     return out;
 }
 }

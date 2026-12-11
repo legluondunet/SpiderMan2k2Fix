@@ -16,6 +16,7 @@ int main() {
     for(int h:{1080,1200}) {
         int w=1920;s.surface.width=w;s.surface.height=h;
         auto p=page(s,w,h,v);if(p.empty()||p.size()>256)return 6;
+        if(h==1080&&p.size()!=139)return 16;
         const auto canvas=graphics::fit_4_3(w,h);
         for(const auto& q:p) {
             ui_quad::Bounds b{};if(!ui_quad::bounds(q,b)||b.l<canvas.x||b.r>canvas.x+canvas.w||
