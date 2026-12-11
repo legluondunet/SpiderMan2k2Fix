@@ -1,0 +1,116 @@
+#pragma once
+#include "video_information.h"
+#include "ui_quad.h"
+#include <vector>
+
+namespace video_information_render {
+// Cell rectangles read from the original 512x512 CHISELWIDE 36PX.FON.
+// No image/font texture is distributed: rendering reuses the native
+// game-bound font atlas, only after the observed menu signature matches.
+struct Glyph {int x,y,w;};
+inline constexpr std::array<Glyph,26> letters{{
+    {311,48,30},{345,48,25},{375,48,24},{404,48,27},{436,48,23},{464,48,22},
+    {4,94,28},{37,94,29},{71,94,12},{88,94,19},{112,94,27},{144,94,21},
+    {170,94,33},{208,94,29},{242,94,31},{278,94,23},{306,94,31},{342,94,25},
+    {372,94,20},{397,94,23},{425,94,28},{458,94,29},{4,140,38},{48,140,27},
+    {79,140,25},{109,140,24}
+}};
+inline constexpr std::array<Glyph,10> digits{{
+    {350,2,23},{378,2,23},{406,2,23},{434,2,23},{462,2,23},
+    {4,48,23},{32,48,23},{60,48,23},{88,48,23},{116,48,23}
+}};
+inline Glyph glyph(char ch) noexcept {
+    if(ch>='A'&&ch<='Z')return letters[ch-'A'];
+    if(ch>='0'&&ch<='9')return digits[ch-'0'];
+    if(ch=='-')return {293,2,10};
+    if(ch==' ')return {1,2,9};
+    return {};
+}
+inline bool close_to(float a,float b,float tolerance=2.f) noexcept {return std::fabs(a-b)<=tolerance;}
+inline bool backdrop(const ui_quad::Quad& q,const ui_quad::Bounds& b,int w,int h) noexcept {
+    return ui_quad::combat_layout_size(w,h)&&
+        (ui_quad::combat_depth(q,.000915f,915000.f)||ui_quad::combat_depth(q,.000831667f,831667.f))&&
+        close_to(b.l,0)&&close_to(b.t,0)&&close_to(b.r,.2f*w)&&close_to(b.b,(8.f/15.f)*h);
+}
+inline unsigned arrow(const ui_quad::Quad& q,const ui_quad::Bounds& b,int w,int h) noexcept {
+    if(!ui_quad::combat_layout_size(w,h)||!ui_quad::combat_depth(q,.000249167f,249167.f)||
+       !close_to(b.r-b.l,.04f*w)||!close_to(b.b-b.t,.104f*h))return 0;
+    const bool left=close_to(b.l,.53f*w),right=close_to(b.l,.83f*w);
+    const bool first=close_to(b.t,.188f*h),third=close_to(b.t,.388f*h);
+    if(left==right||first==third)return 0;
+    for(const auto& v:q)if(v.diffuse!=0xffffffffu||
+        !(close_to(v.u,1.f/128,.0001f)||close_to(v.u,127.f/128,.0001f))||
+        !(close_to(v.v,1.f/256,.0001f)||close_to(v.v,255.f/256,.0001f)))return 0;
+    if(!close_to(q[0].u,left?127.f/128:1.f/128,.0001f))return 0;
+    return 1u<<((third?2:0)+(right?1:0));
+}
+inline bool body_glyph(const ui_quad::Quad& q,const ui_quad::Bounds& b,int w,int h) noexcept {
+    if(!ui_quad::combat_layout_size(w,h)||!ui_quad::combat_depth(q,.000248333f,248333.f)||
+       b.l<.09f*w||b.r>.94f*w||b.t<.20f*h||b.b>.76f*h||
+       b.b-b.t<20.f||b.b-b.t>48.f||b.r-b.l>50.f)return false;
+    float min_u=1,max_u=0,min_v=1,max_v=0;
+    for(const auto& v:q) {
+        if((v.diffuse&0xffffffu)!=0xffffffu||!std::isfinite(v.u)||!std::isfinite(v.v)||
+           v.u<0||v.u>1||v.v<0||v.v>1)return false;
+        min_u=(std::min)(min_u,v.u);max_u=(std::max)(max_u,v.u);
+        min_v=(std::min)(min_v,v.v);max_v=(std::max)(max_v,v.v);
+    }
+    return max_u>min_u&&close_to(max_v-min_v,41.f/512,.0006f);
+}
+inline bool detail_start(const ui_quad::Quad& q,const ui_quad::Bounds& b,int w,int h) noexcept {
+    return body_glyph(q,b,w,h)&&close_to(b.l,.1f*w)&&
+        close_to(b.t,.45f*h-22.499f)&&close_to(b.b-b.t,29.4f,1.f)&&
+        close_to(q[0].u,404.f/512,.0001f)&&close_to(q[0].v,48.f/512,.0001f)&&
+        close_to(q[3].u,431.f/512,.0001f)&&close_to(q[3].v,89.f/512,.0001f);
+}
+struct Frame {
+    unsigned arrows=0;
+    bool detail=false,previous=false,drawn=false;
+    void reset() noexcept {*this={};}
+    void begin() noexcept {
+        previous=arrows==15&&detail;
+        arrows=0;detail=false;drawn=false;
+    }
+    void note_arrow(unsigned bit) noexcept {arrows|=bit;}
+    bool ready()const noexcept{return previous&&arrows==15;}
+};
+inline float text_width(std::string_view text,float scale) noexcept {
+    float w=0;for(char ch:text)w+=glyph(ch).w*scale;return w;
+}
+inline void text(std::vector<ui_quad::Quad>& out,std::string_view value,float x,float y,
+                 float scale,const ui_quad::Vertex& original) {
+    const float top=y-21.f*scale,bottom=y+21.f*scale;
+    for(char ch:value) {
+        auto g=glyph(ch);
+        if(!g.w)continue;
+        if(ch!=' ') {
+            const float right=x+(g.w+1)*scale;
+            const float u=g.x/512.f,v=g.y/512.f,u1=(g.x+g.w)/512.f,v1=(g.y+41)/512.f;
+            const float z=original.z,rhw=original.rhw;
+            out.push_back({{{x,top,z,rhw,0xffffffff,u,v},{right,top,z,rhw,0xffffffff,u1,v},
+                            {x,bottom,z,rhw,0xffffffff,u,v1},{right,bottom,z,rhw,0xffffffff,u1,v1}}});
+        }
+        x+=g.w*scale;
+    }
+}
+inline std::vector<ui_quad::Quad> page(const video_mode_observation::Sample& sample,int w,int h,
+                                     const ui_quad::Vertex& original) {
+    std::vector<ui_quad::Quad> out;
+    if(!sample.available||sample.surface.width!=unsigned(w)||sample.surface.height!=unsigned(h))return out;
+    const auto model=video_information::rows(sample);
+    const auto layout=video_information::layout(w,h);
+    const float scale=.00085f*h;
+    // Keep both columns apart even for the longest English labels.
+    for(const auto& row:model)if(text_width(row.label,scale)+text_width(row.value,scale)>
+        (layout.right-layout.left)*.88f)return {};
+    out.reserve(256);
+    for(unsigned i=0;i<model.size();++i) {
+        const auto& row=model[i];
+        text(out,row.label,float(layout.left),float(layout.row_y[i]),scale,original);
+        text(out,row.value,layout.right-text_width(row.value,scale),float(layout.row_y[i]),scale,original);
+    }
+    constexpr std::string_view back="ESC - BACK";
+    text(out,back,layout.back_x-text_width(back,scale)*.5f,float(layout.back_y),scale,original);
+    return out;
+}
+}

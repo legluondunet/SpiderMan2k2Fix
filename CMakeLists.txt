@@ -171,3 +171,8 @@ add_executable(video_menu_lock_test tests/video_menu_lock_test.cpp)
 target_compile_features(video_menu_lock_test PRIVATE cxx_std_17)
 target_include_directories(video_menu_lock_test PRIVATE src)
 add_test(NAME video_menu_lock COMMAND video_menu_lock_test)
+
+add_executable(video_information_render_test tests/video_information_render_test.cpp)
+target_compile_features(video_information_render_test PRIVATE cxx_std_17)
+target_include_directories(video_information_render_test PRIVATE src)
+add_test(NAME video_information_render COMMAND video_information_render_test)

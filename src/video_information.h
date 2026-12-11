@@ -51,7 +51,7 @@ inline Layout layout(int w,int h) {
     out.back_x=canvas.x+canvas.w/2;
     for(unsigned i=0;i<out.row_y.size();++i)
         out.row_y[i]=canvas.y+canvas.h*(24+8*int(i))/100;
-    out.back_y=canvas.y+canvas.h*80/100;
+    out.back_y=canvas.y+canvas.h*77/100;
     return out;
 }
 // Intended informational-page action policy, not native input interception.

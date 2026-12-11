@@ -15,6 +15,7 @@
 #include "video_mode_observation.h"
 #include "video_information.h"
 #include "video_menu_lock.h"
+#include "video_information_render.h"
 #include <bcrypt.h>
 #include <vector>
 #include <cstring>
@@ -225,6 +226,11 @@ void ensure_focus_observer(void* d,ULONGLONG now) noexcept {
 // Read the actual swap-chain backbuffer on the existing game rendering
 // thread, using the same D3D8 API as the standalone presentation probe.
 // No device state, render target, INI or menu value is modified.
+thread_local video_mode_observation::Sample latest_video_sample;
+thread_local video_information_render::Frame video_page_frame;
+thread_local std::uintptr_t video_locked_script=0;
+thread_local bool video_page_owner=false;
+thread_local unsigned video_page_reports=0;
 void observe_video_mode(void* d,ULONGLONG now,unsigned marker,const Viewport& viewport) noexcept {
     static thread_local video_mode_observation::Observer observer;
     if(!observer.due(now,marker))return;
@@ -242,6 +248,7 @@ void observe_video_mode(void* d,ULONGLONG now,unsigned marker,const Viewport& vi
     }
     if(surface)method<ReleaseTexture>(surface,2)(surface);
     if(!sample.available)sample.surface={};
+    latest_video_sample=sample;
     if(!observer.record(now,marker,sample))return;
     try {
         std::ostringstream line;
@@ -493,6 +500,41 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             if(valid&&enabled&&frontend_geometry_enabled())
                 frontend_carousel.observe(in,bounds,int(v.width),int(v.height));
             else frontend_carousel.reset();
+            // The verified menu lock alone is not screen identity. Require
+            // the native video menu's show/position literal, complete
+            // observed arrow geometry in consecutive frames and the
+            // original Detail Level first glyph. Never change other menus.
+            if(valid&&mapped&&frontend_geometry_enabled()&&video_locked_script&&video_page_owner) {
+                using namespace video_information_render;
+                const int w=int(v.width),h=int(v.height);
+                if(backdrop(in,bounds,w,h))video_page_frame.begin();
+                const auto bit=arrow(in,bounds,w,h);
+                if(bit) {
+                    video_page_frame.note_arrow(bit);
+                    if(video_page_frame.previous&&latest_video_sample.available&&
+                       latest_video_sample.surface.width==v.width&&latest_video_sample.surface.height==v.height)
+                        return S_OK;
+                }
+                if(detail_start(in,bounds,w,h))video_page_frame.detail=true;
+                if(video_page_frame.ready()&&body_glyph(in,bounds,w,h)&&frontend_carousel.submenu()) {
+                    if(!video_page_frame.drawn) {
+                        auto quads=page(latest_video_sample,w,h,in[0]);
+                        if(!quads.empty()) {
+                            bool ok=true;
+                            for(const auto& quad:quads)
+                                if(FAILED(draw(d,primitive,count,quad.data(),stride))){ok=false;break;}
+                            video_page_frame.drawn=ok;
+                            if(ok&&video_page_reports<4) {
+                                ++video_page_reports;
+                                log_line("video_information_render=drawn rows=7 viewport="+
+                                    std::to_string(w)+"x"+std::to_string(h)+" glyphs="+
+                                    std::to_string(quads.size())+" back=escape native_atlas=1\n",true);
+                            }
+                        }
+                    }
+                    if(video_page_frame.drawn)return S_OK;
+                }
+            }else video_page_frame.reset();
             if(valid&&mapped&&frontend_geometry_enabled()) {
                 frontend_width=ui_quad::restore_frontend_width(in,corrected,bounds,int(v.width),int(v.height));
                 if(frontend_width==ui_quad::FrontendWidth::none)
@@ -863,6 +905,7 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
     typography_logged.fill(false);
     frontend_plan.clear();
     frontend_logged.fill(false);
+    video_locked_script=0;video_page_owner=false;video_page_frame.reset();
     combat_panel_seen=false;
     combat_geometry_samples=0;
     pause_confirmation_seen=false;
@@ -974,7 +1017,9 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                                     }
                                 }
                             }
-                            line<<" video_menu_lock="<<lock_status<<" visual_redesign=0";
+                            if(std::strcmp(lock_status,"applied")==0||std::strcmp(lock_status,"already_applied")==0)
+                                video_locked_script=reinterpret_cast<std::uintptr_t>(result);
+                            line<<" video_menu_lock="<<lock_status<<" visual_redesign=trial";
                         }
                     }
                 }
@@ -996,6 +1041,23 @@ extern "C" std::uint32_t __cdecl SpiderMan2k2FixPauseLiteral(const void* instruc
         return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(address),output,size,&got)&&got==size;
     };
     if(frontend_plan.armed) {
+        if(video_locked_script) {
+            const auto ip=reinterpret_cast<std::uintptr_t>(instruction);
+            // Original ascreen_settings::position_buttons / show_buttons
+            // literals. Scope to the already verified locked script only;
+            // this observation never changes the VM value or dispatch.
+            if((ip==video_locked_script+57574&&bits==0x41100000u)||
+               (ip==video_locked_script+59658&&bits==0u)) {
+                if(!video_page_owner) {
+                    video_page_owner=true;video_page_frame.reset();
+                    log_line("video_information_owner=entered\n",true);
+                }
+            }
+            // Native return's retained final float, or a new script load.
+            if(ip==video_locked_script+62686&&bits==0x40000000u) {
+                video_page_owner=false;video_page_frame.reset();
+            }
+        }
         using frontend_typography::Status;
         const auto decision=frontend_plan.choose(reinterpret_cast<std::uintptr_t>(instruction),bits,read);
         if(decision.status!=Status::unrelated&&!frontend_logged[decision.target]) {
