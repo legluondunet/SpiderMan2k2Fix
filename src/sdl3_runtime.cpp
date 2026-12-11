@@ -1,6 +1,7 @@
 #include "sdl3_runtime.h"
 #include "sdl3_api.h"
 #include "sdl3_ownership.h"
+#include "sdl3_normalized.h"
 #include <memory>
 #include <sstream>
 #include <cwchar>
@@ -96,13 +97,18 @@ void sample(Session& s,ULONGLONG now,Reporter report) {
         changed=changed||effective.axes[i]/8192!=s.previous_sample.axes[i]/8192;
     if(changed&&s.reports<240) {
         ++s.reports;
+        const auto normalized=sdl3_normalized::selected(samples,owner);
         std::ostringstream line;
         line<<"sdl3_runtime_sample tick_ms="<<now<<" owner="<<owner.owner
             <<" neutral_armed="<<owner.ready<<" ambiguous="<<owner.ambiguous
             <<" buttons=0x"<<std::hex<<effective.buttons<<std::dec
             <<" lx="<<effective.axes[0]<<" ly="<<effective.axes[1]
             <<" rx="<<effective.axes[2]<<" ry="<<effective.axes[3]
-            <<" lt="<<effective.axes[4]<<" rt="<<effective.axes[5]<<" engine_input_writes=0\n";
+            <<" lt="<<effective.axes[4]<<" rt="<<effective.axes[5]
+            <<" normalized_lx="<<normalized.axes[0]<<" normalized_ly="<<normalized.axes[1]
+            <<" normalized_rx="<<normalized.axes[2]<<" normalized_ry="<<normalized.axes[3]
+            <<" normalized_lt="<<normalized.axes[4]<<" normalized_rt="<<normalized.axes[5]
+            <<" engine_input_writes=0\n";
         report(line.str());
     }
     s.previous=owner;s.previous_sample=effective;s.sampled=true;

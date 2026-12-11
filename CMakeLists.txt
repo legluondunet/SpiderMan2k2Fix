@@ -191,3 +191,8 @@ add_executable(sdl3_ownership_test tests/sdl3_ownership_test.cpp)
 target_compile_features(sdl3_ownership_test PRIVATE cxx_std_17)
 target_include_directories(sdl3_ownership_test PRIVATE src)
 add_test(NAME sdl3_ownership COMMAND sdl3_ownership_test)
+
+add_executable(sdl3_normalized_test tests/sdl3_normalized_test.cpp)
+target_compile_features(sdl3_normalized_test PRIVATE cxx_std_17)
+target_include_directories(sdl3_normalized_test PRIVATE src)
+add_test(NAME sdl3_normalized COMMAND sdl3_normalized_test)
