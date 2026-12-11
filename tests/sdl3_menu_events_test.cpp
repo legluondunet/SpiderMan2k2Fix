@@ -31,5 +31,22 @@ int main(){
        std::strcmp(native_dispatch_gate(false,false,false),"native_disabled")!=0||
        std::strcmp(native_dispatch_gate(true,true,false),"native_disabled")!=0||
        std::strcmp(native_dispatch_gate(true,false,true),"controller_disabled")!=0)return 18;
+    StartPolicy start;
+    s={};s.buttons=1u<<6;
+    if(start.update(s,1,true)!=-1)return 19;
+    s={};if(start.update(s,1,true)!=-1)return 20;
+    s.buttons=1u<<6;
+    if(start.update(s,1,true)!=28)return 21;
+    // The pause frame arrives while the same press is still held.
+    for(int i=0;i<20;++i)if(start.update(s,1,true)!=-1)return 22;
+    s={};if(start.update(s,1,true)!=29)return 23;
+    s.buttons=1u<<6;if(start.update(s,1,true)!=28)return 24;
+    if(start.update(s,1,false)!=-1||start.update(s,1,true)!=-1)return 25;
+    s={};if(start.update(s,1,true)!=-1)return 26;
+    s.buttons=1u<<6;if(start.update(s,1,true)!=28)return 27;
+    if(start.update(s,2,true)!=-1)return 28;
+    s={};if(start.update(s,2,true)!=-1)return 29;
+    s.buttons=1u<<6;if(start.update(s,2,true)!=28)return 30;
+    if(start.update(s,0,true)!=-1||start.update(s,2,true)!=-1)return 31;
     return 0;
 }

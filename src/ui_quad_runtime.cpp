@@ -804,13 +804,20 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     const bool sdl_pause=result==S_OK&&sdl_pause_frame_device==d;
     sdl_menu_frame.reset();
     sdl_pause_frame_device=nullptr;
-    const auto sdl_context=sdl_frontend?sdl3_runtime::MenuContext::frontend:
-        sdl_pause?sdl3_runtime::MenuContext::pause:sdl3_runtime::MenuContext::none;
-    sdl3_runtime::observe(focused&&result==S_OK,sdl_context,sdl_report);
     const bool valid=result==S_OK&&state.submitted_device==d&&
         now>=state.submitted&&now-state.submitted<=250&&
         (!override_window||override_window==window)&&focused;
     const auto kind=valid?state.evidence.kind():Kind::none;
+    // A verified gameplay script plan is necessary for Start outside
+    // menus. Suppress Start during recognized loading frames and
+    // their active hold. The native runtime additionally requires
+    // the non-arbitrated controller update for gameplay.
+    const bool sdl_gameplay=result==S_OK&&combat_geometry_enabled()&&
+        !frontend_geometry_enabled()&&kind==Kind::none&&!state.active;
+    const auto sdl_context=sdl_frontend?sdl3_runtime::MenuContext::frontend:
+        sdl_pause?sdl3_runtime::MenuContext::pause:
+        sdl_gameplay?sdl3_runtime::MenuContext::gameplay:sdl3_runtime::MenuContext::none;
+    sdl3_runtime::observe(focused&&result==S_OK,sdl_context,sdl_report);
     try{snapshot.poll(focused,now);}catch(...){}
     if(focused)transition_trace.present(now,result==S_OK,kind==Kind::tip);
     state.evidence.reset();state.submitted_device=nullptr;

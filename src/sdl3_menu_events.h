@@ -30,6 +30,27 @@ inline unsigned mask(const State& s,unsigned previous=0) noexcept {
     if((m&12u)==12u)m&=~12u;
     return m;
 }
+// Start remains latched across gameplay/pause transitions. A held
+// button never reopens/closes the next scene. Losing eligibility or
+// ownership requires a fresh release before a subsequent press.
+class StartPolicy {
+    Id owner_=0;
+    bool armed_=false,held_=false;
+public:
+    void reset() noexcept {owner_=0;armed_=false;held_=false;}
+    int update(const State& s,Id owner,bool allowed) noexcept {
+        if(!allowed||!owner){reset();return -1;}
+        if(owner_!=owner){reset();owner_=owner;}
+        const bool down=(s.buttons&(1u<<6))!=0;
+        if(!armed_) {
+            if(!down)armed_=true;
+            return -1;
+        }
+        if(down==held_)return -1;
+        held_=down;
+        return down?28:29;
+    }
+};
 class Policy {
     Id owner_=0;
     unsigned previous_=0;

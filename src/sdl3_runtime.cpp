@@ -22,6 +22,7 @@ struct Session {
     HWND window=nullptr;
     Reporter reporter=nullptr;
     sdl3_menu_events::Policy menu;
+    sdl3_menu_events::StartPolicy start;
     unsigned reports=0,menu_reports=0,gate_reports=0;
     ULONGLONG next_gate_report=0;
     const char* gate="not_called";
@@ -79,16 +80,28 @@ void __fastcall menu_update(void* self,void*) {
     // distinguish a missing tick from context/dispatch gating.
     const auto native_gate=native_menu_gate(s,self);
     if(!s.focused||!s.window||GetForegroundWindow()!=s.window)s.gate="not_focused";
-    else if(s.menu_context==MenuContext::none)s.gate="no_menu";
     else if(!s.sampled||GetTickCount64()>s.next_poll+100)s.gate="stale_sample";
     else if(!s.previous.ready||!s.previous.owner)s.gate="no_armed_owner";
     else s.gate=native_gate;
-    if(std::strcmp(s.gate,"ready")!=0){s.menu.reset();return;}
-    const auto id=s.menu.update(sdl3_normalized::convert(s.previous_sample),
-        s.previous.owner,true);
+    if(std::strcmp(s.gate,"ready")!=0){s.menu.reset();s.start.reset();return;}
+    const auto normalized=sdl3_normalized::convert(s.previous_sample);
+    const bool start_allowed=s.menu_context==MenuContext::pause||
+        (s.menu_context==MenuContext::gameplay&&!s.native_arbitration);
+    const bool menu_allowed=s.menu_context==MenuContext::frontend||s.menu_context==MenuContext::pause;
+    const int start_id=s.start.update(normalized,s.previous.owner,start_allowed);
+    int id=-1;
+    if(start_id>=0){
+        // A Start edge wins the current tick; discard simultaneous
+        // menu edges and require neutral before ordinary navigation.
+        s.menu.reset();id=start_id;
+    }else if(menu_allowed) {
+        id=s.menu.update(normalized,s.previous.owner,true);
+    }else s.menu.reset();
+    if(!menu_allowed&&!start_allowed)s.gate="no_menu";
     if(id<0)return;
     const auto arbitration=s.native_arbitration;
-    const auto scope=s.menu_context==MenuContext::pause?"pause":"frontend";
+    const auto scope=s.menu_context==MenuContext::pause?"pause":
+        s.menu_context==MenuContext::gameplay?"gameplay":"frontend";
     menu_dispatching=true;
     reinterpret_cast<NativeDispatch>(dispatch_original)(self,id);
     menu_dispatching=false;
@@ -103,6 +116,7 @@ const char* context_name(MenuContext c) noexcept {
     switch(c) {
         case MenuContext::frontend:return "frontend";
         case MenuContext::pause:return "pause";
+        case MenuContext::gameplay:return "gameplay";
         default:return "none";
     }
 }
@@ -113,7 +127,7 @@ void report_menu_gate(Session& s,ULONGLONG now,Reporter report) {
     std::ostringstream line;
     line<<"sdl3_menu_gate tick_ms="<<now<<" calls="<<menu_calls.load(std::memory_order_relaxed)
         <<" foreign_calls="<<menu_foreign_calls.load(std::memory_order_relaxed)
-        <<" context="<<(s.menu_context!=MenuContext::none)<<" context_kind="<<context_name(s.menu_context)<<" gate="<<s.gate<<" native_enable="<<s.native_enable
+        <<" context="<<(s.menu_context==MenuContext::frontend||s.menu_context==MenuContext::pause)<<" context_kind="<<context_name(s.menu_context)<<" gate="<<s.gate<<" native_enable="<<s.native_enable
         <<" native_disable="<<s.native_disable<<" native_arbitration="<<s.native_arbitration
         <<" native_abort="<<s.native_abort<<" native_block="<<s.native_block
         <<" owner="<<s.previous.owner<<" armed="<<s.previous.ready
@@ -180,7 +194,7 @@ std::filesystem::path bundled_dll() {
 }
 void reset_focus(Session& s,Reporter report) {
     if(!s.focused)return;
-    s.focused=false;s.sampled=false;s.menu_context=MenuContext::none;s.menu.reset();s.previous={};s.previous_sample={};s.gate="not_focused";
+    s.focused=false;s.sampled=false;s.menu_context=MenuContext::none;s.menu.reset();s.start.reset();s.previous={};s.previous_sample={};s.gate="not_focused";
     s.policy.update({},false);
     report("sdl3_runtime_focus=lost owner=0 effective_buttons=0x0 effective_axes=neutral\n");
 }
@@ -193,7 +207,7 @@ void sample(Session& s,ULONGLONG now,Reporter report) {
         bool ok=false;
         const auto mapped=s.api.enumerate(s.api.gamepads,ok);
         if(!ok) {
-            s.policy.update({},false);s.previous={};s.previous_sample={};s.sampled=false;s.menu.reset();
+            s.policy.update({},false);s.previous={};s.previous_sample={};s.sampled=false;s.menu.reset();s.start.reset();
             report("sdl3_runtime_scan=failed effective_input=neutral\n");
             return;
         }
@@ -269,7 +283,9 @@ void observe(bool focused,MenuContext context,Reporter report) noexcept {
         s.reporter=report;s.window=GetForegroundWindow();
         if(s.menu_context!=context&&menu_trial()) {
             s.menu.reset();
-            report(std::string("sdl3_menu_context=")+(context==MenuContext::none?"inactive":"active")+
+            if(context==MenuContext::none||context==MenuContext::frontend)s.start.reset();
+            report(std::string("sdl3_menu_context=")+
+                ((context==MenuContext::frontend||context==MenuContext::pause)?"active":"inactive")+
                 " kind="+context_name(context)+"\n");
         }
         s.menu_context=context;
