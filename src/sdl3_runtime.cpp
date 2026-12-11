@@ -4,6 +4,7 @@
 #include "sdl3_normalized.h"
 #include "sdl3_menu_events.h"
 #include <cstring>
+#include <atomic>
 #include <memory>
 #include <sstream>
 #include <cwchar>
@@ -20,12 +21,16 @@ struct Session {
     HWND window=nullptr;
     Reporter reporter=nullptr;
     sdl3_menu_events::Policy menu;
-    unsigned reports=0,menu_reports=0;
+    unsigned reports=0,menu_reports=0,gate_reports=0;
+    ULONGLONG next_gate_report=0;
+    const char* gate="not_called";
+    unsigned native_enable=0,native_disable=0,native_arbitration=0,native_abort=0,native_block=0;
 };
 // Explicit lifecycle on the native GUI thread. Never run SDL shutdown
 // in a static destructor (DLL_PROCESS_DETACH holds the loader lock).
 Session* session=nullptr;
-DWORD owner_thread=0;
+std::atomic<DWORD> owner_thread{0};
+std::atomic<unsigned> menu_calls{0},menu_foreign_calls{0};
 bool failed=false,busy=false;
 bool menu_hook_installed=false,menu_hook_attempted=false,menu_dispatching=false;
 constexpr std::uintptr_t controller_table=0x899f48,controller_array=0x9143b8;
@@ -40,41 +45,73 @@ bool menu_trial() noexcept {
     }();
     return result;
 }
-bool native_menu_allowed(void* self) noexcept {
-    // Constructor allocates two 0x14-byte script controllers at this
-    // global. Only controller 1 receives SDL events. Preserve the native
-    // script enable/disable and direct-vs-arbitrated dispatch gates.
+const char* native_menu_gate(Session& s,void* self) noexcept {
     const auto first=*reinterpret_cast<void* const*>(controller_array);
-    if(!first||self!=first||*reinterpret_cast<std::uintptr_t const*>(self)!=controller_table)return false;
+    if(!first||self!=first)return "not_controller_1";
+    if(*reinterpret_cast<std::uintptr_t const*>(self)!=controller_table)return "wrong_vtable";
     const auto flags=*reinterpret_cast<const unsigned char* const*>(0x920690);
-    return flags&&flags[8]&&!flags[9]&&!flags[16]&&
-        !(*reinterpret_cast<const unsigned char*>(0x8c8ba1))&&
-        !(static_cast<const unsigned char*>(self)[4]&1);
+    if(!flags)return "no_native_context";
+    s.native_enable=flags[8];s.native_disable=flags[9];s.native_arbitration=flags[16];
+    s.native_abort=*reinterpret_cast<const unsigned char*>(0x8c8ba1);
+    s.native_block=static_cast<const unsigned char*>(self)[4]&1;
+    if(!s.native_enable||s.native_disable)return "native_disabled";
+    if(s.native_abort)return "native_abort";
+    if(s.native_block)return "controller_disabled";
+    // Native update has already processed its arbitration queue, if
+    // enabled (0x53141f -> 0x52f2f0 -> the same slot-4 dispatcher).
+    // SDL ownership is already resolved independently. Do not select
+    // a legacy device, touch its arbitration queue or change flags.
+    return "ready";
 }
 void __fastcall menu_update(void* self,void*) {
-    // This shim replaces only vtable slot 7, with the original thiscall
-    // (no stack parameters). Native keyboard and existing events run first.
+    menu_calls.fetch_add(1,std::memory_order_relaxed);
+    // Original update, including keyboard dispatch/arbitration, runs first.
     reinterpret_cast<NativeUpdate>(update_original)(self);
-    if(menu_dispatching||!session||owner_thread!=GetCurrentThreadId())return;
-    auto& s=*session;
-    if(!s.focused||!s.menu_visible||!s.window||GetForegroundWindow()!=s.window||
-       !s.sampled||GetTickCount64()>s.next_poll+100||!native_menu_allowed(self)) {
-        // Do not let a second script-controller instance reset player 1.
-        if(self==*reinterpret_cast<void* const*>(controller_array))s.menu.reset();
-        return;
+    if(owner_thread.load(std::memory_order_relaxed)!=GetCurrentThreadId()){
+        menu_foreign_calls.fetch_add(1,std::memory_order_relaxed);return;
     }
+    if(menu_dispatching||!session)return;
+    auto& s=*session;
+    if(self!=*reinterpret_cast<void* const*>(controller_array)){
+        return; // A second instance must never reset player 1.
+    }
+    // Snapshot the actual native gate even outside the frontend to help
+    // distinguish a missing tick from context/dispatch gating.
+    const auto native_gate=native_menu_gate(s,self);
+    if(!s.focused||!s.window||GetForegroundWindow()!=s.window)s.gate="not_focused";
+    else if(!s.menu_visible)s.gate="no_frontend";
+    else if(!s.sampled||GetTickCount64()>s.next_poll+100)s.gate="stale_sample";
+    else if(!s.previous.ready||!s.previous.owner)s.gate="no_armed_owner";
+    else s.gate=native_gate;
+    if(std::strcmp(s.gate,"ready")!=0){s.menu.reset();return;}
     const auto id=s.menu.update(sdl3_normalized::convert(s.previous_sample),
-        s.previous.ready?s.previous.owner:0,true);
+        s.previous.owner,true);
     if(id<0)return;
+    const auto arbitration=s.native_arbitration;
     menu_dispatching=true;
     reinterpret_cast<NativeDispatch>(dispatch_original)(self,id);
     menu_dispatching=false;
-    // Native callbacks can change the scene, so do not dereference self
-    // or assume another event is valid after this dispatch.
+    // Native callbacks may change the scene. Do not reuse the object.
     if(session==&s&&s.reporter&&s.menu_reports<96) {
         ++s.menu_reports;
-        try{s.reporter("sdl3_menu_event id="+std::to_string(id)+" scope=frontend native_dispatch=1\n");}catch(...){}
+        try{s.reporter("sdl3_menu_event id="+std::to_string(id)+" scope=frontend native_dispatch=1 arbitration="+
+            std::to_string(arbitration)+"\n");}catch(...){}
     }
+}
+void report_menu_gate(Session& s,ULONGLONG now,Reporter report) {
+    if(!menu_trial()||s.gate_reports>=64||now<s.next_gate_report)return;
+    s.next_gate_report=now+1000;
+    ++s.gate_reports;
+    std::ostringstream line;
+    line<<"sdl3_menu_gate tick_ms="<<now<<" calls="<<menu_calls.load(std::memory_order_relaxed)
+        <<" foreign_calls="<<menu_foreign_calls.load(std::memory_order_relaxed)
+        <<" context="<<s.menu_visible<<" gate="<<s.gate<<" native_enable="<<s.native_enable
+        <<" native_disable="<<s.native_disable<<" native_arbitration="<<s.native_arbitration
+        <<" native_abort="<<s.native_abort<<" native_block="<<s.native_block
+        <<" owner="<<s.previous.owner<<" armed="<<s.previous.ready
+        <<" mask="<<sdl3_menu_events::mask(sdl3_normalized::convert(s.previous_sample))
+        <<" events="<<s.menu_reports<<"\n";
+    report(line.str());
 }
 void install_menu_hook(Reporter report) noexcept {
     if(menu_hook_attempted||!menu_trial())return;
@@ -135,7 +172,7 @@ std::filesystem::path bundled_dll() {
 }
 void reset_focus(Session& s,Reporter report) {
     if(!s.focused)return;
-    s.focused=false;s.sampled=false;s.menu_visible=false;s.menu.reset();s.previous={};s.previous_sample={};
+    s.focused=false;s.sampled=false;s.menu_visible=false;s.menu.reset();s.previous={};s.previous_sample={};s.gate="not_focused";
     s.policy.update({},false);
     report("sdl3_runtime_focus=lost owner=0 effective_buttons=0x0 effective_axes=neutral\n");
 }
@@ -236,6 +273,7 @@ void observe(bool focused,bool frontend,Reporter report) noexcept {
         if(now<s.next_poll)return;
         s.next_poll=now+20;
         sample(s,now,report);
+        report_menu_gate(s,now,report);
     }catch(...) {
         remove_menu_hook();
         auto old=session;session=nullptr;delete old;failed=true;
