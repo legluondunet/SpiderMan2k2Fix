@@ -1040,8 +1040,11 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                 auto plan_digest=digest;
                 const bool dialog_trial=typography_enabled()&&ui_enabled();
                 bool video_already_locked=false;
-                if(dialog_trial&&video_lock_trial_enabled()&&digest==video_menu_lock::combined_sha) {
-                    video_already_locked=video_menu_lock::transform(copy.data(),copy.size(),digest,false,script_sha);
+                const bool reveal_already_fast=dialog_trial&&video_lock_trial_enabled()&&
+                    video_menu_lock::reveal_timing::normalize(copy.data(),copy.size(),script_sha);
+                if(reveal_already_fast)resource_digest=std::string(video_menu_lock::combined_sha);
+                if(dialog_trial&&video_lock_trial_enabled()&&resource_digest==video_menu_lock::combined_sha) {
+                    video_already_locked=video_menu_lock::transform(copy.data(),copy.size(),resource_digest,false,script_sha);
                     if(video_already_locked)resource_digest=std::string(frontend_typography::dialog_scaled_sha);
                 }
                 bool dialog_already_scaled=false;
@@ -1115,8 +1118,31 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                                     }
                                 }
                             }
-                            if(std::strcmp(lock_status,"applied")==0||std::strcmp(lock_status,"already_applied")==0)
+                            if(std::strcmp(lock_status,"applied")==0||std::strcmp(lock_status,"already_applied")==0) {
                                 video_locked_script=reinterpret_cast<std::uintptr_t>(result);
+                                const char* reveal_status="guard_rejected";
+                                const auto address=reinterpret_cast<std::uintptr_t>(result);
+                                const auto region_base=reinterpret_cast<std::uintptr_t>(region.BaseAddress);
+                                const bool writable=region_ok&&region.State==MEM_COMMIT&&
+                                    (region.Protect==PAGE_READWRITE||region.Protect==PAGE_WRITECOPY)&&
+                                    address>=region_base&&address-region_base<=region.RegionSize&&
+                                    size<=region.RegionSize-(address-region_base);
+                                auto* live=static_cast<unsigned char*>(result);
+                                if(reveal_already_fast)reveal_status="already_applied";
+                                else if(!writable)reveal_status="buffer_not_writable";
+                                else if(video_menu_lock::reveal_timing::matches(live,size,false)&&
+                                        std::string_view(script_sha(live,size))==video_menu_lock::combined_sha) {
+                                    std::vector<unsigned char> candidate(live,live+size);
+                                    if(video_menu_lock::reveal_timing::prepare(candidate.data(),candidate.size(),script_sha)) {
+                                        // Only literal values change, never the VM calls.
+                                        for(auto at:video_menu_lock::reveal_timing::offsets)
+                                            std::memcpy(live+at+2,candidate.data()+at+2,4);
+                                        reveal_status="applied";
+                                    }
+                                }
+                                line<<" video_reveal_timing="<<reveal_status
+                                    <<" native_delay_calls_preserved=1 target_wait_ms=0";
+                            }
                             line<<" video_menu_lock="<<lock_status<<" visual_redesign=trial";
                         }
                     }
