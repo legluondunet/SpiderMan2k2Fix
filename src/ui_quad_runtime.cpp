@@ -991,6 +991,18 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                 auto plan_digest=digest;
                 const bool dialog_trial=typography_enabled()&&ui_enabled();
                 bool video_already_locked=false;
+                // Normalize only the private snapshot, and require the complete
+                // known locked digest after reversing both independent edits.
+                bool mouse_already_applied=false;
+                if(dialog_trial&&video_lock_trial_enabled()&&
+                   video_menu_lock::mouse_menu::matches(copy.data(),copy.size(),true)) {
+                    auto normalized=copy;
+                    video_menu_lock::mouse_menu::copy_edits(normalized.data(),false);
+                    if(video_menu_lock::reveal_timing::normalize(normalized.data(),normalized.size(),script_sha)) {
+                        video_menu_lock::mouse_menu::copy_edits(copy.data(),false);
+                        mouse_already_applied=true;
+                    }
+                }
                 const bool reveal_already_fast=dialog_trial&&video_lock_trial_enabled()&&
                     video_menu_lock::reveal_timing::normalize(copy.data(),copy.size(),script_sha);
                 if(reveal_already_fast)resource_digest=std::string(video_menu_lock::combined_sha);
@@ -1093,6 +1105,21 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                                 }
                                 line<<" video_reveal_timing="<<reveal_status
                                     <<" native_delay_calls_preserved=1 target_wait_ms=0";
+                                const char* mouse_status="guard_rejected";
+                                if(mouse_already_applied)mouse_status="already_applied";
+                                else if(!writable)mouse_status="buffer_not_writable";
+                                else if(video_menu_lock::mouse_menu::matches(live,size,false)) {
+                                    std::vector<unsigned char> candidate(live,live+size);
+                                    if(video_menu_lock::reveal_timing::normalize(candidate.data(),candidate.size(),script_sha)) {
+                                        // Exact full image verified, with reveal edits reversed
+                                        // only on the private copy. Publish menu-specific bytes.
+                                        for(const auto& edit:video_menu_lock::mouse_menu::edits)
+                                            std::memcpy(live+edit.offset,edit.trial.data(),edit.length);
+                                        mouse_status="applied";
+                                    }
+                                }
+                                line<<" mouse_menu_trial="<<mouse_status
+                                    <<" scope=control_options_only entries=3";
                             }
                             line<<" video_menu_lock="<<lock_status<<" visual_redesign=trial";
                         }
