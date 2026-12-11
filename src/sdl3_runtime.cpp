@@ -4,6 +4,7 @@
 #include "sdl3_normalized.h"
 #include "sdl3_menu_events.h"
 #include "sdl3_gameplay_axes.h"
+#include "sdl3_gameplay_buttons.h"
 #include <cstring>
 #include <atomic>
 #include <memory>
@@ -25,6 +26,9 @@ struct Session {
     sdl3_menu_events::Policy menu;
     sdl3_menu_events::StartPolicy start;
     sdl3_gameplay_axes::Policy movement;
+    sdl3_gameplay_buttons::Policy buttons;
+    std::array<float,4> last_buttons{},last_button_delta{};
+    unsigned button_reports=0;
     std::array<float,4> last_movement{};
     std::array<unsigned,2> axis_reports{};
     unsigned reports=0,menu_reports=0,gate_reports=0,pause_reports=0;
@@ -40,6 +44,7 @@ std::atomic<unsigned> menu_calls{0},menu_foreign_calls{0};
 bool failed=false,busy=false;
 bool menu_hook_installed=false,menu_hook_attempted=false,menu_dispatching=false;
 bool movement_hook_installed=false,movement_hook_attempted=false;
+bool button_hook_installed=false,button_hook_attempted=false;
 constexpr std::uintptr_t controller_table=0x899f48,controller_array=0x9143b8;
 constexpr std::uintptr_t update_original=0x405f33,dispatch_original=0x405e48;
 using NativeUpdate=void(__thiscall*)(void*);
@@ -80,19 +85,40 @@ constexpr std::uintptr_t current_thunk=0x401c94,current_body=0x7c43c0;
 constexpr unsigned char current_sig[]{0xe9,0x27,0x27,0x3c,0x00};
 std::array<unsigned char,5> movement_jump{};
 using NativeCurrent=float(__thiscall*)(void*,int);
+bool gameplay_eligible(const Session& s) noexcept {
+    if(!s.focused||!s.window||GetForegroundWindow()!=s.window||!s.sampled||
+       GetTickCount64()>s.next_poll+100||s.menu_context!=MenuContext::gameplay||
+       !s.previous.ready||!s.previous.owner||menu_dispatching)return false;
+    const auto game=*reinterpret_cast<const unsigned char* const*>(0x920690);
+    return game&&game[8]&&!game[9]&&!game[16]&&!game[0x18b];
+}
+void report_button(Session& s,int action,bool delta,float native,float pad,float result) noexcept {
+    const auto i=static_cast<unsigned>(sdl3_gameplay_buttons::index(action));
+    auto& last=delta?s.last_button_delta[i]:s.last_buttons[i];
+    if(last==pad||s.button_reports>=96)return;
+    last=pad;++s.button_reports;
+    try {
+        if(s.reporter)s.reporter("sdl3_button_query action="+std::to_string(action)+
+            " mode="+(delta?"delta":"current")+" native="+std::to_string(native)+
+            " pad="+std::to_string(pad)+" result="+std::to_string(result)+"\n");
+    }catch(...){}
+}
 float __fastcall movement_current(void* manager,void*,int action) {
     const float native=reinterpret_cast<NativeCurrent>(current_body)(manager,action);
     const int axis=sdl3_gameplay_axes::axis_index(action);
-    if(axis<0)return native;
+    const int button=sdl3_gameplay_buttons::index(action);
+    if(axis<0&&(!button_hook_installed||button<0))return native;
     if(owner_thread.load(std::memory_order_relaxed)!=GetCurrentThreadId()||!session)return native;
     auto& s=*session;
     if(manager!=*reinterpret_cast<void* const*>(0x9473a8)||
        *reinterpret_cast<void* const*>(static_cast<unsigned char*>(manager)+0x28)||
-       !s.focused||!s.window||GetForegroundWindow()!=s.window||!s.sampled||
-       GetTickCount64()>s.next_poll+100||s.menu_context!=MenuContext::gameplay||
-       !s.previous.ready||!s.previous.owner||menu_dispatching)return native;
-    const auto game=*reinterpret_cast<const unsigned char* const*>(0x920690);
-    if(!game||!game[8]||game[9]||game[16]||game[0x18b])return native;
+       !gameplay_eligible(s))return native;
+    if(button>=0) {
+        const float pad=s.buttons.current(action);
+        const float result=sdl3_gameplay_axes::combine(native,pad);
+        report_button(s,action,false,native,pad,result);
+        return result;
+    }
     const float pad=s.movement.read(action);
     const float result=sdl3_gameplay_axes::combine(native,pad);
     const auto i=static_cast<unsigned>(axis);
@@ -108,8 +134,24 @@ float __fastcall movement_current(void* manager,void*,int action) {
     }
     return result;
 }
-bool write_current_thunk(const unsigned char* bytes) noexcept {
-    auto* at=reinterpret_cast<void*>(current_thunk);
+constexpr std::uintptr_t delta_thunk=0x40a371,delta_body=0x7c4620;
+constexpr unsigned char delta_sig[]{0xe9,0xaa,0xa2,0x3b,0x00};
+std::array<unsigned char,5> button_jump{};
+float __fastcall button_delta(void* manager,void*,int action) {
+    const float native=reinterpret_cast<NativeCurrent>(delta_body)(manager,action);
+    if(sdl3_gameplay_buttons::index(action)<0||
+       owner_thread.load(std::memory_order_relaxed)!=GetCurrentThreadId()||!session)return native;
+    auto& s=*session;
+    if(manager!=*reinterpret_cast<void* const*>(0x9473a8)||
+       *reinterpret_cast<void* const*>(static_cast<unsigned char*>(manager)+0x2c)||
+       !gameplay_eligible(s))return native;
+    const float pad=s.buttons.delta(action);
+    const float result=sdl3_gameplay_axes::combine(native,pad);
+    report_button(s,action,true,native,pad,result);
+    return result;
+}
+bool write_input_thunk(std::uintptr_t address,const unsigned char* bytes) noexcept {
+    auto* at=reinterpret_cast<void*>(address);
     DWORD protection=0,ignored=0;
     if(!VirtualProtect(at,5,PAGE_EXECUTE_READWRITE,&protection))return false;
     std::memcpy(at,bytes,5);
@@ -130,14 +172,35 @@ void install_movement_hook(Reporter report) noexcept {
     const auto displacement=static_cast<std::uint32_t>(
         reinterpret_cast<std::uintptr_t>(&movement_current)-(current_thunk+5));
     std::memcpy(movement_jump.data()+1,&displacement,4);
-    movement_hook_installed=write_current_thunk(movement_jump.data());
+    movement_hook_installed=write_input_thunk(current_thunk,movement_jump.data());
     report(movement_hook_installed?"sdl3_movement_hook=installed actions=194,195,196,197 native_current=preserved\n":
         "sdl3_movement_hook=rejected reason=protection\n");
 }
 void remove_movement_hook() noexcept {
     if(movement_hook_installed&&
        !std::memcmp(reinterpret_cast<const void*>(current_thunk),movement_jump.data(),5)&&
-       write_current_thunk(current_sig))movement_hook_installed=false;
+       write_input_thunk(current_thunk,current_sig))movement_hook_installed=false;
+}
+void install_button_hook(Reporter report) noexcept {
+    if(button_hook_attempted||!movement_hook_installed)return;
+    button_hook_attempted=true;
+    constexpr unsigned char body_sig[]{0x83,0xec,0x0c,0x8b,0x41,0x2c,0x53,0x85,0xc0};
+    if(std::memcmp(reinterpret_cast<const void*>(delta_thunk),delta_sig,sizeof(delta_sig))||
+       std::memcmp(reinterpret_cast<const void*>(delta_body),body_sig,sizeof(body_sig))) {
+        report("sdl3_button_hook=rejected reason=signature\n");return;
+    }
+    button_jump[0]=0xe9;
+    const auto displacement=static_cast<std::uint32_t>(
+        reinterpret_cast<std::uintptr_t>(&button_delta)-(delta_thunk+5));
+    std::memcpy(button_jump.data()+1,&displacement,4);
+    button_hook_installed=write_input_thunk(delta_thunk,button_jump.data());
+    report(button_hook_installed?"sdl3_button_hook=installed actions=184,185,186,187 native_delta=preserved\n":
+        "sdl3_button_hook=rejected reason=protection\n");
+}
+void remove_button_hook() noexcept {
+    if(button_hook_installed&&
+       !std::memcmp(reinterpret_cast<const void*>(delta_thunk),button_jump.data(),5)&&
+       write_input_thunk(delta_thunk,delta_sig))button_hook_installed=false;
 }
 void handle_start_press(Session& s) noexcept {
     // The global script pause_game(num) calls these exact no-argument
@@ -159,7 +222,7 @@ void handle_start_press(Session& s) noexcept {
         return;
     }
     const bool opening=action==sdl3_menu_events::PauseAction::open;
-    s.movement.reset();
+    s.movement.reset();s.buttons.reset();
     menu_dispatching=true;
     reinterpret_cast<NativePause>(opening?pause_on:pause_off)(game);
     menu_dispatching=false;
@@ -177,6 +240,14 @@ void handle_start_press(Session& s) noexcept {
 }
 void __fastcall menu_update(void* self,void*) {
     menu_calls.fetch_add(1,std::memory_order_relaxed);
+    // Native polling precedes this player-one update. Publish one
+    // coherent SDL button snapshot per update, before script consumers.
+    if(button_hook_installed&&owner_thread.load(std::memory_order_relaxed)==GetCurrentThreadId()&&
+       session&&self==*reinterpret_cast<void* const*>(controller_array)&&!menu_dispatching) {
+        auto& s=*session;
+        s.buttons.tick(sdl3_normalized::convert(s.previous_sample),s.previous.owner,
+            gameplay_eligible(s));
+    }
     // Original update, including keyboard dispatch/arbitration, runs first.
     reinterpret_cast<NativeUpdate>(update_original)(self);
     if(owner_thread.load(std::memory_order_relaxed)!=GetCurrentThreadId()){
@@ -309,7 +380,7 @@ std::filesystem::path bundled_dll() {
 }
 void reset_focus(Session& s,Reporter report) {
     if(!s.focused)return;
-    s.focused=false;s.sampled=false;s.menu_context=MenuContext::none;s.menu.reset();s.start.reset();s.movement.reset();s.previous={};s.previous_sample={};s.gate="not_focused";
+    s.focused=false;s.sampled=false;s.menu_context=MenuContext::none;s.menu.reset();s.start.reset();s.movement.reset();s.buttons.reset();s.previous={};s.previous_sample={};s.gate="not_focused";
     s.policy.update({},false);
     report("sdl3_runtime_focus=lost owner=0 effective_buttons=0x0 effective_axes=neutral\n");
 }
@@ -322,7 +393,7 @@ void sample(Session& s,ULONGLONG now,Reporter report) {
         bool ok=false;
         const auto mapped=s.api.enumerate(s.api.gamepads,ok);
         if(!ok) {
-            s.policy.update({},false);s.previous={};s.previous_sample={};s.sampled=false;s.menu.reset();s.start.reset();s.movement.reset();
+            s.policy.update({},false);s.previous={};s.previous_sample={};s.sampled=false;s.menu.reset();s.start.reset();s.movement.reset();s.buttons.reset();
             report("sdl3_runtime_scan=failed effective_input=neutral\n");
             return;
         }
@@ -399,7 +470,7 @@ void observe(bool focused,MenuContext context,Reporter report) noexcept {
         if(!focused){reset_focus(s,report);return;}
         s.reporter=report;s.window=GetForegroundWindow();
         if(s.menu_context!=context&&menu_trial()) {
-            s.menu.reset();s.movement.reset();
+            s.menu.reset();s.movement.reset();s.buttons.reset();
             if(context==MenuContext::none||context==MenuContext::frontend||context==MenuContext::exit_dialog)s.start.reset();
             report(std::string("sdl3_menu_context=")+
                 ((context==MenuContext::frontend||context==MenuContext::pause||context==MenuContext::exit_dialog)?"active":"inactive")+
@@ -408,6 +479,7 @@ void observe(bool focused,MenuContext context,Reporter report) noexcept {
         s.menu_context=context;
         install_menu_hook(report);
         install_movement_hook(report);
+        install_button_hook(report);
         const auto now=GetTickCount64();
         if(!s.focused) {
             s.focused=true;s.next_scan=0;s.next_poll=0;s.settle_until=now+150;
@@ -418,6 +490,7 @@ void observe(bool focused,MenuContext context,Reporter report) noexcept {
         sample(s,now,report);
         report_menu_gate(s,now,report);
     }catch(...) {
+        remove_button_hook();
         remove_movement_hook();
         remove_menu_hook();
         auto old=session;session=nullptr;delete old;failed=true;
@@ -431,6 +504,7 @@ void focus_lost(Reporter report) noexcept {
 void shutdown(Reporter report) noexcept {
     if(!session||busy||owner_thread!=GetCurrentThreadId())return;
     Busy guard;
+    remove_button_hook();
     remove_movement_hook();
     remove_menu_hook();
     auto old=session;session=nullptr;delete old;owner_thread=0;

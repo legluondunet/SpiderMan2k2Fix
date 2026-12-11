@@ -206,3 +206,8 @@ add_executable(sdl3_gameplay_axes_test tests/sdl3_gameplay_axes_test.cpp)
 target_compile_features(sdl3_gameplay_axes_test PRIVATE cxx_std_17)
 target_include_directories(sdl3_gameplay_axes_test PRIVATE src)
 add_test(NAME sdl3_gameplay_axes COMMAND sdl3_gameplay_axes_test)
+
+add_executable(sdl3_gameplay_buttons_test tests/sdl3_gameplay_buttons_test.cpp)
+target_compile_features(sdl3_gameplay_buttons_test PRIVATE cxx_std_17)
+target_include_directories(sdl3_gameplay_buttons_test PRIVATE src)
+add_test(NAME sdl3_gameplay_buttons COMMAND sdl3_gameplay_buttons_test)
