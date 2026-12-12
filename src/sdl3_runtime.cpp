@@ -31,7 +31,8 @@ struct Session {
     sdl3_gameplay_buttons::Policy buttons;
     std::array<float,sdl3_gameplay_buttons::action_count> last_buttons{},last_button_delta{};
     sdl3_gameplay_buttons::LoadingConfirm loading_confirm;
-    sdl3_gameplay_buttons::MovieConfirm movie_confirm;
+    sdl3_gameplay_buttons::MovieConfirm movie_confirm,cinematic_confirm;
+    unsigned cinematic_skip_reports=0;
     unsigned movie_skip_reports=0;
     bool cinematic_bands=false;
     unsigned cinematic_reports=0,action_query_reports=0,cinematic_input_reports=0;
@@ -57,6 +58,7 @@ bool failed=false,busy=false;
 bool menu_hook_installed=false,menu_hook_attempted=false,menu_dispatching=false;
 bool movement_hook_installed=false,movement_hook_attempted=false;
 bool button_hook_installed=false,button_hook_attempted=false;
+bool cinematic_hook_installed=false,cinematic_hook_attempted=false;
 constexpr std::uintptr_t controller_table=0x899f48,controller_array=0x9143b8;
 constexpr std::uintptr_t update_original=0x405f33,dispatch_original=0x405e48;
 using NativeUpdate=void(__thiscall*)(void*);
@@ -271,6 +273,72 @@ void remove_button_hook() noexcept {
        !std::memcmp(reinterpret_cast<const void*>(delta_thunk),button_jump.data(),5)&&
        write_input_thunk(delta_thunk,delta_sig))button_hook_installed=false;
 }
+// The PC script keyboard scans native device delta values, separately
+// from the logical pause action. Only the two positive-edge reads in
+// that scan may see the virtual Escape press. All actual device state
+// and other callers remain unchanged.
+constexpr std::uintptr_t key_delta_thunk=0x404985,key_delta_body=0x8223e0;
+constexpr unsigned char key_delta_sig[]{0xe9,0x56,0xda,0x41,0x00};
+std::array<unsigned char,5> cinematic_jump{};
+using NativeDeviceDelta=float(__thiscall*)(void*,int,int);
+float __fastcall cinematic_key_delta(void* device,void*,int object,int key) {
+    const auto caller=reinterpret_cast<std::uintptr_t>(_ReturnAddress());
+    const float native=reinterpret_cast<NativeDeviceDelta>(key_delta_body)(device,object,key);
+    if(key!=0x2e||object<0||(caller!=0x54ad49&&caller!=0x54ada4)||
+       owner_thread.load(std::memory_order_relaxed)!=GetCurrentThreadId()||!session)return native;
+    auto& s=*session;
+    const auto* manager=*reinterpret_cast<const unsigned char* const*>(0x9473a8);
+    if(!manager||device!=*reinterpret_cast<void* const*>(manager+0x50)||
+       *reinterpret_cast<std::uintptr_t const*>(device)!=0x8a9e48||
+       static_cast<const unsigned char*>(device)[0x40]!=3||
+       !s.cinematic_bands||!gameplay_eligible(s)||movie_active())return native;
+    if(native==1.f) {
+        // A genuine keyboard press wins over a simultaneous pad press.
+        s.cinematic_confirm.take();
+        if(s.reporter&&s.cinematic_skip_reports<32) {
+            ++s.cinematic_skip_reports;
+            s.reporter("sdl3_cinematic_escape=physical native_script_keyboard=1\n");
+        }
+        return native;
+    }
+    if(native!=0.f)return native;
+    // Do not generate another press while physical Escape is held.
+    using DeviceCurrent=float(__thiscall*)(void*,int,int);
+    if(reinterpret_cast<DeviceCurrent>(0x822180)(device,object,key)!=0.f||
+       !s.cinematic_confirm.take())return native;
+    if(s.reporter&&s.cinematic_skip_reports<32) {
+        ++s.cinematic_skip_reports;
+        s.reporter("sdl3_cinematic_escape=gamepad native_script_keyboard=1 pause_action_unchanged=1\n");
+    }
+    return 1.f;
+}
+void install_cinematic_hook(Reporter report) noexcept {
+    if(cinematic_hook_attempted||!button_hook_installed)return;
+    cinematic_hook_attempted=true;
+    constexpr unsigned char body_sig[]{0x8b,0x51,0x10,0x56,0x8b,0x71,0x0c,0xb8,0x31,0x0c,0xc3,0x30};
+    constexpr unsigned char scan_a[]{0x57,0x57,0x8b,0xce,0xff,0x53,0x10,0x50,0x8b,0xce,0xff,0x53,0x1c};
+    constexpr unsigned char scan_b[]{0x53,0x53,0x8b,0xce,0xff,0x57,0x10,0x50,0x8b,0xce,0xff,0x57,0x1c};
+    if(std::memcmp(reinterpret_cast<const void*>(key_delta_thunk),key_delta_sig,5)||
+       std::memcmp(reinterpret_cast<const void*>(key_delta_body),body_sig,sizeof(body_sig))||
+       std::memcmp(reinterpret_cast<const void*>(0x54ad3c),scan_a,sizeof(scan_a))||
+       std::memcmp(reinterpret_cast<const void*>(0x54ad97),scan_b,sizeof(scan_b))||
+       *reinterpret_cast<const unsigned char*>(0x8a9d88+0x2e)!=1||
+       *reinterpret_cast<const std::uintptr_t*>(0x8a9e48+7*4)!=key_delta_thunk) {
+        report("sdl3_cinematic_hook=rejected reason=signature\n");return;
+    }
+    cinematic_jump[0]=0xe9;
+    const auto displacement=static_cast<std::uint32_t>(
+        reinterpret_cast<std::uintptr_t>(&cinematic_key_delta)-(key_delta_thunk+5));
+    std::memcpy(cinematic_jump.data()+1,&displacement,4);
+    cinematic_hook_installed=write_input_thunk(key_delta_thunk,cinematic_jump.data());
+    report(cinematic_hook_installed?"sdl3_cinematic_hook=installed scope=script_keyboard_escape\n":
+        "sdl3_cinematic_hook=rejected reason=protection\n");
+}
+void remove_cinematic_hook() noexcept {
+    if(cinematic_hook_installed&&
+       !std::memcmp(reinterpret_cast<const void*>(key_delta_thunk),cinematic_jump.data(),5)&&
+       write_input_thunk(key_delta_thunk,key_delta_sig))cinematic_hook_installed=false;
+}
 void handle_start_press(Session& s) noexcept {
     // The global script pause_game(num) calls these exact no-argument
     // thiscall methods on the current game object. is_paused() reads
@@ -291,7 +359,7 @@ void handle_start_press(Session& s) noexcept {
         return;
     }
     const bool opening=action==sdl3_menu_events::PauseAction::open;
-    s.movement.reset();s.buttons.reset();s.loading_confirm.reset();s.movie_confirm.reset();
+    s.movement.reset();s.buttons.reset();s.loading_confirm.reset();s.movie_confirm.reset();s.cinematic_confirm.reset();
     menu_dispatching=true;
     reinterpret_cast<NativePause>(opening?pause_on:pause_off)(game);
     menu_dispatching=false;
@@ -452,7 +520,7 @@ std::filesystem::path bundled_dll() {
 void reset_focus(Session& s,Reporter report) {
     if(!s.focused)return;
     s.cinematic_bands=false;s.cinematic_south=false;
-    s.focused=false;s.sampled=false;s.menu_context=MenuContext::none;s.menu.reset();s.start.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();s.movie_confirm.reset();s.previous={};s.previous_sample={};s.gate="not_focused";
+    s.focused=false;s.sampled=false;s.menu_context=MenuContext::none;s.menu.reset();s.start.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();s.movie_confirm.reset();s.cinematic_confirm.reset();s.previous={};s.previous_sample={};s.gate="not_focused";
     s.policy.update({},false);
     report("sdl3_runtime_focus=lost owner=0 effective_buttons=0x0 effective_axes=neutral\n");
 }
@@ -465,7 +533,7 @@ void sample(Session& s,ULONGLONG now,Reporter report) {
         bool ok=false;
         const auto mapped=s.api.enumerate(s.api.gamepads,ok);
         if(!ok) {
-            s.policy.update({},false);s.previous={};s.previous_sample={};s.sampled=false;s.menu.reset();s.start.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();s.movie_confirm.reset();
+            s.policy.update({},false);s.previous={};s.previous_sample={};s.sampled=false;s.menu.reset();s.start.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();s.movie_confirm.reset();s.cinematic_confirm.reset();
             report("sdl3_runtime_scan=failed effective_input=neutral\n");
             return;
         }
@@ -533,6 +601,8 @@ void sample(Session& s,ULONGLONG now,Reporter report) {
         menu_trial()&&s.menu_context==MenuContext::loading);
     s.movie_confirm.update(normalized,owner.ready?owner.owner:0,
         menu_trial()&&s.menu_context==MenuContext::movie);
+    s.cinematic_confirm.update(normalized,owner.ready?owner.owner:0,
+        cinematic_hook_installed&&s.cinematic_bands&&gameplay_eligible(s));
 }
 }
 bool movie_active() noexcept {
@@ -564,6 +634,7 @@ void observe(bool focused,MenuContext context,Reporter report,bool cinematic_ban
         s.reporter=report;s.window=GetForegroundWindow();
         if(menu_trial()&&s.cinematic_bands!=cinematic_bands) {
             s.cinematic_bands=cinematic_bands;
+            s.cinematic_confirm.reset();
             s.cinematic_south=(s.previous_sample.buttons&1u)!=0;
             if(s.cinematic_reports<32) {
                 ++s.cinematic_reports;
@@ -572,7 +643,7 @@ void observe(bool focused,MenuContext context,Reporter report,bool cinematic_ban
             }
         }
         if(s.menu_context!=context&&menu_trial()) {
-            s.menu.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();s.movie_confirm.reset();
+            s.menu.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();s.movie_confirm.reset();s.cinematic_confirm.reset();
             if(context==MenuContext::none||context==MenuContext::frontend||context==MenuContext::exit_dialog)s.start.reset();
             report(std::string("sdl3_menu_context=")+
                 ((context==MenuContext::frontend||context==MenuContext::pause||context==MenuContext::exit_dialog)?"active":"inactive")+
@@ -582,6 +653,7 @@ void observe(bool focused,MenuContext context,Reporter report,bool cinematic_ban
         install_menu_hook(report);
         install_movement_hook(report);
         install_button_hook(report);
+        install_cinematic_hook(report);
         const auto now=GetTickCount64();
         if(!s.focused) {
             s.focused=true;s.next_scan=0;s.next_poll=0;s.settle_until=now+150;
@@ -592,6 +664,7 @@ void observe(bool focused,MenuContext context,Reporter report,bool cinematic_ban
         sample(s,now,report);
         report_menu_gate(s,now,report);
     }catch(...) {
+        remove_cinematic_hook();
         remove_button_hook();
         remove_movement_hook();
         remove_menu_hook();
@@ -613,6 +686,7 @@ void focus_lost(Reporter report) noexcept {
 void shutdown(Reporter report) noexcept {
     if(!session||busy||owner_thread!=GetCurrentThreadId())return;
     Busy guard;
+    remove_cinematic_hook();
     remove_button_hook();
     remove_movement_hook();
     remove_menu_hook();
