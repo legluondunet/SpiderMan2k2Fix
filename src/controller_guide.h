@@ -109,8 +109,28 @@ inline bool footer_glyph(const ui_quad::Quad& q,const ui_quad::Bounds& b,int w,i
 inline bool setup_body_glyph(const ui_quad::Quad& q,const ui_quad::Bounds& b,int w,int h) noexcept {
     if(b.l<.035f*w||b.r>.965f*w||b.t<.20f*h||b.b>.78f*h||
        b.b-b.t<.012f*h||b.b-b.t>.04f*h)return false;
-    // 34-pixel narrow body atlas, distinct from the footer's 41px atlas.
-    return glyph_span(q,34.f/512);
+    if(glyph_span(q,34.f/512)||glyph_span(q,41.f/512))return true;
+    // The setup rows are fixed on six native baselines (11 actions).
+    // Permit alternate highlighted glyphs / font cells only in those
+    // old label and value columns, never the title, footer or artwork.
+    const float y=(b.t+b.b)*.5f/h;
+    bool row=false;
+    for(unsigned i=0;i<6;++i)
+        if(std::fabs(y-(.244075f+.088f*i))<.012f)row=true;
+    if(!row||b.r-b.l>.06f*w)return false;
+    const float x=(b.l+b.r)*.5f/w;
+    if(!((x>=.035f&&x<=.20f)||(x>=.24f&&x<=.36f)||
+         (x>=.47f&&x<=.66f)||(x>=.78f&&x<=.93f)))return false;
+    float min_u=1,max_u=0,min_v=1,max_v=0;
+    for(const auto& v:q) {
+        if(!std::isfinite(v.z)||!std::isfinite(v.rhw)||
+           v.z<.000240f||v.z>.000260f||std::fabs(v.rhw-v.z*1.e9f)>1000.f||
+           !std::isfinite(v.u)||!std::isfinite(v.v)||v.u<0||v.u>1||v.v<0||v.v>1)return false;
+        min_u=(std::min)(min_u,v.u);max_u=(std::max)(max_u,v.u);
+        min_v=(std::min)(min_v,v.v);max_v=(std::max)(max_v,v.v);
+    }
+    const float du=max_u-min_u,dv=max_v-min_v;
+    return du>0&&du<.13f&&dv>=.035f&&dv<=.11f;
 }
 struct Evidence {
     unsigned mattes=0,arrows=0;

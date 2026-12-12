@@ -44,6 +44,15 @@ int main() {
     if(!ui_quad::bounds(foot,b)||!footer_glyph(foot,b,1920,1080)||setup_body_glyph(foot,b,1920,1080))return 11;
     auto body=quad(169.25f,441.431f,186.05f,465.931f,.000248333f,248333,445.f/512,41.f/512,468.f/512,75.f/512,0xffffffff);
     if(!ui_quad::bounds(body,b)||!setup_body_glyph(body,b,1920,1080)||footer_glyph(body,b,1920,1080))return 12;
+    auto digit=quad(568,441.431f,584,465.931f,.0002475f,247500,32.f/512,41.f/512,55.f/512,75.f/512,0xffff8080);
+    if(!ui_quad::bounds(digit,b)||!setup_body_glyph(digit,b,1920,1080))return 16;
+    auto target=quad(1088,631.511f,1112,656.011f,.000249167f,249167,40.f/512,48.f/512,63.f/512,89.f/512,0xffffffff);
+    if(!ui_quad::bounds(target,b)||!setup_body_glyph(target,b,1920,1080))return 17;
+    auto unrelated=target;
+    for(auto& x:unrelated)x.y+=43.f;
+    if(!ui_quad::bounds(unrelated,b)||setup_body_glyph(unrelated,b,1920,1080))return 18;
+    if(!ui_quad::bounds(left,b)||setup_body_glyph(left,b,1920,1080))return 19;
+    if(!ui_quad::bounds(upper,b)||setup_body_glyph(upper,b,1920,1080))return 20;
     e.reset();if(e.ready()||e.drawn)return 13;
     for(auto f:{Family::playstation,Family::xbox}) {
         auto q=footer_page(f,1920,1080,v);

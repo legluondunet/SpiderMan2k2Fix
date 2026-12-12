@@ -284,6 +284,10 @@ thread_local unsigned control_options_arrows=0;
 thread_local controller_guide::Evidence guide_frame;
 thread_local void* guide_device=nullptr;
 thread_local unsigned guide_reports=0;
+thread_local void* guide_previous_device=nullptr;
+thread_local bool guide_previous_drawn=false;
+thread_local unsigned guide_forward_reports=0;
+thread_local std::array<std::string,48> guide_forward_seen{};
 thread_local std::uintptr_t video_locked_script=0;
 thread_local bool compact_mouse_menu=false;
 thread_local bool video_page_owner=false;
@@ -657,7 +661,28 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                         }
                         if(guide_frame.drawn)return S_OK;
                     }
-                    if(guide_frame.drawn&&controller_guide::setup_body_glyph(in,bounds,w,h))return S_OK;
+                    // After a successful preceding frame, suppress the
+                    // same native rows even if they precede the footer
+                    // in this frame. Still require the current matte and
+                    // arrow pair (Keyboard Setup never meets that gate).
+                    if((guide_frame.drawn||(guide_previous_drawn&&guide_previous_device==d))&&
+                       controller_guide::setup_body_glyph(in,bounds,w,h))return S_OK;
+                    if(bounds.t>=.20f*h&&bounds.b<=.78f*h&&
+                       bounds.b-bounds.t>=.008f*h&&bounds.b-bounds.t<=.045f*h&&
+                       bounds.r-bounds.l<=.09f*w&&guide_forward_reports<guide_forward_seen.size()) {
+                        std::ostringstream line;
+                        line<<"controller_guide_forwarded_glyph drawn="<<guide_frame.drawn
+                            <<" z="<<in[0].z<<" rhw="<<in[0].rhw
+                            <<" bounds="<<bounds.l<<","<<bounds.t<<","<<bounds.r<<","<<bounds.b
+                            <<" uv0="<<in[0].u<<","<<in[0].v<<" uv3="<<in[3].u<<","<<in[3].v
+                            <<" diffuse=0x"<<std::hex<<in[0].diffuse<<std::dec;
+                        const auto msg=line.str();
+                        if(std::find(guide_forward_seen.begin(),guide_forward_seen.begin()+guide_forward_reports,msg)==
+                           guide_forward_seen.begin()+guide_forward_reports) {
+                            guide_forward_seen[guide_forward_reports++]=msg;
+                            log_line(msg+"\n",false,false,true);
+                        }
+                    }
                 }
             }
             if(valid&&enabled&&frontend_geometry_enabled()) {
@@ -868,6 +893,8 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     if(!d)return E_POINTER;
     const HRESULT result=method<LoadingPresent>(d,15)(d,source,dest,override_window,dirty);
     observe_presented_menu_title(result==S_OK);
+    guide_previous_drawn=result==S_OK&&guide_device==d&&guide_frame.drawn;
+    guide_previous_device=guide_previous_drawn?d:nullptr;
     guide_frame.reset();guide_device=nullptr;
     // Also cover native SetCursor calls between window messages.
     if(cursor_policy_window&&result==S_OK)hide_game_cursor(cursor_policy_window);
