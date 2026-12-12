@@ -82,5 +82,34 @@ int main() {
         if(jumps>=7||e.offset+4+e.trial[2]+256u*e.trial[3]!=mouse_destinations[jumps++])return 21;
     }
     if(jumps!=7)return 22;
+    // The controller branch alone skips the shared show routine.
+    // Preserve the keyboard call and verify the full normalized image.
+    using namespace controller_reference;
+    data=fast;
+    for(const auto& edit:mouse_menu::edits)
+        std::copy_n(edit.trial.begin(),edit.length,data.begin()+edit.offset);
+    std::copy(controller_reference::original.begin(),controller_reference::original.end(),
+              data.begin()+controller_reference::offset);
+    constexpr std::array<unsigned char,6> keyboard_call{0x09,0x05,0x0b,0x00,0x07,0x00};
+    std::copy(keyboard_call.begin(),keyboard_call.end(),data.begin()+107090+866);
+    auto normalized=data;
+    mouse_menu::copy_edits(normalized.data(),false);
+    reveal_timing::copy_literals(normalized.data(),false);
+    auto verified_hash=[&](const unsigned char* p,std::size_t n)->std::string {
+        return n==normalized.size()&&std::equal(normalized.begin(),normalized.end(),p)?
+            std::string(combined_sha):"mismatch";
+    };
+    if(!verify(data.data(),data.size(),false,verified_hash))return 23;
+    const auto before=data;
+    copy_edit(data.data(),true);
+    if(!verify(data.data(),data.size(),true,verified_hash))return 24;
+    if(!std::equal(keyboard_call.begin(),keyboard_call.end(),data.begin()+107090+866))return 25;
+    if(controller_reference::offset+4+controller_reference::trial[2]!=107090+296)return 26;
+    copy_edit(data.data(),false);
+    if(data!=before)return 27;
+    data[controller_reference::offset+4]^=1;
+    if(verify(data.data(),data.size(),false,verified_hash))return 28;
+    data=before;data[0]^=1;
+    if(verify(data.data(),data.size(),false,verified_hash))return 29;
     return 0;
 }

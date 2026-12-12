@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <string_view>
+#include <vector>
 #include "frontend_typography.h"
 
 namespace video_menu_lock {
@@ -157,4 +158,35 @@ inline void copy_edits(unsigned char* bytes,bool applied) noexcept {
 }
 } // namespace mouse_menu
 
+namespace controller_reference {
+// make_selection_main(), controller-only branch:
+// 286: push this; 290: call show_controller_buttons(); 296: push this.
+// The 22 shared label/value widgets stay hidden on controller entry.
+// Keyboard entry has its own call at 866; do not modify that call,
+// shared show/hide routines, setup/teardown, or footer selection.
+inline constexpr std::size_t offset=107090+286;
+inline constexpr std::array<unsigned char,10> original{
+    0x06,0x1d,0xfc,0xff,0x09,0x05,0x0b,0x00,0x07,0x00};
+inline constexpr std::array<unsigned char,10> trial{
+    0x05,0x03,0x06,0x00,0x09,0x05,0x0b,0x00,0x07,0x00};
+inline bool matches(const unsigned char* bytes,std::size_t size,bool applied) noexcept {
+    if(!bytes||size!=frontend_typography::script_size)return false;
+    const auto& expected=applied?trial:original;
+    return std::equal(expected.begin(),expected.end(),bytes+offset);
+}
+inline void copy_edit(unsigned char* bytes,bool applied) noexcept {
+    const auto& value=applied?trial:original;
+    std::copy_n(value.begin(),4,bytes+offset);
+}
+// Call on a private copy only. Verify the whole existing menu image
+// with all accepted modifications reversed to its known locked hash.
+template<class Hash>
+bool verify(const unsigned char* bytes,std::size_t size,bool applied,Hash hash) {
+    if(!matches(bytes,size,applied)||!mouse_menu::matches(bytes,size,true))return false;
+    std::vector<unsigned char> candidate(bytes,bytes+size);
+    copy_edit(candidate.data(),false);
+    mouse_menu::copy_edits(candidate.data(),false);
+    return reveal_timing::normalize(candidate.data(),candidate.size(),hash);
+}
+} // namespace controller_reference
 }

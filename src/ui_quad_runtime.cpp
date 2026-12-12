@@ -284,8 +284,7 @@ thread_local unsigned control_options_arrows=0;
 thread_local controller_guide::Evidence guide_frame;
 thread_local void* guide_device=nullptr;
 thread_local unsigned guide_reports=0;
-thread_local void* guide_previous_device=nullptr;
-thread_local bool guide_previous_drawn=false;
+thread_local bool guide_native_rows_hidden=false;
 thread_local unsigned guide_forward_reports=0;
 thread_local std::array<std::string,48> guide_forward_seen{};
 thread_local std::uintptr_t video_locked_script=0;
@@ -636,7 +635,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 }
             }else video_page_frame.reset();
             if(valid&&enabled&&frontend_geometry_enabled()&&compact_mouse_menu&&video_locked_script&&
-               GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SDL3_MENU_TRIAL",nullptr,0)==3) {
+               guide_native_rows_hidden) {
                 const int w=int(v.width),h=int(v.height);
                 if(guide_device!=d){guide_frame.reset();guide_device=d;}
                 submitted_guide_matte=controller_guide::matte(in,bounds,w,h);
@@ -661,12 +660,9 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                         }
                         if(guide_frame.drawn)return S_OK;
                     }
-                    // After a successful preceding frame, suppress the
-                    // same native rows even if they precede the footer
-                    // in this frame. Still require the current matte and
-                    // arrow pair (Keyboard Setup never meets that gate).
-                    if((guide_frame.drawn||(guide_previous_drawn&&guide_previous_device==d))&&
-                       controller_guide::setup_body_glyph(in,bounds,w,h))return S_OK;
+                    // Native rows are hidden at the script's controller
+                    // entry. Do not mask central glyphs by geometry:
+                    // any unexpected draws are reported, not discarded.
                     if(bounds.t>=.20f*h&&bounds.b<=.78f*h&&
                        bounds.b-bounds.t>=.008f*h&&bounds.b-bounds.t<=.045f*h&&
                        bounds.r-bounds.l<=.09f*w&&guide_forward_reports<guide_forward_seen.size()) {
@@ -893,8 +889,6 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     if(!d)return E_POINTER;
     const HRESULT result=method<LoadingPresent>(d,15)(d,source,dest,override_window,dirty);
     observe_presented_menu_title(result==S_OK);
-    guide_previous_drawn=result==S_OK&&guide_device==d&&guide_frame.drawn;
-    guide_previous_device=guide_previous_drawn?d:nullptr;
     guide_frame.reset();guide_device=nullptr;
     // Also cover native SetCursor calls between window messages.
     if(cursor_policy_window&&result==S_OK)hide_game_cursor(cursor_policy_window);
@@ -1151,6 +1145,7 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
     typography_logged.fill(false);
     frontend_plan.clear();
     frontend_logged.fill(false);
+    guide_native_rows_hidden=false;guide_frame.reset();guide_device=nullptr;
     video_locked_script=0;compact_mouse_menu=false;video_page_owner=false;video_page_frame.reset();control_options_arrows=0;menu_title_evidence={};menu_title_context.reset();
     combat_panel_seen=false;
     combat_geometry_samples=0;
@@ -1190,6 +1185,12 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                 bool video_already_locked=false;
                 // Normalize only the private snapshot, and require the complete
                 // known locked digest after reversing both independent edits.
+                bool controller_already_applied=false;
+                if(dialog_trial&&video_lock_trial_enabled()&&
+                   video_menu_lock::controller_reference::verify(copy.data(),copy.size(),true,script_sha)) {
+                    video_menu_lock::controller_reference::copy_edit(copy.data(),false);
+                    controller_already_applied=true;
+                }
                 bool mouse_already_applied=false;
                 if(dialog_trial&&video_lock_trial_enabled()&&
                    video_menu_lock::mouse_menu::matches(copy.data(),copy.size(),true)) {
@@ -1319,6 +1320,22 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                                     std::strcmp(mouse_status,"already_applied")==0;
                                 line<<" mouse_menu_trial="<<mouse_status
                                     <<" scope=control_options_only entries=3";
+                                const char* guide_status="disabled";
+                                wchar_t guide_env[8]{};
+                                const auto guide_n=GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SDL3_MENU_TRIAL",guide_env,8);
+                                if(guide_n==2&&std::wcscmp(guide_env,L"on")==0&&compact_mouse_menu) {
+                                    guide_status="guard_rejected";
+                                    if(controller_already_applied)guide_status="already_applied";
+                                    else if(!writable)guide_status="buffer_not_writable";
+                                    else if(video_menu_lock::controller_reference::verify(live,size,false,script_sha)) {
+                                        video_menu_lock::controller_reference::copy_edit(live,true);
+                                        guide_status="applied";
+                                    }
+                                    guide_native_rows_hidden=std::strcmp(guide_status,"applied")==0||
+                                        std::strcmp(guide_status,"already_applied")==0;
+                                }
+                                line<<" controller_reference="<<guide_status
+                                    <<" scope=controller_entry_only keyboard_show_unchanged=1";
                             }
                             line<<" video_menu_lock="<<lock_status<<" visual_redesign=trial";
                         }
