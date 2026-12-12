@@ -281,6 +281,9 @@ void ensure_focus_observer(void* d,ULONGLONG now) noexcept {
 thread_local video_mode_observation::Sample latest_video_sample;
 thread_local video_information_render::Frame video_page_frame;
 thread_local unsigned control_options_arrows=0;
+thread_local controller_guide::Evidence guide_frame;
+thread_local void* guide_device=nullptr;
+thread_local unsigned guide_reports=0;
 thread_local std::uintptr_t video_locked_script=0;
 thread_local bool compact_mouse_menu=false;
 thread_local bool video_page_owner=false;
@@ -524,6 +527,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
     const void* chosen=vertices;
     bool submitted_loading_tip=false,submitted_loading_wait=false,submitted_pause_backdrop=false;
     unsigned submitted_exit_panel=0,submitted_cinematic_band=0;
+    unsigned submitted_guide_matte=0,submitted_guide_arrow=0;
     unsigned submitted_loading_tile=0;
     ui_quad::Quad corrected{};
     try {
@@ -627,6 +631,35 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     }
                 }
             }else video_page_frame.reset();
+            if(valid&&enabled&&frontend_geometry_enabled()&&compact_mouse_menu&&video_locked_script&&
+               GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SDL3_MENU_TRIAL",nullptr,0)==3) {
+                const int w=int(v.width),h=int(v.height);
+                if(guide_device!=d){guide_frame.reset();guide_device=d;}
+                submitted_guide_matte=controller_guide::matte(in,bounds,w,h);
+                submitted_guide_arrow=controller_guide::selector_arrow(in,bounds,w,h);
+                if(guide_frame.ready()) {
+                    if(controller_guide::footer_glyph(in,bounds,w,h)) {
+                        if(!guide_frame.drawn) {
+                            const auto family=controller_guide::family(sdl3_runtime::selected_vendor());
+                            auto body=controller_guide::page(family,w,h,in[0]);
+                            auto footer=controller_guide::footer_page(family,w,h,in[0]);
+                            if(!body.empty()&&!footer.empty()) {
+                                bool ok=true;
+                                for(const auto& q:body)if(FAILED(draw(d,primitive,count,q.data(),stride))){ok=false;break;}
+                                if(ok)for(const auto& q:footer)if(FAILED(draw(d,primitive,count,q.data(),stride))){ok=false;break;}
+                                guide_frame.drawn=ok;
+                                if(ok&&guide_reports<12) {
+                                    ++guide_reports;
+                                    log_line(std::string("controller_guide_render=drawn family=")+controller_guide::name(family)+
+                                        " rows=13 native_atlas=1 footer_arrows=preserved\n",false,false,true);
+                                }
+                            }
+                        }
+                        if(guide_frame.drawn)return S_OK;
+                    }
+                    if(guide_frame.drawn&&controller_guide::setup_body_glyph(in,bounds,w,h))return S_OK;
+                }
+            }
             if(valid&&enabled&&frontend_geometry_enabled()) {
                 submitted_exit_panel=ui_quad::exit_dialog_panel(in,bounds,int(v.width),int(v.height));
                 if(video_information_render::backdrop(in,bounds,int(v.width),int(v.height)))control_options_arrows=0;
@@ -767,8 +800,12 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 log_line(line.str());first=false;++samples;
             }
         }
-    }catch(...) {chosen=vertices;submitted_loading_tip=false;submitted_loading_wait=false;submitted_loading_tile=0;submitted_pause_backdrop=false;submitted_exit_panel=0;submitted_cinematic_band=0;}
+    }catch(...) {chosen=vertices;submitted_loading_tip=false;submitted_loading_wait=false;submitted_loading_tile=0;submitted_pause_backdrop=false;submitted_exit_panel=0;submitted_cinematic_band=0;submitted_guide_matte=0;submitted_guide_arrow=0;}
     const auto result=draw(d,primitive,count,chosen,stride);
+    if(SUCCEEDED(result)&&guide_device==d) {
+        guide_frame.mattes|=submitted_guide_matte;
+        guide_frame.arrows|=submitted_guide_arrow;
+    }
     if(submitted_pause_backdrop&&SUCCEEDED(result))sdl_pause_frame_device=d;
     if(submitted_cinematic_band&&SUCCEEDED(result)) {
         if(sdl_cinematic_frame_device!=d)sdl_cinematic_frame_bands=0;
@@ -831,6 +868,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     if(!d)return E_POINTER;
     const HRESULT result=method<LoadingPresent>(d,15)(d,source,dest,override_window,dirty);
     observe_presented_menu_title(result==S_OK);
+    guide_frame.reset();guide_device=nullptr;
     // Also cover native SetCursor calls between window messages.
     if(cursor_policy_window&&result==S_OK)hide_game_cursor(cursor_policy_window);
     if(!loading_trial_enabled())return result;
