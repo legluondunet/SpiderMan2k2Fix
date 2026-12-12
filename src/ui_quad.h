@@ -372,10 +372,12 @@ inline FrontendWidth restore_frontend_width(const Quad& in,Quad& out,const Bound
 // definitive engine screen-state hook.
 class FrontendCarouselContext {
     bool seen_=false,submenu_=false;
+    unsigned compact_mattes_=0;
 public:
-    void reset(){seen_=false;submenu_=false;}
+    void reset(){seen_=false;submenu_=false;compact_mattes_=0;}
     bool seen()const{return seen_;}
-    bool submenu()const{return submenu_&&!seen_;}
+    bool compact_submenu()const{return compact_mattes_==3&&!seen_;}
+    bool submenu()const{return (submenu_||compact_mattes_==3)&&!seen_;}
     void observe(const Quad& q,const Bounds& b,int w,int h) {
         if(!combat_layout_size(w,h)){reset();return;}
         const auto close=[](float a,float target){return std::fabs(a-target)<=3.f;};
@@ -394,6 +396,19 @@ public:
             for(const auto& v:q)
                 if(v.diffuse!=0xff000000u||v.u!=.5f||v.v!=.5f)opaque=false;
             if(opaque)submenu_=true;
+        }
+        // Controller/Keyboard Setup and the returned Control Options
+        // use the shorter 18%/82% matte pair. Both opaque panels must
+        // be observed on this frame; a single panel is not a menu.
+        if(combat_depth(q,.0003325f,332500.f)&&
+           close(b.l,-.15f*w)&&close(b.r,1.15f*w)) {
+            bool opaque=true;
+            for(const auto& v:q)
+                if(v.diffuse!=0xff000000u||v.u!=.5f||v.v!=.5f)opaque=false;
+            if(opaque) {
+                if(close(b.t,-.22f*h)&&close(b.b,.18f*h))compact_mattes_|=1;
+                if(close(b.t,.82f*h)&&close(b.b,1.22f*h))compact_mattes_|=2;
+            }
         }
         if(!combat_depth(q,.000749167f,749167.f)||
            !close((b.l+b.r)*.5f,.7f*w)||!close((b.t+b.b)*.5f,.5f*h)||

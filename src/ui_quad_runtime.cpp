@@ -284,6 +284,8 @@ thread_local unsigned control_options_arrows=0;
 thread_local controller_guide::Evidence guide_frame;
 thread_local void* guide_device=nullptr;
 thread_local unsigned guide_reports=0;
+thread_local unsigned compact_font_reports=0;
+thread_local std::array<std::string,64> compact_font_seen{};
 thread_local bool guide_native_rows_hidden=false;
 thread_local unsigned guide_forward_reports=0;
 thread_local std::array<std::string,48> guide_forward_seen{};
@@ -592,6 +594,28 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 frontend_carousel.observe(in,bounds,int(v.width),int(v.height));
                 sdl_menu_frame.observe(in,bounds,int(v.width),int(v.height));
             }else frontend_carousel.reset();
+            // Returning from setup leaves the shorter native matte.
+            // Capture the narrow title/body layers separately before
+            // attempting any font substitution or global scaling.
+            if(valid&&enabled&&frontend_geometry_enabled()&&
+               frontend_carousel.compact_submenu()&&compact_font_reports<compact_font_seen.size()&&
+               bounds.l>=0&&bounds.r<=v.width&&bounds.t>=.04f*v.height&&bounds.b<=.78f*v.height&&
+               bounds.b-bounds.t>=.012f*v.height&&bounds.b-bounds.t<=.065f*v.height&&
+               bounds.r-bounds.l<=.06f*v.width&&
+               (ui_quad::detail_glyph(in,bounds,34.f/512,true)||
+                ui_quad::detail_glyph(in,bounds,41.f/512,true))) {
+                std::ostringstream line;
+                line<<"compact_setup_font z="<<in[0].z<<" rhw="<<in[0].rhw
+                    <<" bounds="<<bounds.l<<","<<bounds.t<<","<<bounds.r<<","<<bounds.b
+                    <<" uv0="<<in[0].u<<","<<in[0].v<<" uv3="<<in[3].u<<","<<in[3].v
+                    <<" diffuse=0x"<<std::hex<<in[0].diffuse<<std::dec;
+                const auto msg=line.str();
+                if(std::find(compact_font_seen.begin(),compact_font_seen.begin()+compact_font_reports,msg)==
+                   compact_font_seen.begin()+compact_font_reports) {
+                    compact_font_seen[compact_font_reports++]=msg;
+                    log_line(msg+"\n",false,false,true);
+                }
+            }
             // The measured title precedes all menu body glyphs. Use the
             // last presented title, not a fully revealed native menu.
             if(enabled&&frontend_geometry_enabled()&&video_locked_script) {

@@ -718,5 +718,33 @@ int main() {
     if(!bounds(movie_full,bb)||cinematic_band(movie_full,bb,1920,1080)!=0)return 181;
     for(auto& v:movie_top)v.z=.0003325f;
     if(!bounds(movie_top,bb)||cinematic_band(movie_top,bb,1920,1080)!=0)return 182;
+    auto setup_upper=make_build99_quad(-288,-237.6f,2208,194.4f,.0003325f,332500.f,.5f,.5f,.5f,.5f);
+    auto setup_lower=make_build99_quad(-288,885.6f,2208,1317.6f,.0003325f,332500.f,.5f,.5f,.5f,.5f);
+    for(auto* q:{&setup_upper,&setup_lower})for(auto& v:*q)v.diffuse=0xff000000u;
+    FrontendCarouselContext setup;
+    if(!bounds(setup_upper,bb))return 183;
+    setup.observe(setup_upper,bb,1920,1080);
+    if(setup.submenu())return 184;
+    if(!bounds(setup_lower,bb))return 185;
+    setup.observe(setup_lower,bb,1920,1080);
+    if(!setup.submenu()||!setup.compact_submenu())return 186;
+    setup.reset();
+    if(setup.submenu())return 187;
+    // One matte from each different frame must not combine.
+    setup.observe(setup_lower,bb,1920,1080);
+    if(setup.submenu())return 188;
+    setup_upper[0].diffuse=0x80ffffffu;
+    if(!bounds(setup_upper,bb))return 189;
+    setup.observe(setup_upper,bb,1920,1080);
+    if(setup.submenu())return 190;
+    setup_upper[0].diffuse=0xff000000u;
+    setup.observe(setup_upper,bb,1920,1080);
+    if(!setup.compact_submenu())return 191;
+    if(!bounds(exit_upper,bb))return 192;
+    setup.reset();setup.observe(exit_upper,bb,1920,1080);
+    if(setup.submenu())return 193;
+    if(!bounds(carousel,bb))return 194;
+    setup.observe(carousel,bb,1920,1200);
+    if(setup.submenu())return 195;
     return 0;
 }
