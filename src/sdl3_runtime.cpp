@@ -306,9 +306,10 @@ float __fastcall cinematic_key_delta(void* device,void*,int object,int key) {
     using DeviceCurrent=float(__thiscall*)(void*,int,int);
     if(reinterpret_cast<DeviceCurrent>(0x822180)(device,object,key)!=0.f||
        !s.cinematic_confirm.take())return native;
+    s.buttons.suppress_south();
     if(s.reporter&&s.cinematic_skip_reports<32) {
         ++s.cinematic_skip_reports;
-        s.reporter("sdl3_cinematic_escape=gamepad native_script_keyboard=1 pause_action_unchanged=1\n");
+        s.reporter("sdl3_cinematic_escape=gamepad native_script_keyboard=1 pause_action_unchanged=1 jump_suppressed=1\n");
     }
     return 1.f;
 }
@@ -383,7 +384,7 @@ void __fastcall menu_update(void* self,void*) {
        session&&self==*reinterpret_cast<void* const*>(controller_array)&&!menu_dispatching) {
         auto& s=*session;
         s.buttons.tick(sdl3_normalized::convert(s.previous_sample),s.previous.owner,
-            gameplay_eligible(s));
+            gameplay_eligible(s),cinematic_hook_installed&&s.cinematic_bands);
     }
     // Original update, including keyboard dispatch/arbitration, runs first.
     reinterpret_cast<NativeUpdate>(update_original)(self);
@@ -635,6 +636,7 @@ void observe(bool focused,MenuContext context,Reporter report,bool cinematic_ban
         if(menu_trial()&&s.cinematic_bands!=cinematic_bands) {
             s.cinematic_bands=cinematic_bands;
             s.cinematic_confirm.reset();
+            if(cinematic_hook_installed&&cinematic_bands)s.buttons.suppress_south();
             s.cinematic_south=(s.previous_sample.buttons&1u)!=0;
             if(s.cinematic_reports<32) {
                 ++s.cinematic_reports;

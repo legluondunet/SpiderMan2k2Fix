@@ -70,7 +70,13 @@ public:
     // Called at the native player-one controller update, not on
     // individual queries: all consumers see the same edge per tick.
     // Arm each released button independently. Chords are permitted.
-    void tick(const State& s,Id owner,bool allowed) noexcept {
+    // Reserve South for a cinematic confirmation. Discard its current
+    // and previous bits as well as arming, without manufacturing a
+    // release event or changing any of the other nine actions.
+    void suppress_south() noexcept {
+        armed_&=~1u;current_&=~1u;previous_&=~1u;
+    }
+    void tick(const State& s,Id owner,bool allowed,bool block_south=false) noexcept {
         if(!allowed||!owner){reset();return;}
         if(owner_!=owner){reset();owner_=owner;}
         const unsigned held=held_actions(s,raw_held_);
@@ -78,6 +84,7 @@ public:
         previous_=current_;
         current_=held&armed_;
         armed_|=(~held)&action_mask;
+        if(block_south)suppress_south();
     }
     float current(int action) const noexcept {
         const int i=index(action);

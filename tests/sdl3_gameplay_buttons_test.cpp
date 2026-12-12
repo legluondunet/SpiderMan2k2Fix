@@ -67,5 +67,30 @@ int main() {
     s.buttons=2;movie.update(s,2,true);if(movie.take())return 34;
     s.buttons=1;movie.update(s,2,true);
     s.buttons=0;movie.update(s,2,true);if(movie.take())return 35;
+    // Cinematic owns South from its first recognized frame through
+    // exit. A held skip cannot become a jump; other buttons stay live.
+    p.reset();s={};p.tick(s,1,true);
+    s.buttons=3;p.tick(s,1,true);
+    if(p.current(184)!=1||p.delta(184)!=1)return 36;
+    p.suppress_south();
+    if(p.current(184)!=0||p.delta(184)!=0||p.current(185)!=1||p.delta(185)!=1)return 37;
+    p.tick(s,1,true,true);
+    if(p.current(184)!=0||p.delta(184)!=0||p.current(185)!=1)return 38;
+    p.tick(s,1,true);
+    if(p.current(184)!=0||p.delta(184)!=0||p.current(185)!=1)return 39;
+    s.buttons=2;p.tick(s,1,true);
+    if(p.delta(184)!=0)return 40;
+    s.buttons=3;p.tick(s,1,true);
+    if(p.current(184)!=1||p.delta(184)!=1||p.delta(185)!=0)return 41;
+    // Even a release during the cinematic must not arm a future jump.
+    s.buttons=0;p.tick(s,1,true,true);
+    s.buttons=1;p.tick(s,1,true,true);
+    if(p.current(184)!=0||p.delta(184)!=0)return 42;
+    p.tick(s,1,true);
+    if(p.current(184)!=0||p.delta(184)!=0)return 43;
+    p.tick(s,2,true);
+    if(p.current(184)!=0||p.delta(184)!=0)return 44;
+    s.buttons=0;p.tick(s,2,true);s.buttons=1;p.tick(s,2,true);
+    if(p.current(184)!=1||p.delta(184)!=1)return 45;
     return 0;
 }
