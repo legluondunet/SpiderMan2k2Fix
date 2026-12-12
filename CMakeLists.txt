@@ -211,3 +211,8 @@ add_executable(sdl3_gameplay_buttons_test tests/sdl3_gameplay_buttons_test.cpp)
 target_compile_features(sdl3_gameplay_buttons_test PRIVATE cxx_std_17)
 target_include_directories(sdl3_gameplay_buttons_test PRIVATE src)
 add_test(NAME sdl3_gameplay_buttons COMMAND sdl3_gameplay_buttons_test)
+
+add_executable(controller_guide_test tests/controller_guide_test.cpp)
+target_compile_features(controller_guide_test PRIVATE cxx_std_17)
+target_include_directories(controller_guide_test PRIVATE src)
+add_test(NAME controller_guide COMMAND controller_guide_test)

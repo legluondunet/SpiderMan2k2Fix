@@ -18,6 +18,7 @@
 #include "video_menu_lock.h"
 #include "video_information_render.h"
 #include "sdl3_runtime.h"
+#include "controller_guide.h"
 #include <bcrypt.h>
 #include <vector>
 #include <cstring>
@@ -786,6 +787,22 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
 
 // Keep title ownership tied to a successfully presented native frame.
 void observe_presented_menu_title(bool presented) noexcept {
+    // Identify native submenu ownership before hiding any legacy
+    // setup rows. Use a separate bounded, deduplicated trace.
+    if(presented&&video_locked_script&&compact_mouse_menu&&frontend_carousel.submenu()) {
+        try {
+            static std::array<std::string,32> seen{};
+            static unsigned used=0;
+            const std::string title=menu_title_evidence.title.data();
+            if(title.size()>=4&&used<seen.size()&&
+               std::find(seen.begin(),seen.begin()+used,title)==seen.begin()+used) {
+                seen[used++]=title;
+                log_line("controller_guide_title="+title+" family="+
+                    controller_guide::name(controller_guide::family(sdl3_runtime::selected_vendor()))+
+                    " native_ui_unchanged=1\n",false,false,true);
+            }
+        }catch(...){}
+    }
     menu_title_context.present(menu_title_evidence.title.data(),frontend_carousel.submenu(),
         presented&&video_lock_trial_enabled()&&video_locked_script);
     menu_title_evidence={};

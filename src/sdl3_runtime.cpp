@@ -674,6 +674,15 @@ void observe(bool focused,MenuContext context,Reporter report,bool cinematic_ban
         report("sdl3_runtime=disabled reason=initialization_or_sampling_failure native_input_unchanged=1\n");
     }
 }
+std::uint16_t selected_vendor() noexcept {
+    if(!session||owner_thread!=GetCurrentThreadId()||!menu_trial())return 0;
+    const auto& s=*session;
+    if(!s.focused||!s.previous.ready||!s.previous.owner||!s.sampled||
+       GetTickCount64()>s.next_poll+100)return 0;
+    const auto it=s.api.pads.find(s.previous.owner);
+    if(it==s.api.pads.end()||!s.api.connected(it->second.handle))return 0;
+    return s.api.vendor(s.previous.owner);
+}
 bool loading_confirm_down() noexcept {
     if(!session||owner_thread!=GetCurrentThreadId()||!menu_trial())return false;
     const auto& s=*session;
