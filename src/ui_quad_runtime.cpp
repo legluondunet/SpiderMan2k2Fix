@@ -17,6 +17,8 @@
 #include "video_information.h"
 #include "video_menu_lock.h"
 #include "video_information_render.h"
+#include "sdl3_runtime.h"
+#include "controller_guide.h"
 #include <bcrypt.h>
 #include <vector>
 #include <cstring>
@@ -108,10 +110,10 @@ struct LoadingFrameState {
 };
 thread_local LoadingFrameState loading_frame;
 thread_local unsigned combat_geometry_samples=0;
-void log_line(const std::string& line,bool capture=false,bool focus=false,bool script=false,bool history=false) noexcept {
-    static unsigned regular_lines=0,capture_lines=0,focus_lines=0,script_lines=0,history_lines=0;
-    auto& lines=history?history_lines:script?script_lines:focus?focus_lines:capture?capture_lines:regular_lines;
-    if(lines>=(history?640u:script?160u:focus?256u:capture?2048u:128u))return;
+void log_line(const std::string& line,bool capture=false,bool focus=false,bool script=false,bool history=false,bool sdl=false) noexcept {
+    static unsigned regular_lines=0,capture_lines=0,focus_lines=0,script_lines=0,history_lines=0,sdl_lines=0;
+    auto& lines=sdl?sdl_lines:history?history_lines:script?script_lines:focus?focus_lines:capture?capture_lines:regular_lines;
+    if(lines>=(sdl?1024u:history?640u:script?160u:focus?256u:capture?2048u:128u))return;
     try {
         constexpr wchar_t key[]=L"SPIDERMAN2K2FIX_MOVIE_TRACE";
         const DWORD length=GetEnvironmentVariableW(key,nullptr,0);
@@ -182,6 +184,7 @@ void install_game_cursor_policy(HWND window) noexcept {
     log_line(installed?"mouse_cursor_policy=installed scope=foreground_game_client showcursor_counter=unchanged\n":
         "mouse_cursor_policy=failed scope=foreground_game_client\n",false,true);
 }
+void sdl_report(const std::string& line) noexcept {log_line(line,false,false,false,false,true);}
 const char* focus_message(UINT m) noexcept {
     switch(m) {
         case WM_ACTIVATEAPP:return "WM_ACTIVATEAPP";
@@ -199,6 +202,9 @@ LRESULT CALLBACK observe_focus_message(int code,WPARAM wp,LPARAM lp) {
     if(code>=0&&lp) {
         const auto& m=*reinterpret_cast<const CWPSTRUCT*>(lp);
         if(m.hwnd==observed_focus_window) {
+            if(m.message==WM_KILLFOCUS||(m.message==WM_ACTIVATEAPP&&!m.wParam)||
+               (m.message==WM_ACTIVATE&&LOWORD(m.wParam)==WA_INACTIVE))
+                sdl3_runtime::focus_lost(sdl_report);
             if(const auto name=focus_message(m.message)) {
                 if(focus_events<240) {
                     ++focus_events;
@@ -222,6 +228,7 @@ LRESULT CALLBACK observe_focus_message(int code,WPARAM wp,LPARAM lp) {
                     }catch(...) {}
                 }
                 if(m.message==WM_NCDESTROY) {
+                    sdl3_runtime::shutdown(sdl_report);
                     const HHOOK old=focus_hook;
                     focus_hook=nullptr;observed_focus_window=nullptr;
                     const auto result=CallNextHookEx(old,code,wp,lp);
@@ -274,6 +281,13 @@ void ensure_focus_observer(void* d,ULONGLONG now) noexcept {
 thread_local video_mode_observation::Sample latest_video_sample;
 thread_local video_information_render::Frame video_page_frame;
 thread_local unsigned control_options_arrows=0;
+thread_local controller_guide::Evidence guide_frame;
+thread_local void* guide_device=nullptr;
+thread_local unsigned guide_reports=0;
+thread_local void* guide_previous_device=nullptr;
+thread_local bool guide_previous_drawn=false;
+thread_local unsigned guide_forward_reports=0;
+thread_local std::array<std::string,48> guide_forward_seen{};
 thread_local std::uintptr_t video_locked_script=0;
 thread_local bool compact_mouse_menu=false;
 thread_local bool video_page_owner=false;
@@ -482,6 +496,12 @@ struct Snapshot {
     }
 } snapshot;
 ui_quad::FrontendCarouselContext frontend_carousel;
+thread_local ui_quad::FrontendCarouselContext sdl_menu_frame;
+thread_local void* sdl_pause_frame_device=nullptr;
+thread_local void* sdl_exit_frame_device=nullptr;
+thread_local unsigned sdl_exit_frame_panels=0;
+thread_local void* sdl_cinematic_frame_device=nullptr;
+thread_local unsigned sdl_cinematic_frame_bands=0;
 }
 extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT count,
                                                     const void* vertices,UINT stride) {
@@ -509,7 +529,9 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
         return draw(d,primitive,count,vertices,stride);
     }
     const void* chosen=vertices;
-    bool submitted_loading_tip=false,submitted_loading_wait=false;
+    bool submitted_loading_tip=false,submitted_loading_wait=false,submitted_pause_backdrop=false;
+    unsigned submitted_exit_panel=0,submitted_cinematic_band=0;
+    unsigned submitted_guide_matte=0,submitted_guide_arrow=0;
     unsigned submitted_loading_tile=0;
     ui_quad::Quad corrected{};
     try {
@@ -567,9 +589,10 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             }
             const bool startup_notice_text=valid&&mapped&&typography_enabled()&&
                 !frontend_geometry_enabled()&&ui_quad::enlarge_startup_notice_text(in,corrected,bounds,int(v.width),int(v.height));
-            if(valid&&enabled&&frontend_geometry_enabled())
+            if(valid&&enabled&&frontend_geometry_enabled()) {
                 frontend_carousel.observe(in,bounds,int(v.width),int(v.height));
-            else frontend_carousel.reset();
+                sdl_menu_frame.observe(in,bounds,int(v.width),int(v.height));
+            }else frontend_carousel.reset();
             // The measured title precedes all menu body glyphs. Use the
             // last presented title, not a fully revealed native menu.
             if(enabled&&frontend_geometry_enabled()&&video_locked_script) {
@@ -612,7 +635,58 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     }
                 }
             }else video_page_frame.reset();
+            if(valid&&enabled&&frontend_geometry_enabled()&&compact_mouse_menu&&video_locked_script&&
+               GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SDL3_MENU_TRIAL",nullptr,0)==3) {
+                const int w=int(v.width),h=int(v.height);
+                if(guide_device!=d){guide_frame.reset();guide_device=d;}
+                submitted_guide_matte=controller_guide::matte(in,bounds,w,h);
+                submitted_guide_arrow=controller_guide::selector_arrow(in,bounds,w,h);
+                if(guide_frame.ready()) {
+                    if(controller_guide::footer_glyph(in,bounds,w,h)) {
+                        if(!guide_frame.drawn) {
+                            const auto family=controller_guide::family(sdl3_runtime::selected_vendor());
+                            auto body=controller_guide::page(family,w,h,in[0]);
+                            auto footer=controller_guide::footer_page(family,w,h,in[0]);
+                            if(!body.empty()&&!footer.empty()) {
+                                bool ok=true;
+                                for(const auto& q:body)if(FAILED(draw(d,primitive,count,q.data(),stride))){ok=false;break;}
+                                if(ok)for(const auto& q:footer)if(FAILED(draw(d,primitive,count,q.data(),stride))){ok=false;break;}
+                                guide_frame.drawn=ok;
+                                if(ok&&guide_reports<12) {
+                                    ++guide_reports;
+                                    log_line(std::string("controller_guide_render=drawn family=")+controller_guide::name(family)+
+                                        " rows=13 native_atlas=1 footer_arrows=preserved\n",false,false,true);
+                                }
+                            }
+                        }
+                        if(guide_frame.drawn)return S_OK;
+                    }
+                    // After a successful preceding frame, suppress the
+                    // same native rows even if they precede the footer
+                    // in this frame. Still require the current matte and
+                    // arrow pair (Keyboard Setup never meets that gate).
+                    if((guide_frame.drawn||(guide_previous_drawn&&guide_previous_device==d))&&
+                       controller_guide::setup_body_glyph(in,bounds,w,h))return S_OK;
+                    if(bounds.t>=.20f*h&&bounds.b<=.78f*h&&
+                       bounds.b-bounds.t>=.008f*h&&bounds.b-bounds.t<=.045f*h&&
+                       bounds.r-bounds.l<=.09f*w&&guide_forward_reports<guide_forward_seen.size()) {
+                        std::ostringstream line;
+                        line<<"controller_guide_forwarded_glyph drawn="<<guide_frame.drawn
+                            <<" z="<<in[0].z<<" rhw="<<in[0].rhw
+                            <<" bounds="<<bounds.l<<","<<bounds.t<<","<<bounds.r<<","<<bounds.b
+                            <<" uv0="<<in[0].u<<","<<in[0].v<<" uv3="<<in[3].u<<","<<in[3].v
+                            <<" diffuse=0x"<<std::hex<<in[0].diffuse<<std::dec;
+                        const auto msg=line.str();
+                        if(std::find(guide_forward_seen.begin(),guide_forward_seen.begin()+guide_forward_reports,msg)==
+                           guide_forward_seen.begin()+guide_forward_reports) {
+                            guide_forward_seen[guide_forward_reports++]=msg;
+                            log_line(msg+"\n",false,false,true);
+                        }
+                    }
+                }
+            }
             if(valid&&enabled&&frontend_geometry_enabled()) {
+                submitted_exit_panel=ui_quad::exit_dialog_panel(in,bounds,int(v.width),int(v.height));
                 if(video_information_render::backdrop(in,bounds,int(v.width),int(v.height)))control_options_arrows=0;
                 control_options_arrows|=ui_quad::control_options_arrow(in,bounds,int(v.width),int(v.height));
             }else if(!frontend_geometry_enabled())control_options_arrows=0;
@@ -646,8 +720,11 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             const bool pause_confirmation_border=valid&&mapped&&combat_geometry_enabled()&&
                 !frontend_geometry_enabled()&&ui_quad::pause_confirmation_vertical(in,corrected,bounds,int(v.width),int(v.height));
             if(valid&&enabled&&combat_geometry_enabled()&&!frontend_geometry_enabled()) {
-                if(ui_quad::combat_pause_backdrop(in,bounds,int(v.width),int(v.height)))
+                submitted_cinematic_band=ui_quad::cinematic_band(in,bounds,int(v.width),int(v.height));
+                if(ui_quad::combat_pause_backdrop(in,bounds,int(v.width),int(v.height))) {
                     pause_confirmation_seen=false;
+                    submitted_pause_backdrop=true;
+                }
                 if(ui_quad::pause_confirmation_panel(in,bounds,int(v.width),int(v.height)))
                     pause_confirmation_seen=true;
             }else pause_confirmation_seen=false;
@@ -748,8 +825,23 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 log_line(line.str());first=false;++samples;
             }
         }
-    }catch(...) {chosen=vertices;submitted_loading_tip=false;submitted_loading_wait=false;submitted_loading_tile=0;}
+    }catch(...) {chosen=vertices;submitted_loading_tip=false;submitted_loading_wait=false;submitted_loading_tile=0;submitted_pause_backdrop=false;submitted_exit_panel=0;submitted_cinematic_band=0;submitted_guide_matte=0;submitted_guide_arrow=0;}
     const auto result=draw(d,primitive,count,chosen,stride);
+    if(SUCCEEDED(result)&&guide_device==d) {
+        guide_frame.mattes|=submitted_guide_matte;
+        guide_frame.arrows|=submitted_guide_arrow;
+    }
+    if(submitted_pause_backdrop&&SUCCEEDED(result))sdl_pause_frame_device=d;
+    if(submitted_cinematic_band&&SUCCEEDED(result)) {
+        if(sdl_cinematic_frame_device!=d)sdl_cinematic_frame_bands=0;
+        sdl_cinematic_frame_device=d;
+        sdl_cinematic_frame_bands|=submitted_cinematic_band;
+    }
+    if(submitted_exit_panel&&SUCCEEDED(result)) {
+        if(sdl_exit_frame_device!=d)sdl_exit_frame_panels=0;
+        sdl_exit_frame_device=d;
+        sdl_exit_frame_panels|=submitted_exit_panel;
+    }
     if((submitted_loading_tip||submitted_loading_wait||submitted_loading_tile)&&SUCCEEDED(result))
         loading_frame.submit(d,GetTickCount64(),submitted_loading_tip,submitted_loading_wait,submitted_loading_tile);
     return result;
@@ -757,6 +849,22 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
 
 // Keep title ownership tied to a successfully presented native frame.
 void observe_presented_menu_title(bool presented) noexcept {
+    // Identify native submenu ownership before hiding any legacy
+    // setup rows. Use a separate bounded, deduplicated trace.
+    if(presented&&video_locked_script&&compact_mouse_menu&&frontend_carousel.submenu()) {
+        try {
+            static std::array<std::string,32> seen{};
+            static unsigned used=0;
+            const std::string title=menu_title_evidence.title.data();
+            if(title.size()>=4&&used<seen.size()&&
+               std::find(seen.begin(),seen.begin()+used,title)==seen.begin()+used) {
+                seen[used++]=title;
+                log_line("controller_guide_title="+title+" family="+
+                    controller_guide::name(controller_guide::family(sdl3_runtime::selected_vendor()))+
+                    " native_ui_unchanged=1\n",false,false,true);
+            }
+        }catch(...){}
+    }
     menu_title_context.present(menu_title_evidence.title.data(),frontend_carousel.submenu(),
         presented&&video_lock_trial_enabled()&&video_locked_script);
     menu_title_evidence={};
@@ -774,11 +882,20 @@ bool loading_window_focused(HWND window) noexcept {
     return GetWindowThreadProcessId(window,&pid)==GetCurrentThreadId()&&pid==GetCurrentProcessId();
 }
 }
+// Movie-specific draws may precede the ordinary UI Present observer.
+void sdl3_runtime::observe_movie_draw(void* device) noexcept {
+    if(!device||!movie_active())return;
+    ensure_focus_observer(device,GetTickCount64());
+    observe(loading_window_focused(observed_focus_window),MenuContext::movie,sdl_report);
+}
 extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* source,
     const RECT* dest,HWND override_window,const RGNDATA* dirty) {
     if(!d)return E_POINTER;
     const HRESULT result=method<LoadingPresent>(d,15)(d,source,dest,override_window,dirty);
     observe_presented_menu_title(result==S_OK);
+    guide_previous_drawn=result==S_OK&&guide_device==d&&guide_frame.drawn;
+    guide_previous_device=guide_previous_drawn?d:nullptr;
+    guide_frame.reset();guide_device=nullptr;
     // Also cover native SetCursor calls between window messages.
     if(cursor_policy_window&&result==S_OK)hide_game_cursor(cursor_policy_window);
     if(!loading_trial_enabled())return result;
@@ -788,10 +905,34 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     const auto window=observed_focus_window;
     using loading_frame_evidence::Kind;
     const bool focused=loading_window_focused(window);
+    const bool sdl_frontend=result==S_OK&&(sdl_menu_frame.seen()||sdl_menu_frame.submenu());
+    const bool sdl_pause=result==S_OK&&sdl_pause_frame_device==d;
+    const bool sdl_exit=result==S_OK&&sdl_exit_frame_device==d&&sdl_exit_frame_panels==3&&
+        frontend_geometry_enabled();
+    const bool cinematic_bands=result==S_OK&&focused&&sdl_cinematic_frame_device==d&&sdl_cinematic_frame_bands==3;
+    sdl_cinematic_frame_device=nullptr;sdl_cinematic_frame_bands=0;
+    sdl_exit_frame_device=nullptr;sdl_exit_frame_panels=0;
+    sdl_menu_frame.reset();
+    sdl_pause_frame_device=nullptr;
     const bool valid=result==S_OK&&state.submitted_device==d&&
         now>=state.submitted&&now-state.submitted<=250&&
         (!override_window||override_window==window)&&focused;
     const auto kind=valid?state.evidence.kind():Kind::none;
+    // A verified gameplay script plan is necessary for Start outside
+    // menus. Suppress Start during recognized loading frames and
+    // their active hold. The native runtime additionally requires
+    // the non-arbitrated controller update for gameplay.
+    const bool sdl_gameplay=result==S_OK&&combat_geometry_enabled()&&
+        !frontend_geometry_enabled()&&kind==Kind::none&&!state.active;
+    const auto sdl_context=sdl3_runtime::movie_active()?sdl3_runtime::MenuContext::movie:
+        kind!=Kind::none?sdl3_runtime::MenuContext::loading:
+        sdl_exit?sdl3_runtime::MenuContext::exit_dialog:
+        sdl_frontend?sdl3_runtime::MenuContext::frontend:
+        sdl_pause?sdl3_runtime::MenuContext::pause:
+        sdl_gameplay?sdl3_runtime::MenuContext::gameplay:sdl3_runtime::MenuContext::none;
+    sdl3_runtime::observe(focused&&result==S_OK,sdl_context,sdl_report,
+        cinematic_bands&&kind==Kind::none&&!sdl_frontend&&!sdl_pause&&!sdl_exit&&
+        sdl_context!=sdl3_runtime::MenuContext::movie);
     try{snapshot.poll(focused,now);}catch(...){}
     if(focused)transition_trace.present(now,result==S_OK,kind==Kind::tip);
     state.evidence.reset();state.submitted_device=nullptr;
@@ -829,10 +970,14 @@ extern "C" void __cdecl SpiderMan2k2FixLoadingFinal(void* owner) {
             try{snapshot.poll(focused,now);}catch(...){}
             if(!focused){reason="focus_lost";break;}
             if(method<LoadingCooperative>(state.device,3)(state.device)!=S_OK){reason="device_unavailable";break;}
-            const bool confirm=(GetAsyncKeyState(VK_RETURN)&0x8000)||(GetAsyncKeyState(VK_SPACE)&0x8000);
+            // No Present calls occur during the bounded final hold.
+            // Poll the selected gamepad here, without pumping messages.
+            sdl3_runtime::observe(true,sdl3_runtime::MenuContext::loading,sdl_report);
+            const bool pad_confirm=sdl3_runtime::loading_confirm_down();
+            const bool confirm=(GetAsyncKeyState(VK_RETURN)&0x8000)||(GetAsyncKeyState(VK_SPACE)&0x8000)||pad_confirm;
             const auto decision=state.session.sample(now,true,true,true,confirm);
             if(decision==loading_tip_timing::Decision::continue_automatic){reason="minimum_reached";break;}
-            if(decision==loading_tip_timing::Decision::continue_confirmed){reason="confirmed";break;}
+            if(decision==loading_tip_timing::Decision::continue_confirmed){reason=pad_confirm?"confirmed_gamepad":"confirmed";break;}
             if(now<started||now-started>=minimum)break;
             // Do not swallow WM_CLOSE/WM_QUIT or dispatch callbacks
             // reentrantly while the game is still in its native loader.

@@ -26,7 +26,7 @@ if(WIN32)
   target_compile_features(wise_levels_test PRIVATE cxx_std_17)
   target_include_directories(wise_levels_test PRIVATE src "${zlib_SOURCE_DIR}" "${zlib_BINARY_DIR}")
   target_link_libraries(wise_levels_test PRIVATE zlibstatic)
-  add_library(fix SHARED src/runtime.cpp src/movie_scale_runtime.cpp src/ui_quad_runtime.cpp src/runtime.def)
+  add_library(fix SHARED src/runtime.cpp src/movie_scale_runtime.cpp src/ui_quad_runtime.cpp src/sdl3_runtime.cpp src/runtime.def)
   target_compile_features(fix PRIVATE cxx_std_17)
   target_link_libraries(fix PRIVATE user32 bcrypt comctl32)
   set_target_properties(fix PROPERTIES PREFIX "" OUTPUT_NAME "fix")
@@ -44,7 +44,16 @@ if(WIN32)
       "$<TARGET_FILE:fix>" "${payload_dir}/runtime_payload.cpp"
     DEPENDS fix "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_runtime.py"
     VERBATIM)
-  target_sources(SpiderMan2k2Fix PRIVATE "${payload_dir}/runtime_payload.cpp" src/d3d8_probe.cpp src/audio_focus_probe.cpp)
+  set(sdl3_dir "${CMAKE_CURRENT_BINARY_DIR}/sdl3")
+  add_custom_command(
+    OUTPUT "${payload_dir}/sdl3_payload.cpp"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${payload_dir}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/package_sdl3_x86.py" "${sdl3_dir}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_sdl3.py"
+      "${sdl3_dir}" "${payload_dir}/sdl3_payload.cpp"
+    DEPENDS tools/package_sdl3_x86.py tools/embed_sdl3.py third_party/SDL3-LICENSE.txt
+    VERBATIM)
+  target_sources(SpiderMan2k2Fix PRIVATE "${payload_dir}/runtime_payload.cpp" "${payload_dir}/sdl3_payload.cpp" src/d3d8_probe.cpp src/audio_focus_probe.cpp src/sdl3_probe.cpp)
   target_include_directories(SpiderMan2k2Fix PRIVATE src)
   target_link_libraries(SpiderMan2k2Fix PRIVATE bcrypt user32 gdi32)
 endif()
@@ -70,6 +79,7 @@ if(WIN32)
   target_include_directories(runtime_link_test PRIVATE src)
   target_link_libraries(runtime_link_test PRIVATE fix)
   add_test(NAME runtime_link COMMAND runtime_link_test)
+  add_test(NAME sdl3_embedded_smoke COMMAND SpiderMan2k2Fix --probe-sdl3-smoke)
 endif()
 add_executable(graphics_settings_test tests/graphics_settings_test.cpp)
 target_compile_features(graphics_settings_test PRIVATE cxx_std_17)
@@ -176,3 +186,33 @@ add_executable(video_information_render_test tests/video_information_render_test
 target_compile_features(video_information_render_test PRIVATE cxx_std_17)
 target_include_directories(video_information_render_test PRIVATE src)
 add_test(NAME video_information_render COMMAND video_information_render_test)
+
+add_executable(sdl3_ownership_test tests/sdl3_ownership_test.cpp)
+target_compile_features(sdl3_ownership_test PRIVATE cxx_std_17)
+target_include_directories(sdl3_ownership_test PRIVATE src)
+add_test(NAME sdl3_ownership COMMAND sdl3_ownership_test)
+
+add_executable(sdl3_normalized_test tests/sdl3_normalized_test.cpp)
+target_compile_features(sdl3_normalized_test PRIVATE cxx_std_17)
+target_include_directories(sdl3_normalized_test PRIVATE src)
+add_test(NAME sdl3_normalized COMMAND sdl3_normalized_test)
+
+add_executable(sdl3_menu_events_test tests/sdl3_menu_events_test.cpp)
+target_compile_features(sdl3_menu_events_test PRIVATE cxx_std_17)
+target_include_directories(sdl3_menu_events_test PRIVATE src)
+add_test(NAME sdl3_menu_events COMMAND sdl3_menu_events_test)
+
+add_executable(sdl3_gameplay_axes_test tests/sdl3_gameplay_axes_test.cpp)
+target_compile_features(sdl3_gameplay_axes_test PRIVATE cxx_std_17)
+target_include_directories(sdl3_gameplay_axes_test PRIVATE src)
+add_test(NAME sdl3_gameplay_axes COMMAND sdl3_gameplay_axes_test)
+
+add_executable(sdl3_gameplay_buttons_test tests/sdl3_gameplay_buttons_test.cpp)
+target_compile_features(sdl3_gameplay_buttons_test PRIVATE cxx_std_17)
+target_include_directories(sdl3_gameplay_buttons_test PRIVATE src)
+add_test(NAME sdl3_gameplay_buttons COMMAND sdl3_gameplay_buttons_test)
+
+add_executable(controller_guide_test tests/controller_guide_test.cpp)
+target_compile_features(controller_guide_test PRIVATE cxx_std_17)
+target_include_directories(controller_guide_test PRIVATE src)
+add_test(NAME controller_guide COMMAND controller_guide_test)

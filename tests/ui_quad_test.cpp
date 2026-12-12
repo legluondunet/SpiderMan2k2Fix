@@ -699,5 +699,24 @@ int main() {
     }
     for(auto& v:compact_first)v.y+=108.f;
     if(!bounds(compact_first,bb)||enlarge_compact_vibration(compact_first,out,bb,1920,1080,true))return 174;
+    // Exit modal evidence is independent of aspect correction.
+    auto exit_upper=make_build99_quad(-288,-54,2208,594,.0003325f,332500.f,.5f,.5f,.5f,.5f);
+    auto exit_lower=make_build99_quad(-288,594,2208,1242,.0003325f,332500.f,.5f,.5f,.5f,.5f);
+    for(auto* q:{&exit_upper,&exit_lower})for(auto& v:*q)v.diffuse=0xff000000u;
+    if(!bounds(exit_upper,bb)||exit_dialog_panel(exit_upper,bb,1920,1080)!=1)return 175;
+    if(!bounds(exit_lower,bb)||exit_dialog_panel(exit_lower,bb,1920,1080)!=2)return 176;
+    exit_lower[0].diffuse=0xffffffffu;
+    if(exit_dialog_panel(exit_lower,bb,1920,1080))return 177;
+    exit_lower[0].diffuse=0xff000000u;
+    for(auto& v:exit_lower)v.z=.000665833f;
+    if(exit_dialog_panel(exit_lower,bb,1920,1080))return 178;
+    auto movie_top=make_build99_quad(0,0,1920,225,.000165833f,165833.f,.5f,.5f,.5f,.5f);
+    auto movie_bottom=make_build99_quad(0,855,1920,1080,.000165833f,165833.f,.5f,.5f,.5f,.5f);
+    auto movie_full=make_build99_quad(0,0,1920,1080,.000165833f,165833.f,.5f,.5f,.5f,.5f);
+    if(!bounds(movie_top,bb)||cinematic_band(movie_top,bb,1920,1080)!=1)return 179;
+    if(!bounds(movie_bottom,bb)||cinematic_band(movie_bottom,bb,1920,1080)!=2)return 180;
+    if(!bounds(movie_full,bb)||cinematic_band(movie_full,bb,1920,1080)!=0)return 181;
+    for(auto& v:movie_top)v.z=.0003325f;
+    if(!bounds(movie_top,bb)||cinematic_band(movie_top,bb,1920,1080)!=0)return 182;
     return 0;
 }

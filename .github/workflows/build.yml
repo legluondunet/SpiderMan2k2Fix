@@ -7,6 +7,9 @@ on:
       - 'src/**'
       - 'tests/**'
       - 'tools/embed_runtime.py'
+      - 'tools/package_sdl3_x86.py'
+      - 'tools/embed_sdl3.py'
+      - 'third_party/SDL3-LICENSE.txt'
       - 'CMakeLists.txt'
       - '.github/workflows/build.yml'
   workflow_dispatch:

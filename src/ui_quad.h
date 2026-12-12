@@ -739,6 +739,27 @@ inline bool pause_confirmation_lower_atlas(const Quad& in,const Bounds& b,int w,
 // its two thin horizontal outlines by 5% of height, preserving their
 // animated offset, native thickness, length and tint. The vertical
 // outlines, panels and all unrelated menu lines are left untouched.
+// Exact black matte halves of the native Exit dialog. Unlike the
+// carousel predicate these stay present when the modal owns the UI.
+inline unsigned exit_dialog_panel(const Quad& q,const Bounds& b,int w,int h) {
+    if(w<640||h<480||!combat_depth(q,.0003325f,332500.f))return 0;
+    for(const auto& v:q)
+        if(v.diffuse!=0xff000000u||v.u!=.5f||v.v!=.5f)return 0;
+    if(std::fabs(b.l+.15f*w)>3.f||std::fabs(b.r-1.15f*w)>3.f)return 0;
+    if(std::fabs(b.t+.05f*h)<3.f&&std::fabs(b.b-.55f*h)<3.f)return 1;
+    if(std::fabs(b.t-.55f*h)<3.f&&std::fabs(b.b-1.15f*h)<3.f)return 2;
+    return 0;
+}
+// Observed pair of full-width cinematic mattes in the US 1.3 trace.
+ // Diagnostic geometry only: does not prove a skippable script.
+inline unsigned cinematic_band(const Quad& q,const Bounds& b,int w,int h) {
+    if(w<640||h<480||!combat_depth(q,.000165833f,165833.f))return 0;
+    if(std::fabs(b.l)>3.f||std::fabs(b.r-w)>3.f)return 0;
+    constexpr float fraction=225.f/1080.f;
+    if(std::fabs(b.t)<3.f&&std::fabs(b.b-h*fraction)<3.f)return 1;
+    if(std::fabs(b.t-h*(1.f-fraction))<3.f&&std::fabs(b.b-h)<3.f)return 2;
+    return 0;
+}
 inline bool center_exit_seam(const Quad& in,Quad& out,const Bounds& b,int w,int h) {
     if(!combat_layout_size(w,h)||!combat_depth(in,.000329175f,329175.f))return false;
     if(std::fabs(b.l+.15f*w)>3.f||std::fabs(b.r-1.15f*w)>3.f||

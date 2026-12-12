@@ -28,6 +28,7 @@
 #include <endpointvolume.h>
 #include <mmsystem.h>
 #include "runtime_payload.h"
+#include "sdl3_probe.h"
 #include "graphics_settings.h"
 #include "video_information.h"
 #include "graphics_plan.h"
@@ -44,6 +45,7 @@
 #include "pause_typography_patch.h"
 #include "loading_screen_patch.h"
 #include "mouse_input_patch.h"
+#include "native_gamepad_mapping_patch.h"
 #include "loading_settings.h"
 #include "fov_test.h"
 #include "menu_resources.h"
@@ -1350,6 +1352,56 @@ static void deploy_runtime(const fs::path& game,bool separate_update_log=true) {
         std::cout<<"runtime_dll=installed_or_updated\nruntime_abi=1\nruntime_sha256="<<expected<<"\n";
     }else update();
 }
+// The first SDL3 trial runs entirely in the launcher. Stage and verify
+// the bundled DLL + license beside each other, then delete on exit.
+// Publish only managed SDL3 files, with exact embedded bytes and
+// read-back verification. No system DLL lookup or user downloads.
+static void deploy_sdl3(const fs::path& game) {
+    safe_directory(game);
+    auto publish=[&](const wchar_t* name,const unsigned char* data,std::size_t size) {
+        require(size>0&&size<16*1024*1024,"Invalid bundled SDL3 payload");
+        Sha256 sha;sha.add(const_cast<unsigned char*>(data),static_cast<unsigned>(size));
+        const auto digest=sha.finish();
+        const auto target=game/name;
+        if(occupied(target)) {
+            require(regular_file(target),"Unsafe managed SDL3 path");
+            if(fs::file_size(target)==size&&file_sha(target)==digest)return;
+        }
+        Stage stage(game);
+        const auto staged=stage.path()/name;
+        std::ofstream out(staged,std::ios::binary|std::ios::trunc);
+        require(bool(out),"Cannot stage bundled SDL3");
+        out.write(reinterpret_cast<const char*>(data),static_cast<std::streamsize>(size));
+        out.close();
+        require(bool(out)&&regular_file(staged)&&fs::file_size(staged)==size&&file_sha(staged)==digest,
+                "SDL3 staged payload verification failed");
+        require(MoveFileExW(staged.c_str(),target.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0,
+                "Cannot publish bundled SDL3");
+        require(regular_file(target)&&file_sha(target)==digest,"Published SDL3 failed verification");
+    };
+    publish(L"SDL3-LICENSE.txt",sdl3_license_payload,sdl3_license_payload_size);
+    publish(L"SDL3.dll",sdl3_payload,sdl3_payload_size);
+    std::cout<<"sdl3_runtime_payload=verified version=3.4.18 architecture=x86\n";
+}
+static int probe_sdl3(bool smoke) {
+    const auto root=executable_dir();
+    safe_directory(root);
+    Stage stage(root);
+    auto write_payload=[&](const wchar_t* name,const unsigned char* data,std::size_t size) {
+        require(size>0&&size<16*1024*1024,"Invalid bundled SDL3 payload");
+        const auto target=stage.path()/name;
+        std::ofstream out(target,std::ios::binary|std::ios::trunc);
+        require(bool(out),"Cannot stage SDL3 payload");
+        out.write(reinterpret_cast<const char*>(data),static_cast<std::streamsize>(size));
+        out.close();
+        Sha256 sha;sha.add(const_cast<unsigned char*>(data),static_cast<unsigned>(size));
+        require(bool(out)&&regular_file(target)&&fs::file_size(target)==size&&file_sha(target)==sha.finish(),
+                "SDL3 payload read-back failed");
+    };
+    write_payload(L"SDL3.dll",sdl3_payload,sdl3_payload_size);
+    write_payload(L"SDL3-LICENSE.txt",sdl3_license_payload,sdl3_license_payload_size);
+    return run_sdl3_probe(stage.path()/L"SDL3.dll",smoke);
+}
 static int runtime_check() {
     auto root=executable_dir();
     if(verify_installation(root,false,true)!=0)return 1;
@@ -2181,7 +2233,7 @@ public:
     MovieTestImage()=default;
     MovieTestImage(const MovieTestImage&)=delete;
     MovieTestImage& operator=(const MovieTestImage&)=delete;
-    void prepare(const fs::path& original,std::optional<hd_test::Size> hd={},bool audio=false,bool correct_movie=true,bool local_media=false,bool ui_test=false,bool fov_trial=false,bool original_ui=false,bool typography_trial=false,bool loading_trial=false,bool mouse_trial=false) {
+    void prepare(const fs::path& original,std::optional<hd_test::Size> hd={},bool audio=false,bool correct_movie=true,bool local_media=false,bool ui_test=false,bool fov_trial=false,bool original_ui=false,bool typography_trial=false,bool loading_trial=false,bool mouse_trial=false,bool gamepad_mapping_trial=false) {
         auto image=read_exact(original,static_cast<unsigned>(movie_fix::image_size));
         require(bytes_sha(image)==patch13::exe_sha,"Movie test requires exact official US 1.3");
         if(correct_movie) {
@@ -2236,6 +2288,11 @@ public:
             require(loading_trial&&typography_trial,"Mouse input trial requires combined menu trial");
             mouse_input_patch::apply(image);
             std::cout<<"mouse_input_trial=applied directinput_state=neutral absolute_axis=native_state cursor_visibility=game_client_only_requested\n";
+        }
+        if(gamepad_mapping_trial) {
+            require(mouse_trial,"Native gamepad mapping isolation requires mouse-free trial");
+            native_gamepad_mapping_patch::apply(image);
+            std::cout<<"native_gamepad_mapping_trial=applied scope=joystick_logical_object_lookup native_poll=unchanged keyboard=unchanged\n";
         }
         digest_=bytes_sha(image);
         auto target=original.parent_path()/(typography_trial?L"SpiderMan.hd-typography-test.exe":fov_trial?L"SpiderMan.hd-fov-test.exe":ui_test?L"SpiderMan.hd-ui-test.exe":audio_&&hd_?L"SpiderMan.hd-audio-test.exe":audio_?L"SpiderMan.audio-test.exe":hd_?L"SpiderMan.hd-test.exe":correct_movie?L"SpiderMan.movie-test.exe":L"SpiderMan.local-runtime.exe");
@@ -2348,8 +2405,11 @@ static void configure_hd_quality(const fs::path& game) {
 }
 
 static int native_launch(NativeMode mode=NativeMode::borderless,
-                         movie_fix::Policy policy=movie_fix::Policy::automatic,bool hd=false,bool trace_audio=false,bool audio_fix=false,bool local_media=true,bool ui_test=false,bool fov_trial=false,bool original_ui=false,bool typography_trial=false,bool force_classic=false,bool trace_loading=false,bool loading_trial=false,bool video_lock_trial=false) {
+                         movie_fix::Policy policy=movie_fix::Policy::automatic,bool hd=false,bool trace_audio=false,bool audio_fix=false,bool local_media=true,bool ui_test=false,bool fov_trial=false,bool original_ui=false,bool typography_trial=false,bool force_classic=false,bool trace_loading=false,bool loading_trial=false,bool video_lock_trial=false,bool sdl3_trial=false,bool gamepad_mapping_trial=false,bool sdl3_menu_trial=false) {
     const auto root=executable_dir(), game=root/L"game";
+    require(!sdl3_trial||video_lock_trial,"SDL3 read-only trial requires combined menu trial");
+    require(!gamepad_mapping_trial||sdl3_trial,"Native gamepad mapping isolation requires SDL3 observation");
+    require(!sdl3_menu_trial||gamepad_mapping_trial,"SDL3 frontend events require native isolation");
     require(!video_lock_trial||loading_trial,"Video menu lock trial requires the combined loading test");
     require(!trace_loading||typography_trial,"Loading diagnostic requires the verified typography trial");
     require(!loading_trial||(typography_trial&&!trace_loading),"Loading trial requires the verified typography mode without debugger");
@@ -2392,6 +2452,7 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
                 "FOV trial requires auto aspect and HD widescreen above 4:3 through 16:9");
     }
     if(!fresh)deploy_runtime(game);
+    if(sdl3_trial)deploy_sdl3(game);
     auto exe=game/L"SpiderMan.exe";
     require(regular_file(exe) && file_sha(exe)==patch13::exe_sha,"US 1.3 game executable changed; launch refused");
     MovieTestImage movie_test;
@@ -2400,7 +2461,7 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
     if(hd)std::cout<<"movie_fix_required_by_hd=1\n";
     std::cout<<"local_media_fix_requested="<<local_media<<"\n";
     if(corrected||audio_fix||local_media) {
-        movie_test.prepare(exe,target,audio_fix,corrected,local_media,ui_test,fov_trial,original_ui,typography_trial,loading_trial,video_lock_trial);exe=movie_test.path();
+        movie_test.prepare(exe,target,audio_fix,corrected,local_media,ui_test,fov_trial,original_ui,typography_trial,loading_trial,video_lock_trial,gamepad_mapping_trial);exe=movie_test.path();
     }
     if(hd)configure_hd_quality(game);
     STARTUPINFOW startup{};startup.cb=sizeof(startup);
@@ -2429,7 +2490,7 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
     BOOL created=FALSE;
     DWORD create_error=0;
     {
-        std::optional<ChildTraceEnvironment> env,aspect_env,ui_env,typography_env,loading_env,tip_duration_env,wait_duration_env,video_lock_env;
+        std::optional<ChildTraceEnvironment> env,aspect_env,ui_env,typography_env,loading_env,tip_duration_env,wait_duration_env,video_lock_env,sdl3_env,sdl3_menu_env;
         if(hd) {
             env.emplace(L"SPIDERMAN2K2FIX_MOVIE_TRACE",trace_file.c_str());
             const bool automatic=settings.aspect==graphics::Aspect::automatic;
@@ -2439,6 +2500,11 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
             typography_env.emplace(L"SPIDERMAN2K2FIX_TYPOGRAPHY",typography_trial?L"trial":L"off");
             loading_env.emplace(L"SPIDERMAN2K2FIX_LOADING_TRIAL",loading_trial?L"on":L"off");
             video_lock_env.emplace(L"SPIDERMAN2K2FIX_VIDEO_LOCK_TRIAL",video_lock_trial?L"on":L"off");
+            sdl3_env.emplace(L"SPIDERMAN2K2FIX_SDL3_TRIAL",sdl3_trial?L"on":L"off");
+            sdl3_menu_env.emplace(L"SPIDERMAN2K2FIX_SDL3_MENU_TRIAL",sdl3_menu_trial?L"on":L"off");
+            if(sdl3_trial)std::cout<<(sdl3_menu_trial?
+                "sdl3_runtime_trial=frontend_events native_mapping=isolated\n":
+                "sdl3_runtime_trial=read_only engine_input_writes=0\n");
             if(video_lock_trial)std::cout<<"video_menu_lock_trial=1 visual_redesign=0\n";
             if(loading_trial) {
                 tip_duration_env.emplace(L"SPIDERMAN2K2FIX_LOADING_TIPS_MS",std::to_wstring(loading.tips_ms).c_str());
@@ -2945,7 +3011,7 @@ static bool runtime_log_enabled() {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--audit-cd2-resources [image]\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--launch-classic\n--launch-ui-test [--original-ui]\n--launch-fov-test [--original-ui]\n--launch-typography-test\n--diagnose-loading\n--launch-loading-test\n--launch-video-lock-test\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--inspect-menu-resources [package]\n--inspect-script-index\n--probe-controller-hotplug\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--audit-cd2-resources [image]\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--launch-classic\n--launch-ui-test [--original-ui]\n--launch-fov-test [--original-ui]\n--launch-typography-test\n--diagnose-loading\n--launch-loading-test\n--launch-video-lock-test\n--launch-sdl3-test\n--launch-sdl3-isolation-test\n--launch-sdl3-menu-test\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--inspect-menu-resources [package]\n--inspect-script-index\n--probe-controller-hotplug\n--probe-sdl3\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
@@ -2960,6 +3026,8 @@ static int run(const std::vector<fs::path>& args) {
             return inspect_menu_resources({data/L"COMMON.pkg",data/L"bonus"/L"MENU.pkg"});
         });
         else if(args.size()==2 && args[1]=="--inspect-audio-calls") return logged_action("inspect-audio-calls",[]{return inspect_audio_calls();});
+        else if(args.size()==2 && (args[1]=="--probe-sdl3"||args[1]=="--probe-sdl3-smoke"))
+            return logged_action("probe-sdl3",[&]{return probe_sdl3(args[1]=="--probe-sdl3-smoke");});
         else if(args.size()==2 && args[1]=="--probe-controller-hotplug") return logged_action("probe-controller-hotplug",[]{return probe_controller_hotplug();});
         else if(args.size()==2 && args[1]=="--probe-audio-focus") return logged_action("probe-audio-focus",[]{return run_audio_focus_probe();});
         else if(args.size()==2 && args[1]=="--probe-movie-scale") return logged_action("probe-movie-scale",[]{return run_d3d8_movie_scale_probe();});
@@ -2972,6 +3040,9 @@ static int run(const std::vector<fs::path>& args) {
         else if(args.size()==2 && args[1]=="--launch-windowed") return logged_action("launch-windowed",[]{return native_launch(NativeMode::windowed);},false,runtime_log_enabled());
         else if(args.size()==2 && args[1]=="--launch-movie-fix") return logged_action("launch-movie-fix",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::forced);});
         else if(args.size()==2&&args[1]=="--launch-loading-test") return logged_action("launch-loading-test",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,false,true,false,false,true);});
+        else if(args.size()==2&&args[1]=="--launch-sdl3-menu-test") return logged_action("launch-sdl3-menu-test",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,false,true,false,false,true,true,true,true,true);});
+        else if(args.size()==2&&args[1]=="--launch-sdl3-isolation-test") return logged_action("launch-sdl3-isolation-test",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,false,true,false,false,true,true,true,true);});
+        else if(args.size()==2&&args[1]=="--launch-sdl3-test") return logged_action("launch-sdl3-test",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,false,true,false,false,true,true,true);});
         else if(args.size()==2&&args[1]=="--launch-video-lock-test") return logged_action("launch-video-lock-test",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,false,true,false,false,true,true);});
         else if(args.size()==2&&args[1]=="--diagnose-loading") return logged_action("diagnose-loading",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,false,true,false,true);});
         else if(args.size()==2&&args[1]=="--launch-typography-test") return logged_action("launch-typography-test",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,false,true);});

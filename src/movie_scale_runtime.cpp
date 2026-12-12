@@ -5,6 +5,7 @@
 #include <windows.h>
 #include "movie_quad.h"
 #include "movie_scene.h"
+#include "sdl3_runtime.h"
 #include <algorithm>
 #include <cstring>
 #include <cwchar>
@@ -196,7 +197,8 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawMovie(void* d,void* src,void* dst,
     if(b.width!=640||b.height!=480) {
         try {
             const auto ownership=draw_scaled(d,src,dst,s,b,w,h,y);
-            note(ownership==movie_scene::Ownership::owned?"scaled_owned_scene":"scaled_existing_scene",S_OK,s,b,w,h,y);return S_OK;
+            note(ownership==movie_scene::Ownership::owned?"scaled_owned_scene":"scaled_existing_scene",S_OK,s,b,w,h,y);
+            sdl3_runtime::observe_movie_draw(d);return S_OK;
         }catch(const Failure& e){note(e.operation,e.result,s,b,w,h,y);}
         catch(...){note("scale_exception",E_FAIL,s,b,w,h,y);}
     }
@@ -205,5 +207,6 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawMovie(void* d,void* src,void* dst,
     const auto result=method<Copy>(d,28)(d,src,&r,1,dst,nullptr);
     // Do not alternate failure/success lines for every fallback frame.
     if(b.width==640&&b.height==480)note("bounded_original",result,s,b,w,h,y);
+    if(SUCCEEDED(result))sdl3_runtime::observe_movie_draw(d);
     return result;
 }
