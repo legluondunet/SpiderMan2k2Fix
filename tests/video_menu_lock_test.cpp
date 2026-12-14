@@ -144,6 +144,10 @@ int main() {
     video_menu_lock::copy_edits(native_menu.data(),false);
     for(const auto& op:frontend_typography::dialog_operands)
         std::copy(op.original.begin(),op.original.end(),native_menu.begin()+op.offset);
+    // The full-image hash also guards the remaining skipped call bytes.
+    // Seed all seven audited source show sites in the synthetic fixture.
+    for(const auto& e:controller_selector::edits)
+        std::copy_n(e.original.begin(),e.length,native_menu.begin()+e.offset);
     const auto native_hash=[&](const unsigned char* p,std::size_t n)->std::string {
         return n==native_menu.size()&&std::equal(native_menu.begin(),native_menu.end(),p)?
             std::string(frontend_typography::script_sha):"mismatch";
@@ -157,12 +161,24 @@ int main() {
     reveal_timing::copy_literals(expected_menu.data(),true);
     mouse_menu::copy_edits(expected_menu.data(),true);
     controller_reference::copy_edit(expected_menu.data(),true);
+    controller_selector::copy_edits(expected_menu.data(),true);
     if(replacement!=expected_menu)return 39;
+    constexpr std::array<std::size_t,7> destinations{
+        87858+232,101386+616,101386+652,101386+908,
+        101386+1164,101386+1420,101386+1676};
+    for(std::size_t i=0;i<destinations.size();++i) {
+        const auto& e=controller_selector::edits[i];
+        if(e.trial[0]!=5||e.trial[1]!=3||
+           e.offset+4+e.trial[2]+256u*e.trial[3]!=destinations[i])return 45;
+        auto corrupt=expected_menu;corrupt[e.offset+4]^=1;
+        if(gm::prepare(corrupt,baseline,replacement,native_hash))return 46;
+    }
     if(!gm::prepare(expected_menu,baseline,replacement,native_hash)||
        baseline!=native_menu||replacement!=expected_menu)return 40;
     for(const auto at:{video_menu_lock::edits[0].offset,reveal_timing::offsets[0]+2,
             mouse_menu::edits[0].offset,controller_reference::offset,
-            control_font::edits[0].offset+2,frontend_typography::dialog_operands[0].offset+2,std::size_t(0)}) {
+            control_font::edits[0].offset+2,frontend_typography::dialog_operands[0].offset+2,
+            controller_selector::edits[0].offset,std::size_t(0)}) {
         auto wrong=expected_menu;wrong[at]^=1;
         if(gm::prepare(wrong,baseline,replacement,native_hash)||
            baseline!=native_menu||replacement!=expected_menu)return 41;
