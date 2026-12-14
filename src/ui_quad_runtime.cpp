@@ -53,6 +53,7 @@ bool combat_geometry_enabled() noexcept;
 bool frontend_geometry_enabled() noexcept;
 bool typography_enabled() noexcept;
 bool geometry_plan_enabled() noexcept;
+bool global_font_menu_enabled() noexcept;
 bool combat_contrast_enabled() noexcept;
 thread_local bool combat_panel_seen=false;
 thread_local bool pause_confirmation_seen=false;
@@ -1175,6 +1176,9 @@ bool geometry_plan_enabled() noexcept {
     }();
     return typography_enabled()||global;
 }
+bool global_font_menu_enabled() noexcept {
+    return geometry_plan_enabled()&&!typography_enabled()&&video_lock_trial_enabled()&&loading_trial_enabled();
+}
 bool frontend_geometry_enabled() noexcept {
     return geometry_plan_enabled()&&frontend_plan.armed;
 }
@@ -1254,6 +1258,45 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                     if(m.count==1)line<<"@"<<m.offset;
                 }
                 const auto digest=script_sha(copy.data(),copy.size());
+                // Separate transactional path for the native-font mode.
+                // No legacy dialog/Control Options font operands or VM
+                // substitutions may be published in this experiment.
+                if(global_font_menu_enabled()&&size==frontend_typography::script_size) {
+                    std::vector<unsigned char> baseline,candidate;
+                    const bool recognized=video_menu_lock::global_font_menu::prepare(copy,baseline,candidate,script_sha);
+                    const bool armed=recognized&&frontend_plan.prepare(baseline.data(),baseline.size(),
+                        reinterpret_cast<std::uintptr_t>(result),frontend_typography::script_sha,script_sha);
+                    const auto address=reinterpret_cast<std::uintptr_t>(result);
+                    const auto region_base=reinterpret_cast<std::uintptr_t>(region.BaseAddress);
+                    const bool writable=region_ok&&region.State==MEM_COMMIT&&
+                        (region.Protect==PAGE_READWRITE||region.Protect==PAGE_WRITECOPY)&&
+                        address>=region_base&&address-region_base<=region.RegionSize&&
+                        size<=region.RegionSize-(address-region_base);
+                    const char* status="guard_rejected";
+                    if(armed) {
+                        auto* live=static_cast<unsigned char*>(result);
+                        if(!writable)status="buffer_not_writable";
+                        else if(std::memcmp(live,copy.data(),size)!=0)status="live_image_changed";
+                        else {
+                            if(copy==candidate)status="already_applied";
+                            else {
+                                video_menu_lock::global_font_menu::copy_edits(live,true);
+                                status="applied";dialog_modified=true;
+                            }
+                            video_locked_script=address;
+                            compact_mouse_menu=true;
+                            guide_native_rows_hidden=true;
+                        }
+                    }
+                    line<<" sha256="<<digest<<" global_font_menu="<<status
+                        <<" frontend_plan="<<(armed?"armed":"not_armed")
+                        <<" legacy_font_operands=unchanged frontend_literals=0"
+                        <<" video_menu_lock="<<status<<" mouse_menu_trial="<<status
+                        <<" controller_reference="<<status<<" video_reveal_timing="<<status
+                        <<" modified="<<dialog_modified<<"\n";
+                    log_line(line.str(),false,false,true);
+                    return result;
+                }
                 auto resource_digest=digest;
                 auto plan_digest=digest;
                 const bool dialog_trial=typography_enabled()&&ui_enabled();
@@ -1449,7 +1492,7 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
 extern "C" std::uint32_t __cdecl SpiderMan2k2FixPauseLiteral(const void* instruction,std::uint32_t bits) noexcept {
     // The native handler still pushes one float and advances its own stack.
     // Only its scalar input is substituted, never the source script buffer.
-    if(!typography_enabled()||(!typography_plan.armed&&!frontend_plan.armed))return bits;
+    if(!geometry_plan_enabled()||(!typography_plan.armed&&!frontend_plan.armed))return bits;
     const auto read=[](std::uintptr_t address,unsigned char* output,std::size_t size) noexcept {
         SIZE_T got=0;
         return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(address),output,size,&got)&&got==size;
@@ -1472,6 +1515,7 @@ extern "C" std::uint32_t __cdecl SpiderMan2k2FixPauseLiteral(const void* instruc
                 video_page_owner=false;video_page_frame.reset();
             }
         }
+        if(!typography_enabled())return bits;
         using frontend_typography::Status;
         const auto decision=frontend_plan.choose(reinterpret_cast<std::uintptr_t>(instruction),bits,read);
         if(decision.status!=Status::unrelated&&!frontend_logged[decision.target]) {
@@ -1491,6 +1535,7 @@ extern "C" std::uint32_t __cdecl SpiderMan2k2FixPauseLiteral(const void* instruc
         }
         return decision.bits;
     }
+    if(!typography_enabled())return bits;
     const auto decision=typography_plan.choose(reinterpret_cast<std::uintptr_t>(instruction),bits,read);
     if(decision.status!=pause_typography::Status::unrelated&&!typography_logged[decision.rule]) {
         typography_logged[decision.rule]=true;
