@@ -6,6 +6,7 @@
 #define near
 #endif
 #include "ui_quad.h"
+#include "combo_prompts.h"
 #include <limits>
 #include <cmath>
 #include <cstring>
@@ -813,6 +814,47 @@ int main() {
             for(auto& v:sample){v.y+=.25f*h;v.z=.000331667f;v.rhw=331667.f;}
             if(!bounds(sample,bb)||native_font_loading_candidate(sample,bb,w,h))return 203;
         }
+    }
+    // Native global-font combo symbols: exact measured source cells,
+    // preserved quad geometry, tint, and rejection of other UI cells.
+    using combo_prompts::Action;
+    constexpr std::array<float,5> combo_u{.15234375f,.224609375f,.296875f,.369140625f,.44140625f};
+    for(auto dim:std::array<std::array<int,2>,3>{{{{1280,720}},{{1920,1080}},{{1920,1200}}}}) {
+        const int w=dim[0],h=dim[1];
+        for(unsigned i=0;i<combo_u.size();++i) {
+            for(unsigned tint:{0xff4c4c4cu,0xffafafafu}) {
+                const float l=.5f*w,t=(.17f+.045f*9)*h;
+                auto q=make_build99_quad(l,t,l+34.031f*w/1920.f,t+27.844f*h/1080.f,
+                    .000248333f,248333.f,combo_u[i],.03125f,
+                    combo_u[i]+(i==4?.068359375f:.0625f),.578125f);
+                for(auto& v:q)v.diffuse=tint;
+                if(!bounds(q,bb)||combo_prompts::recognize(q,bb,w,h)!=static_cast<Action>(i+1))return 204;
+                if(!map(q,out,w,h))return 205;
+                const auto before=out;
+                if(!combo_prompts::remap(out,static_cast<Action>(i+1)))return 206;
+                for(unsigned j=0;j<4;++j)
+                    if(std::memcmp(&before[j],&out[j],20)!=0||
+                       out[j].u<float(i)/8||out[j].u>=float(i+1)/8)return 207;
+                auto wrong=q;for(auto& v:wrong)v.y+=.014f*h;
+                if(!bounds(wrong,bb)||combo_prompts::recognize(wrong,bb,w,h)!=Action::none)return 208;
+                wrong=q;for(auto& v:wrong)v.diffuse=0xffffffff;
+                if(!bounds(wrong,bb)||combo_prompts::recognize(wrong,bb,w,h)!=Action::none)return 209;
+                wrong=q;for(auto& v:wrong)v.u-=combo_u[i]-.001953125f;
+                if(!bounds(wrong,bb)||combo_prompts::recognize(wrong,bb,w,h)!=Action::none)return 210;
+            }
+        }
+    }
+    const auto xbox=combo_prompts::make_atlas(combo_prompts::Style::xbox);
+    const auto ps=combo_prompts::make_atlas(combo_prompts::Style::playstation);
+    if(xbox==ps||xbox[0]||ps[0])return 211;
+    for(unsigned a=0;a<5;++a) {
+        unsigned bright_x=0,bright_p=0;
+        for(unsigned y=0;y<64;++y)for(unsigned x=0;x<64;++x) {
+            const auto idx=y*combo_prompts::atlas_w+a*64+x;
+            bright_x+=xbox[idx]==0xfff8f8f8u;
+            bright_p+=ps[idx]==0xfff8f8f8u;
+        }
+        if(bright_x<40||bright_p<40)return 212;
     }
     return 0;
 }
