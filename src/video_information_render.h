@@ -163,22 +163,47 @@ inline void text(std::vector<ui_quad::Quad>& out,std::string_view value,float x,
         x+=g.w*scale;
     }
 }
+// Common two-column renderer for all replacement menus. Page-specific
+// geometry is data; atlas metrics, overlap guard and alignment are shared.
+struct TextRow {std::string_view label,value;float center_y;};
+struct Column {float left,right,scale,occupancy;};
+template<class Rows>
+inline bool append_rows(std::vector<ui_quad::Quad>& out,const Rows& rows,
+                        Column c,const ui_quad::Vertex& original) {
+    if(!(c.right>c.left&&c.scale>0&&c.occupancy>0&&c.occupancy<=1))return false;
+    for(const auto& row:rows)
+        if(text_width(row.label,c.scale)+text_width(row.value,c.scale)>
+           (c.right-c.left)*c.occupancy)return false;
+    for(const auto& row:rows) {
+        text(out,row.label,c.left,row.center_y,c.scale,original);
+        text(out,row.value,c.right-text_width(row.value,c.scale),row.center_y,c.scale,original);
+    }
+    return true;
+}
+inline void centered_text(std::vector<ui_quad::Quad>& out,std::string_view value,
+                          float center,float y,float scale,const ui_quad::Vertex& original) {
+    text(out,value,center-text_width(value,scale)*.5f,y,scale,original);
+}
+// Retain the accepted visual roles; all sizes are fractions of the
+// reference canvas height rather than independently scaled glyphs.
+namespace menu_style {
+inline constexpr float video_body=.00085f;
+inline constexpr float controller_body=.00066f;
+inline constexpr float controller_footer=.00078f;
+inline constexpr float legacy_footer=.00052f;
+}
 inline std::vector<ui_quad::Quad> page(const video_mode_observation::Sample& sample,int w,int h,
                                      const ui_quad::Vertex& original) {
     std::vector<ui_quad::Quad> out;
     if(!sample.available||sample.surface.width!=unsigned(w)||sample.surface.height!=unsigned(h))return out;
     const auto model=video_information::rows(sample);
     const auto layout=video_information::layout(w,h);
-    const float scale=.00085f*h;
-    // Keep both columns apart even for the longest English labels.
-    for(const auto& row:model)if(text_width(row.label,scale)+text_width(row.value,scale)>
-        (layout.right-layout.left)*.88f)return {};
+    std::array<TextRow,7> rows{};
+    if(model.size()!=rows.size())return {};
+    for(unsigned i=0;i<rows.size();++i)
+        rows[i]={model[i].label,model[i].value,float(layout.row_y[i])};
     out.reserve(256);
-    for(unsigned i=0;i<model.size();++i) {
-        const auto& row=model[i];
-        text(out,row.label,float(layout.left),float(layout.row_y[i]),scale,original);
-        text(out,row.value,layout.right-text_width(row.value,scale),float(layout.row_y[i]),scale,original);
-    }
+    if(!append_rows(out,rows,{float(layout.left),float(layout.right),menu_style::video_body*h,.88f},original))return {};
     return out;
 }
 }
