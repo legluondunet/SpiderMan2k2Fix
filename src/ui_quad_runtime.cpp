@@ -19,6 +19,7 @@
 #include "video_information_render.h"
 #include "sdl3_runtime.h"
 #include "controller_guide.h"
+#include "combo_prompts.h"
 #include <bcrypt.h>
 #include <vector>
 #include <cstring>
@@ -56,6 +57,77 @@ bool geometry_plan_enabled() noexcept;
 bool global_font_menu_enabled() noexcept;
 bool combat_contrast_enabled() noexcept;
 thread_local bool combat_panel_seen=false;
+// Managed D3D8 texture, owned by this rendering thread. Release when
+// the panel is no longer drawn, on script change, or window teardown.
+// Do not retain native texture references between draws.
+thread_local void* combo_atlas=nullptr;
+thread_local void* combo_atlas_device=nullptr;
+thread_local combo_prompts::Style combo_atlas_style=combo_prompts::Style::keyboard;
+thread_local bool combo_atlas_used=false;
+thread_local unsigned combo_prompt_reports=0,combo_texture_failures=0;
+void release_combo_atlas() noexcept {
+    if(combo_atlas)method<ReleaseTexture>(combo_atlas,2)(combo_atlas);
+    combo_atlas=nullptr;combo_atlas_device=nullptr;
+    combo_atlas_style=combo_prompts::Style::keyboard;combo_atlas_used=false;
+}
+bool prepare_combo_atlas(void* d,combo_prompts::Style style) noexcept {
+    using namespace combo_prompts;
+    if(combo_atlas&&combo_atlas_device==d&&combo_atlas_style==style)return true;
+    release_combo_atlas();
+    if(style==Style::keyboard)return false;
+    using Create=HRESULT (WINAPI*)(void*,UINT,UINT,UINT,DWORD,DWORD,DWORD,void**);
+    using Lock=HRESULT (WINAPI*)(void*,UINT,void*,const RECT*,DWORD);
+    using Unlock=HRESULT (WINAPI*)(void*,UINT);
+    struct Locked {INT pitch;void* bits;};
+    void* texture=nullptr;
+    // D3DFMT_A8R8G8B8 (21), D3DPOOL_MANAGED (1), one mip level.
+    if(FAILED(method<Create>(d,20)(d,atlas_w,atlas_h,1,0,21,1,&texture))||!texture)return false;
+    Locked locked{};
+    const auto hr=method<Lock>(texture,16)(texture,0,&locked,nullptr,0);
+    if(FAILED(hr)) {method<ReleaseTexture>(texture,2)(texture);return false;}
+    const bool valid=locked.bits&&locked.pitch>=INT(atlas_w*sizeof(std::uint32_t));
+    if(valid) {
+        static const auto xbox=make_atlas(Style::xbox);
+        static const auto playstation=make_atlas(Style::playstation);
+        const auto& pixels=style==Style::playstation?playstation:xbox;
+        for(unsigned y=0;y<atlas_h;++y)
+            std::memcpy(static_cast<unsigned char*>(locked.bits)+std::size_t(y)*locked.pitch,
+                pixels.data()+std::size_t(y)*atlas_w,atlas_w*sizeof(std::uint32_t));
+    }
+    const auto unlocked=method<Unlock>(texture,17)(texture,0);
+    if(!valid||FAILED(unlocked)) {method<ReleaseTexture>(texture,2)(texture);return false;}
+    combo_atlas=texture;combo_atlas_device=d;combo_atlas_style=style;
+    return true;
+}
+bool draw_combo_prompt(void* d,Draw draw,UINT primitive,UINT count,UINT stride,
+        const ui_quad::Quad& mapped,combo_prompts::Action action,combo_prompts::Style style,
+        HRESULT& result) noexcept {
+    if(style==combo_prompts::Style::keyboard||action==combo_prompts::Action::none)return false;
+    auto quad=mapped;
+    if(!combo_prompts::remap(quad,action))return false;
+    void* native=nullptr;
+    if(FAILED(method<GetTexture>(d,60)(d,0,&native))||!native)return false;
+    struct Release {void* p;~Release(){method<ReleaseTexture>(p,2)(p);}} release{native};
+    using GetType=DWORD (WINAPI*)(void*);
+    using Desc=HRESULT (WINAPI*)(void*,UINT,video_mode_observation::Surface*);
+    video_mode_observation::Surface surface{};
+    // Only the native wide button strip is eligible. A font or other
+    // texture sharing a few UV coordinates must never be replaced.
+    if(method<GetType>(native,10)(native)!=3||
+       FAILED(method<Desc>(native,14)(native,0,&surface))||
+       surface.width<128||surface.width>2048||surface.height<16||
+       surface.width!=8*surface.height)return false;
+    if(!prepare_combo_atlas(d,style))return false;
+    using SetTexture=HRESULT (WINAPI*)(void*,DWORD,void*);
+    const auto set=method<SetTexture>(d,61);
+    if(FAILED(set(d,0,combo_atlas)))return false;
+    result=draw(d,primitive,count,quad.data(),stride);
+    const auto restored=set(d,0,native);
+    combo_atlas_used=true;
+    if(FAILED(restored)) {result=restored;return true;}
+    // If submission failed, keep the original rendering path.
+    return SUCCEEDED(result);
+}
 thread_local bool pause_confirmation_seen=false;
 thread_local loading_tip_timing::Tracker loading_tip_tracker;
 thread_local unsigned loading_tip_reports=0;
@@ -230,6 +302,7 @@ LRESULT CALLBACK observe_focus_message(int code,WPARAM wp,LPARAM lp) {
                     }catch(...) {}
                 }
                 if(m.message==WM_NCDESTROY) {
+                    release_combo_atlas();
                     sdl3_runtime::shutdown(sdl_report);
                     const HHOOK old=focus_hook;
                     focus_hook=nullptr;observed_focus_window=nullptr;
@@ -535,6 +608,8 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
         return draw(d,primitive,count,vertices,stride);
     }
     const void* chosen=vertices;
+    auto combo_action=combo_prompts::Action::none;
+    auto combo_style=combo_prompts::Style::keyboard;
     bool submitted_loading_tip=false,submitted_loading_wait=false,submitted_pause_backdrop=false;
     unsigned submitted_exit_panel=0,submitted_cinematic_band=0;
     unsigned submitted_guide_matte=0,submitted_guide_arrow=0;
@@ -822,6 +897,10 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     combat_panel_seen=false;
                 if(ui_quad::combat_panel(in,bounds,int(v.width),int(v.height)))
                     combat_panel_seen=true;
+                if(mapped&&combat_panel_seen&&native_font_menu&&!frontend_geometry_enabled()) {
+                    combo_action=combo_prompts::recognize(in,bounds,int(v.width),int(v.height));
+                    if(combo_action!=combo_prompts::Action::none)combo_style=sdl3_runtime::prompt_style();
+                }
                 if(mapped&&combat_panel_seen&&typography_enabled()) {
                     combat_width_restored=ui_quad::restore_combat_button_width(in,corrected,bounds,int(v.width),int(v.height));
                     combat_spacing_applied=ui_quad::spread_combat_sequence(in,corrected,bounds,int(v.width),int(v.height));
@@ -909,8 +988,22 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 log_line(line.str());first=false;++samples;
             }
         }
-    }catch(...) {chosen=vertices;submitted_loading_tip=false;submitted_loading_wait=false;submitted_loading_tile=0;submitted_pause_backdrop=false;submitted_exit_panel=0;submitted_cinematic_band=0;submitted_guide_matte=0;submitted_guide_arrow=0;}
-    const auto result=draw(d,primitive,count,chosen,stride);
+    }catch(...) {chosen=vertices;combo_action=combo_prompts::Action::none;submitted_loading_tip=false;submitted_loading_wait=false;submitted_loading_tile=0;submitted_pause_backdrop=false;submitted_exit_panel=0;submitted_cinematic_band=0;submitted_guide_matte=0;submitted_guide_arrow=0;}
+    HRESULT result=E_FAIL;
+    bool combo_drawn=false;
+    if(combo_action!=combo_prompts::Action::none&&combo_style!=combo_prompts::Style::keyboard&&chosen!=vertices) {
+        combo_drawn=draw_combo_prompt(d,draw,primitive,count,stride,corrected,combo_action,combo_style,result);
+        if(combo_drawn&&SUCCEEDED(result)&&combo_prompt_reports<40) {
+            ++combo_prompt_reports;
+            try {log_line(std::string("combat_prompt=drawn family=")+combo_prompts::name(combo_style)+
+                " action="+std::to_string(static_cast<unsigned>(combo_action))+
+                " native_sequence=preserved native_tint=preserved\n",false,false,true);}catch(...){}
+        } else if(!combo_drawn&&combo_texture_failures<8) {
+            ++combo_texture_failures;
+            try {log_line("combat_prompt=fallback reason=texture_or_draw_guard\n",false,false,true);}catch(...){}
+        }
+    }
+    if(!combo_drawn)result=draw(d,primitive,count,chosen,stride);
     if(SUCCEEDED(result)&&guide_device==d) {
         guide_frame.mattes|=submitted_guide_matte;
         guide_frame.arrows|=submitted_guide_arrow;
@@ -1003,6 +1096,10 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     if(!d)return E_POINTER;
     const HRESULT result=method<LoadingPresent>(d,15)(d,source,dest,override_window,dirty);
     observe_presented_menu_title(result==S_OK);
+    if(!combo_atlas_used||result!=S_OK||combo_atlas_device!=d)release_combo_atlas();
+    combo_atlas_used=false;
+    // Require current-frame combat panel evidence in the new profile.
+    if(global_font_menu_enabled())combat_panel_seen=false;
     guide_frame.reset();guide_device=nullptr;
     // Also cover native SetCursor calls between window messages.
     if(cursor_policy_window&&result==S_OK)hide_game_cursor(cursor_policy_window);
@@ -1265,6 +1362,7 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
     // resource operands in the original loader's writable buffer.
     using Loader=void* (__thiscall*)(void*,const void*,unsigned*);
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    release_combo_atlas();
     typography_plan.clear();
     typography_logged.fill(false);
     frontend_plan.clear();
