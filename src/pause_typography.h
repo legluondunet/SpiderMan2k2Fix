@@ -106,15 +106,6 @@ struct Guard {
         return differences(current,size).count==0;
     }
 };
-enum class Status {unrelated, rejected, applied};
-enum class Reason {none, original_value, unreadable, function_changed};
-struct Decision {
-    std::uint32_t bits;
-    std::size_t rule;
-    Status status;
-    Reason reason=Reason::none;
-    Guard::Difference difference{};
-};
 struct Plan {
     bool armed=false,combat_armed=false,contrast_armed=false;
     std::array<Guard,script_observation::signatures.size()> guards{};
@@ -138,25 +129,6 @@ struct Plan {
         if(armed)combat_armed=group(script_observation::pause_count,script_observation::combat_end);
         if(combat_armed)contrast_armed=group(script_observation::combat_end,guards.size());
         return armed;
-    }
-    template<class Read>
-    Decision choose(std::uintptr_t ip,std::uint32_t bits,Read read) const noexcept {
-        if(!armed)return {bits,0,Status::unrelated};
-        for(std::size_t i=0;i<(contrast_armed?guards.size():combat_armed?script_observation::combat_end:script_observation::pause_count);++i) {
-            const auto& g=guards[i];
-            if(ip<g.start||ip-g.start>=g.length)continue;
-            for(std::size_t j=0;j<rules.size();++j) {
-                const auto& rule=rules[j];
-                if(rule.fn!=i||rule.offset!=ip-g.start)continue;
-                std::array<unsigned char,max_function> current{};
-                if(bits!=rule.old_bits)return {bits,j,Status::rejected,Reason::original_value};
-                if(!read(g.start,current.data(),g.length))return {bits,j,Status::rejected,Reason::unreadable};
-                const auto difference=g.differences(current.data(),g.length);
-                if(difference.count)return {bits,j,Status::rejected,Reason::function_changed,difference};
-                return {rule.new_bits,j,Status::applied};
-            }
-        }
-        return {bits,0,Status::unrelated};
     }
 };
 }
