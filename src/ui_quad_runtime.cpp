@@ -899,6 +899,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     combat_panel_seen=true;
                 if(mapped&&combat_panel_seen&&native_font_menu&&!frontend_geometry_enabled()) {
                     combo_action=combo_prompts::recognize(in,bounds,int(v.width),int(v.height));
+                    combo_prompts::align_sequence(in,corrected,bounds,int(v.width),int(v.height));
                     if(combo_action!=combo_prompts::Action::none)combo_style=sdl3_runtime::prompt_style();
                 }
                 if(mapped&&combat_panel_seen&&typography_enabled()) {
