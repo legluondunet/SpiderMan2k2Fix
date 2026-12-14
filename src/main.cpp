@@ -2469,9 +2469,9 @@ static void migrate_legacy_keyboard(const fs::path& game) {
     report("legacy_converted",updated);
 }
 static int native_launch(NativeMode mode=NativeMode::borderless,
-                         movie_fix::Policy policy=movie_fix::Policy::automatic,bool hd=false,bool trace_audio=false,bool audio_fix=false,bool local_media=true,bool ui_test=false,bool fov_trial=false,bool original_ui=false,bool typography_trial=false,bool force_classic=false,bool trace_loading=false,bool loading_trial=false,bool video_lock_trial=false,bool sdl3_trial=false,bool gamepad_mapping_trial=false,bool sdl3_menu_trial=false,bool font_reference=false,bool global_font_trial=false) {
+                         movie_fix::Policy policy=movie_fix::Policy::automatic,bool hd=false,bool trace_audio=false,bool audio_fix=false,bool local_media=true,bool ui_test=false,bool fov_trial=false,bool original_ui=false,bool typography_trial=false,bool force_classic=false,bool trace_loading=false,bool loading_trial=false,bool video_lock_trial=false,bool sdl3_trial=false,bool gamepad_mapping_trial=false,bool sdl3_menu_trial=false,bool font_reference=false,bool global_font_trial=false,bool standard=false) {
     const auto root=executable_dir(), game=root/L"game";
-    const bool global_font_gameplay=global_font_trial&&fov_trial;
+    bool global_font_gameplay=global_font_trial&&fov_trial;
     require(!global_font_trial||font_reference,"Global font trial requires isolated reference mode");
     require(!global_font_gameplay||(!original_ui&&!force_classic&&audio_fix),"Global font gameplay trial requires mapped widescreen UI and audio fix");
     require(!font_reference||(hd&&ui_test&&(original_ui||global_font_trial)&&(!fov_trial||global_font_gameplay)&&!typography_trial&&((!loading_trial&&!sdl3_trial)||(global_font_gameplay&&loading_trial&&video_lock_trial&&sdl3_menu_trial))),"Font reference requires isolated typography or combined global menu trial");
@@ -2494,6 +2494,24 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
     }
     if(verify_installation(root,true,true)!=0)return 1;
     auto settings=read_graphics_settings(root);
+    std::optional<hd_test::Size> desktop;
+    if(standard) {
+        DEVMODEW display{};display.dmSize=sizeof(display);
+        require(EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&display)!=0,"Cannot read primary display mode");
+        desktop=hd_test::Size{display.dmPelsWidth,display.dmPelsHeight};
+        const auto profile=graphics::standard_profile(settings.aspect,desktop->width,desktop->height);
+        if(profile==graphics::LaunchProfile::combined_widescreen) {
+            hd=audio_fix=ui_test=fov_trial=loading_trial=video_lock_trial=sdl3_trial=
+                gamepad_mapping_trial=sdl3_menu_trial=font_reference=global_font_trial=global_font_gameplay=true;
+            std::cout<<"standard_launch_profile=combined_widescreen\n";
+        } else {
+            force_classic=true;
+            std::cout<<"standard_launch_profile="<<(profile==graphics::LaunchProfile::classic_requested?
+                "classic_requested":"classic_fallback")<<"\n";
+            if(profile==graphics::LaunchProfile::classic_fallback)
+                std::cerr<<"Desktop dimensions outside the combined widescreen profile; using the 1024x768 reference (native controls).\n";
+        }
+    }
     const auto loading=loading_trial?read_loading_settings(root):loading_settings::Settings{};
     if(loading_trial)std::cout<<"loading_tips_duration_ms="<<loading.tips_ms<<"\nloading_wait_duration_ms="<<loading.wait_ms<<"\n";
     const bool classic=mode==NativeMode::borderless&&policy!=movie_fix::Policy::disabled&&
@@ -2512,9 +2530,12 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
     std::optional<hd_test::Size> target;
     if(hd) {
         std::cout<<"hd_experiment_platform="<<(running_under_wine()?"wine":"windows_native")<<"\n";
-        DEVMODEW display{};display.dmSize=sizeof(display);
-        require(EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&display)!=0,"Cannot read primary display mode");
-        target=classic?hd_test::Size{1024,768}:hd_test::Size{display.dmPelsWidth,display.dmPelsHeight};
+        if(!desktop) {
+            DEVMODEW display{};display.dmSize=sizeof(display);
+            require(EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&display)!=0,"Cannot read primary display mode");
+            desktop=hd_test::Size{display.dmPelsWidth,display.dmPelsHeight};
+        }
+        target=classic?hd_test::Size{1024,768}:*desktop;
         if(classic)std::cout<<"graphics_classic_reference=1024x768\ngraphics_classic_original_ui=1\n";
         require(hd_test::supported(*target),"HD experiment requires a primary display within 640x480..2048x2048");
         std::cout<<"hd_experiment=1\nhd_backbuffer_requested="<<target->width<<"x"<<target->height<<"\nhd_backbuffer_verified=0\n";
@@ -2636,6 +2657,14 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
     std::cout<<"game_exit_code="<<exit_code<<"\n"
              <<"game_elapsed_ms="<<(GetTickCount64()-started)<<"\n";
     return exit_code==0?0:1;
+}
+
+// The standard entry point selects its profile after installation and
+// reading the user's INI. Explicit research commands retain their exact
+// previous behavior. Standard launch does not enable the audio probe.
+static int standard_launch() {
+    return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,
+        false,false,false,true,false,false,false,false,false,false,false,false,false,false,false,false,false,true);
 }
 
 // Static PE32 import report. Never maps, loads or executes the inspected image.
@@ -3086,13 +3115,13 @@ static bool runtime_log_enabled() {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--audit-cd2-resources [image]\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--launch-classic\n--diagnose-font-reference [--classic]\n--launch-global-font-test [--classic]\n--launch-global-font-ui-test\n--launch-global-font-gameplay-test\n--launch-global-font-sdl3-test\n--launch-ui-test [--original-ui]\n--launch-fov-test [--original-ui]\n--launch-typography-test\n--diagnose-loading\n--launch-loading-test\n--launch-video-lock-test\n--launch-sdl3-test\n--launch-sdl3-isolation-test\n--launch-sdl3-menu-test\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--inspect-menu-resources [package]\n--inspect-script-index\n--probe-controller-hotplug\n--probe-sdl3\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--audit-cd2-resources [image]\n--launch-windowed\n--launch-borderless\n--launch-standard-test\n--launch-movie-fix\n--launch-original\n--launch-hd\n--launch-classic\n--diagnose-font-reference [--classic]\n--launch-global-font-test [--classic]\n--launch-global-font-ui-test\n--launch-global-font-gameplay-test\n--launch-global-font-sdl3-test\n--launch-ui-test [--original-ui]\n--launch-fov-test [--original-ui]\n--launch-typography-test\n--diagnose-loading\n--launch-loading-test\n--launch-video-lock-test\n--launch-sdl3-test\n--launch-sdl3-isolation-test\n--launch-sdl3-menu-test\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--inspect-menu-resources [package]\n--inspect-script-index\n--probe-controller-hotplug\n--probe-sdl3\n--runtime-check\n(no arguments: install if absent, verify, select standard borderless profile)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
         else if(args.size()==4 && args[1]=="--plan-install") plan(args[2],args[3]);
 #ifdef _WIN32
-        else if(args.size()==1) return logged_action("native-launch",[]{return native_launch();},false,runtime_log_enabled());
+        else if(args.size()==1) return logged_action("native-launch",[]{return standard_launch();},false,runtime_log_enabled());
         else if((args.size()==2 || args.size()==3) && args[1]=="--inspect-imports") return logged_action("inspect-imports",[&]{return inspect_imports(args.size()==3?args[2]:executable_dir()/L"game"/L"SpiderMan.exe");});
         else if(args.size()==2&&args[1]=="--inspect-script-index") return logged_action("inspect-script-index",[]{return inspect_script_index(executable_dir()/L"game"/L"data");});
         else if((args.size()==2||args.size()==3)&&args[1]=="--inspect-menu-resources") return logged_action("inspect-menu-resources",[&]{
@@ -3131,7 +3160,8 @@ static int run(const std::vector<fs::path>& args) {
         else if(args.size()==2 && args[1]=="--launch-classic") return logged_action("launch-classic",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,false,false,true,false,false,false,false,true);});
         else if(args.size()==2 && args[1]=="--launch-hd") return logged_action("launch-hd",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true);});
         else if(args.size()==2 && args[1]=="--launch-original") return logged_action("launch-original",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::disabled,false,false,false,false);});
-        else if(args.size()==2 && args[1]=="--launch-borderless") return logged_action("launch-borderless",[]{return native_launch(NativeMode::borderless);},false,runtime_log_enabled());
+        else if(args.size()==2&&args[1]=="--launch-standard-test") return logged_action("launch-standard-test",[]{return standard_launch();});
+        else if(args.size()==2 && args[1]=="--launch-borderless") return logged_action("launch-borderless",[]{return standard_launch();},false,runtime_log_enabled());
         else if((args.size()==2 || args.size()==3) && args[1]=="--audit-cd2-resources")
             return logged_action("audit-cd2-resources",[&]{return audit_cd2_resources(args.size()==3?args[2]:discover_pair(executable_dir()).second);});
         else if(args.size()==2 && args[1]=="--diagnose-media") return logged_action("diagnose-media",[]{return diagnose_media();});
