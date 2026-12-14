@@ -59,5 +59,19 @@ int main() {
         if(q.empty())return 14;
         for(auto& x:q)if(!ui_quad::bounds(x,b)||b.t<885.6f||b.b>984.96f||b.l<400||b.r>1000)return 15;
     }
+    for(auto f:{Family::playstation,Family::xbox}) {
+        for(auto size:{std::array<int,2>{1280,720},{1920,1080},{1920,1200}}) {
+            const int w=size[0],h=size[1];
+            auto q=footer_page(f,w,h,v,true);
+            if(q.empty())return 21;
+            float left=float(w),right=0;
+            for(const auto& cell:q) {
+                if(!ui_quad::bounds(cell,b)||b.t<.82f*h||b.b>.92f*h||
+                   std::fabs((b.b-b.t)-42.f*.00078f*graphics::fit_4_3(w,h).h)>.02f)return 22;
+                left=(std::min)(left,b.l);right=(std::max)(right,b.r);
+            }
+            if(std::fabs((left+right)*.5f-w*.5f)>2.f)return 23;
+        }
+    }
     return 0;
 }
