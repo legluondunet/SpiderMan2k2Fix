@@ -39,6 +39,18 @@ inline float scale(unsigned height) {
     if(height<480||height>2048)throw std::runtime_error("Unsupported native font reference height");
     return static_cast<float>(height)/768.f;
 }
+// The centered 4:3 quad map multiplies X by canvas_width/viewport_width
+// and Y by canvas_height/viewport_height. Since canvas_width is exactly
+// 4/3 canvas_height, the native pre-map scales below produce the same
+// physical factor canvas_height/768 on both axes after that map.
+// A zero width denotes the unmapped native-reference experiment.
+inline float horizontal_scale(unsigned height,unsigned mapped_viewport_width=0) {
+    const auto y=scale(height);
+    if(!mapped_viewport_width)return y;
+    if(mapped_viewport_width<640||mapped_viewport_width>2048)
+        throw std::runtime_error("Unsupported native font mapped viewport width");
+    return static_cast<float>(mapped_viewport_width)/1024.f;
+}
 inline std::uint32_t bits(float v) noexcept {
     static_assert(sizeof(float)==sizeof(std::uint32_t));
     std::uint32_t result;std::memcpy(&result,&v,sizeof(result));return result;
@@ -47,9 +59,10 @@ inline bool product_matches(const std::vector<unsigned char>& b,Product p,unsign
     return b[p.at]==opcode&&b[p.at+1]==(opcode==0xd9?0x05:0x0d)&&
            movie_scale_patch::get32(b,p.at+2)==p.address;
 }
-inline void apply(std::vector<unsigned char>& b,unsigned height) {
+inline void apply(std::vector<unsigned char>& b,unsigned height,unsigned mapped_viewport_width=0) {
     using namespace movie_scale_patch;
-    const auto factor=bits(scale(height));
+    const auto factor_x=bits(horizontal_scale(height,mapped_viewport_width));
+    const auto factor_y=bits(scale(height));
     if(b.size()!=movie_fix::image_size||
        !std::equal(init_original.begin(),init_original.end(),b.begin()+init)||
        !std::equal(entry_original.begin(),entry_original.end(),b.begin()+entry)||
@@ -62,8 +75,8 @@ inline void apply(std::vector<unsigned char>& b,unsigned height) {
         throw std::runtime_error("US 1.3 font metric product mismatch");
     // All guards above run before writing. At reference size preserve
     // the complete image exactly, including floating point evaluation.
-    if(height==768)return;
-    put32(b,init+6,factor);put32(b,init+16,factor);
+    if(factor_x==0x3f800000u&&factor_y==0x3f800000u)return;
+    put32(b,init+6,factor_x);put32(b,init+16,factor_y);
     for(auto p:render_products)put32(b,p.at+2,one);
     std::copy(thunk.begin(),thunk.end(),b.begin()+cave);
     std::copy(entry_branch.begin(),entry_branch.end(),b.begin()+entry);
