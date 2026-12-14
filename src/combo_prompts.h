@@ -45,6 +45,40 @@ inline Action recognize(const ui_quad::Quad& q,const ui_quad::Bounds& b,int w,in
     if(close(ul,.369140625f))return Action::kick;
     return Action::none;
 }
+// The original sprite and punctuation widgets have different native
+// vertical anchors from the now globally scaled text. F7 1920x1080:
+// first icon center 197.522; label center 212.964. Translate the
+// complete sequence by that canvas-relative delta, preserving the
+// internal punctuation offsets, row pitch, horizontal geometry and tint.
+// Includes the unverified alternate web cell without changing its art.
+inline bool align_sequence(const ui_quad::Quad& q,ui_quad::Quad& mapped,
+        const ui_quad::Bounds& b,int w,int h) noexcept {
+    if(!ui_quad::combat_layout_size(w,h)||!ui_quad::combat_depth(q,.000248333f,248333.f)||
+       !ui_quad::combat_uniform_gray(q))return false;
+    if(!((b.l>=.079f*w&&b.r<=.20f*w)||(b.l>=.499f*w&&b.r<=.62f*w)))return false;
+    const auto close=[](float a,float c){return std::fabs(a-c)<.00015f;};
+    float ul=1,ur=0,vt=1,vb=0;
+    for(const auto& v:q) {
+        if(!std::isfinite(v.u)||!std::isfinite(v.v))return false;
+        ul=(std::min)(ul,v.u);ur=(std::max)(ur,v.u);
+        vt=(std::min)(vt,v.v);vb=(std::max)(vb,v.v);
+    }
+    const auto row_at=[&](float origin) {
+        const float row=(b.t/h-origin)/.045f;
+        return row>=-.03f&&row<=13.03f&&std::fabs(row-std::round(row))<=.03f;
+    };
+    const bool alternate=close(ul,.001953125f)&&close(ur,.064453125f)&&
+        close(vt,.03125f)&&close(vb,.578125f)&&row_at(.17f)&&
+        b.b-b.t>=.018f*h&&b.b-b.t<=.035f*h&&b.r-b.l>=.012f*w&&b.r-b.l<=.026f*w;
+    const bool comma=close(ul,.416015625f)&&close(ur,.431640625f);
+    const bool plus=close(ul,.376953125f)&&close(ur,.40625f);
+    const bool punctuation=(comma||plus)&&close(vt,.00390625f)&&close(vb,.064453125f)&&
+        row_at(176.707f/1080.f)&&b.b-b.t>=.025f*h&&b.b-b.t<=.045f*h;
+    if(recognize(q,b,w,h)==Action::none&&!alternate&&!punctuation)return false;
+    constexpr float delta=(212.964f-197.522f)/1080.f;
+    for(auto& v:mapped)v.y+=delta*h;
+    return true;
+}
 inline constexpr unsigned tile=64,atlas_w=512,atlas_h=64;
 using Pixels=std::array<std::uint32_t,atlas_w*atlas_h>;
 inline unsigned index(Action a) noexcept {return static_cast<unsigned>(a)-1;}
