@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <string_view>
 #include <vector>
+#include <utility>
 #include "frontend_typography.h"
 
 namespace video_menu_lock {
@@ -241,5 +242,38 @@ bool verify(const unsigned char* bytes,std::size_t size,bool applied,Hash hash) 
     copy_edits(candidate.data(),false);
     return controller_reference::verify(candidate.data(),candidate.size(),true,hash);
 }
-} // namespace control_font
+ } // namespace control_font
+
+// Global-font integration: the four non-font edits are independent of
+// the legacy dialog/control font changes. Authenticate the full original
+// script, or reverse exactly this complete edit set and authenticate it.
+// Never publish a partial set or touch the font operands.
+namespace global_font_menu {
+inline bool matches(const unsigned char* p,std::size_t n,bool applied) noexcept {
+    return operands_match(p,n,applied)&&reveal_timing::matches(p,n,applied)&&
+        mouse_menu::matches(p,n,applied)&&controller_reference::matches(p,n,applied)&&
+        control_font::matches(p,n,false)&&frontend_typography::dialog_operands_match(p,n,false);
+}
+inline void copy_edits(unsigned char* p,bool applied) noexcept {
+    video_menu_lock::copy_edits(p,applied);
+    reveal_timing::copy_literals(p,applied);
+    mouse_menu::copy_edits(p,applied);
+    controller_reference::copy_edit(p,applied);
+}
+template<class Hash>
+bool prepare(const std::vector<unsigned char>& input,std::vector<unsigned char>& original,
+             std::vector<unsigned char>& replacement,Hash hash) {
+    const bool applied=matches(input.data(),input.size(),true);
+    if(!applied&&!matches(input.data(),input.size(),false))return false;
+    auto baseline=input;
+    if(applied)copy_edits(baseline.data(),false);
+    if(hash(baseline.data(),baseline.size())!=frontend_typography::script_sha)return false;
+    auto candidate=baseline;
+    copy_edits(candidate.data(),true);
+    if(!matches(candidate.data(),candidate.size(),true)||(applied&&candidate!=input))return false;
+    original=std::move(baseline);
+    replacement=std::move(candidate);
+    return true;
+}
+} // namespace global_font_menu
 }
