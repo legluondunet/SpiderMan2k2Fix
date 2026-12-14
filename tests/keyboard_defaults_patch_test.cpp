@@ -17,5 +17,11 @@ int main() {
     for(std::size_t i=0;i<modern.size();++i)
         for(std::size_t j=i+1;j<modern.size();++j)if(modern[i]==modern[j])return 5;
     for(auto id:modern)if(id>=87&&id<=103)return 6;
+    std::array<int,19> saved{};
+    std::copy(original.begin(),original.end(),saved.begin());
+    if(!legacy_profile(saved))return 7;
+    saved[12]=5;if(legacy_profile(saved))return 8;
+    std::copy(modern.begin(),modern.end(),saved.begin());
+    if(legacy_profile(saved))return 9;
     return 0;
 }

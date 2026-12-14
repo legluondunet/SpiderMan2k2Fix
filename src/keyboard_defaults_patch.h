@@ -11,6 +11,17 @@ inline constexpr std::array<unsigned char,19> original{
     49,96,98,100,3,46,97,99,37,94,101,23,19,1,4,86,85,84,83};
 inline constexpr std::array<unsigned char,19> modern{
     49,10,11,9,3,46,21,15,37,12,16,23,19,1,4,86,85,84,83};
+inline constexpr std::array<const wchar_t*,19> ini_keys{
+    L"JUMP",L"PUNCH",L"KICK",L"WEB",L"CROUCH",L"START",
+    L"WEB_SWING",L"WEB_ZIP",L"WEB_MODIFIER",L"CAMERA_LOCK",L"TARGET_CAMERA",
+    L"UP",L"DOWN",L"LEFT",L"RIGHT",L"R_UP",L"R_DOWN",L"R_LEFT",L"R_RIGHT"};
+// Migrate only the exact old effective default profile, including
+// movement and camera. Never replace a partially customized profile.
+inline bool legacy_profile(const std::array<int,19>& actual) noexcept {
+    for(std::size_t i=0;i<actual.size();++i)
+        if(actual[i]!=original[i])return false;
+    return true;
+}
 inline bool matches(const std::vector<unsigned char>& b,std::size_t at,
                     const std::array<unsigned char,19>& values) noexcept {
     if(at>b.size()||b.size()-at<values.size()*4)return false;

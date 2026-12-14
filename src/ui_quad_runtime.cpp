@@ -291,6 +291,8 @@ thread_local unsigned guide_forward_reports=0;
 thread_local std::array<std::string,48> guide_forward_seen{};
 thread_local std::uintptr_t video_locked_script=0;
 thread_local bool compact_mouse_menu=false;
+thread_local bool controls_source_owner=false;
+thread_local unsigned controls_owner_reports=0;
 thread_local bool video_page_owner=false;
 thread_local unsigned video_page_reports=0;
 thread_local bool video_signature_reported=false;
@@ -713,8 +715,9 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             if(valid&&mapped&&frontend_geometry_enabled()) {
                 frontend_width=ui_quad::restore_frontend_width(in,corrected,bounds,int(v.width),int(v.height));
                 if(frontend_width==ui_quad::FrontendWidth::none) {
+                    const auto current_title=std::string_view(menu_title_evidence.title.data());
                     const bool current_controls=compact_mouse_menu&&!frontend_carousel.seen()&&
-                        std::string_view(menu_title_evidence.title.data())=="CONTROL?OPTIONS";
+                        (controls_source_owner||current_title=="CONTROL?OPTIONS");
                     if(ui_quad::enlarge_control_options_entry(in,corrected,bounds,int(v.width),int(v.height),
                             current_controls)) {
                         frontend_menu_text=ui_quad::FrontendMenuText::entry;
@@ -888,6 +891,27 @@ void observe_presented_menu_title(bool presented) noexcept {
                 log_line("controller_guide_title="+title+" family="+
                     controller_guide::name(controller_guide::family(sdl3_runtime::selected_vendor()))+
                     " native_ui_unchanged=1\n",false,false,true);
+            }
+        }catch(...){}
+    }
+    if(presented&&guide_native_rows_hidden&&
+       std::string_view(menu_title_evidence.title.data())=="KEYBOARD?SETUP") {
+        try {
+            static thread_local std::array<std::uint32_t,19> previous{};
+            static thread_local bool seen=false;
+            static thread_local unsigned reports=0;
+            const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+            std::array<std::uint32_t,19> live{};
+            SIZE_T got=0;
+            if(base==0x400000u&&reports<12&&ReadProcessMemory(GetCurrentProcess(),
+               reinterpret_cast<const void*>(base+0x4fb868),live.data(),sizeof(live),&got)&&got==sizeof(live)&&
+               std::all_of(live.begin(),live.end(),[](auto id){return id<=105;})) {
+                if(!seen||live!=previous) {
+                    seen=true;previous=live;++reports;
+                    std::ostringstream line;line<<"keyboard_live_bindings=";
+                    for(std::size_t i=0;i<live.size();++i)line<<(i?",":"")<<live[i];
+                    line<<"\n";log_line(line.str(),false,false,true);
+                }
             }
         }catch(...){}
     }
@@ -1176,6 +1200,7 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
     frontend_plan.clear();
     frontend_logged.fill(false);
     guide_native_rows_hidden=false;guide_frame.reset();guide_device=nullptr;
+    controls_source_owner=false;
     video_locked_script=0;compact_mouse_menu=false;video_page_owner=false;video_page_frame.reset();control_options_arrows=0;menu_title_evidence={};menu_title_context.reset();
     combat_panel_seen=false;
     combat_geometry_samples=0;
@@ -1391,6 +1416,24 @@ extern "C" std::uint32_t __cdecl SpiderMan2k2FixPauseLiteral(const void* instruc
     if(frontend_plan.armed) {
         if(video_locked_script) {
             const auto ip=reinterpret_cast<std::uintptr_t>(instruction);
+            // Controller main-page ownership from exact audited VM
+            // literal offsets, independent of the animated matte.
+            if(compact_mouse_menu) {
+                const bool enter=(ip==video_locked_script+98222+8&&bits==0x41100000u)||
+                    (ip==video_locked_script+99840+8&&bits==0u);
+                const bool leave=(ip==video_locked_script+107090+256&&bits==0x3f800000u)||
+                    (ip==video_locked_script+107090+832&&bits==0x40000000u)||
+                    (ip==video_locked_script+117582+60&&bits==0x40a00000u);
+                if(enter||leave) {
+                    const bool value=enter;
+                    if(controls_source_owner!=value&&controls_owner_reports<24) {
+                        ++controls_owner_reports;
+                        log_line(value?"control_options_owner=entered source=vm\n":
+                            "control_options_owner=left source=vm\n",false,false,true);
+                    }
+                    controls_source_owner=value;
+                }
+            }
             // Original ascreen_settings::position_buttons / show_buttons
             // literals. Scope to the already verified locked script only;
             // this observation never changes the VM value or dispatch.

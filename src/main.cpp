@@ -2407,6 +2407,58 @@ static void configure_hd_quality(const fs::path& game) {
     std::cout<<"hd_quality_engine_verified=0\nhd_quality_menu_locked=0\n";
 }
 
+// The original US 1.3 loader (0x823190) reads [KEYBOARD] values
+// from Game.ini after copying the built-in defaults. Migrate the exact
+// legacy profile, not individually matched keys of a custom profile.
+static void migrate_legacy_keyboard(const fs::path& game) {
+    using namespace keyboard_defaults_patch;
+    const auto ini=game/L"game.ini";
+    if(!regular_file(ini)){std::cout<<"keyboard_migration=no_ini\n";return;}
+    std::array<int,19> effective{};
+    const auto read_profile=[&](const fs::path& path) {
+        std::array<int,19> values{};
+        for(std::size_t i=0;i<values.size();++i)
+            values[i]=static_cast<int>(GetPrivateProfileIntW(L"KEYBOARD",ini_keys[i],modern[i],path.c_str()));
+        return values;
+    };
+    effective=read_profile(ini);
+    const auto report=[&](const char* status,const std::array<int,19>& values) {
+        std::cout<<"keyboard_migration="<<status<<" ids=";
+        for(std::size_t i=0;i<values.size();++i)std::cout<<(i?",":"")<<values[i];
+        std::cout<<"\n";
+    };
+    if(!legacy_profile(effective)){report("preserved",effective);return;}
+    const auto original_hash=file_sha(ini);
+    Stage stage(game);
+    const auto staged=stage.path()/L"game.ini";
+    fs::copy_file(ini,staged);
+    require(file_sha(staged)==original_hash&&legacy_profile(read_profile(staged)),
+            "Keyboard settings changed while staging migration");
+    for(std::size_t i=0;i<modern.size();++i) {
+        if(modern[i]==original[i])continue;
+        const auto value=std::to_wstring(modern[i]);
+        require(WritePrivateProfileStringW(L"KEYBOARD",ini_keys[i],value.c_str(),staged.c_str())!=0,
+                "Cannot stage modern keyboard setting");
+    }
+    WritePrivateProfileStringW(nullptr,nullptr,nullptr,staged.c_str());
+    const auto updated=read_profile(staged);
+    require(std::equal(updated.begin(),updated.end(),modern.begin()),"Keyboard migration readback mismatch");
+    require(regular_file(ini)&&file_sha(ini)==original_hash,"Game.ini changed during keyboard migration");
+    // Never overwrite an earlier backup.
+    const auto backup=game/L"game.ini.keyboard-legacy.bak";
+    if(!fs::exists(backup)) {
+        fs::copy_file(ini,backup);
+        require(file_sha(backup)==original_hash,"Keyboard migration backup mismatch");
+    }else {
+        require(regular_file(backup)&&file_sha(backup)==original_hash,
+                "Existing keyboard backup differs; original settings preserved");
+    }
+    require(MoveFileExW(staged.c_str(),ini.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0,
+            "Cannot publish modern keyboard settings");
+    WritePrivateProfileStringW(nullptr,nullptr,nullptr,ini.c_str());
+    require(read_profile(ini)==updated,"Keyboard migration publication mismatch");
+    report("legacy_converted",updated);
+}
 static int native_launch(NativeMode mode=NativeMode::borderless,
                          movie_fix::Policy policy=movie_fix::Policy::automatic,bool hd=false,bool trace_audio=false,bool audio_fix=false,bool local_media=true,bool ui_test=false,bool fov_trial=false,bool original_ui=false,bool typography_trial=false,bool force_classic=false,bool trace_loading=false,bool loading_trial=false,bool video_lock_trial=false,bool sdl3_trial=false,bool gamepad_mapping_trial=false,bool sdl3_menu_trial=false) {
     const auto root=executable_dir(), game=root/L"game";
@@ -2466,6 +2518,7 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
     if(corrected||audio_fix||local_media) {
         movie_test.prepare(exe,target,audio_fix,corrected,local_media,ui_test,fov_trial,original_ui,typography_trial,loading_trial,video_lock_trial,gamepad_mapping_trial);exe=movie_test.path();
     }
+    if(sdl3_menu_trial)migrate_legacy_keyboard(game);
     if(hd)configure_hd_quality(game);
     STARTUPINFOW startup{};startup.cb=sizeof(startup);
     PROCESS_INFORMATION process{};
