@@ -1,6 +1,7 @@
 #pragma once
 #include <string>
 #include <cstdint>
+#include "combo_prompts.h"
 // Called exclusively from the existing game's GUI thread. Diagnostic only.
 namespace sdl3_runtime {
 using Reporter=void(*)(const std::string&) noexcept;
@@ -9,6 +10,8 @@ void observe(bool focused,MenuContext context,Reporter report,bool cinematic_ban
 bool loading_confirm_down() noexcept;
 // Selected, connected controller vendor; 0 means no ready owner.
 std::uint16_t selected_vendor() noexcept;
+// Last deliberate input for visual prompts only; never alters ownership.
+combo_prompts::Style prompt_style() noexcept;
 bool movie_active() noexcept;
 void observe_movie_draw(void* device) noexcept;
 void focus_lost(Reporter report) noexcept;
