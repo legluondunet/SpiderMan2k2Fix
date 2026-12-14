@@ -12,6 +12,17 @@ int main() {
     eq(scene(1366,768,Aspect::classic),171,0,1024,768);
     check(parse("auto","60").fps==60);
     check(parse("4:3","30").aspect==Aspect::classic);
+    using Profile=LaunchProfile;
+    check(standard_profile(Aspect::automatic,1920,1080)==Profile::combined_widescreen);
+    check(standard_profile(Aspect::automatic,1920,1200)==Profile::combined_widescreen);
+    check(standard_profile(Aspect::automatic,1280,720)==Profile::combined_widescreen);
+    check(standard_profile(Aspect::automatic,1366,768)==Profile::classic_fallback); // slightly wider than 16:9
+    check(standard_profile(Aspect::automatic,1280,960)==Profile::classic_fallback);
+    check(standard_profile(Aspect::automatic,2560,1440)==Profile::classic_fallback);
+    check(standard_profile(Aspect::automatic,1920,1440)==Profile::classic_fallback);
+    check(standard_profile(Aspect::automatic,3440,1440)==Profile::classic_fallback);
+    check(standard_profile(Aspect::automatic,600,400)==Profile::classic_fallback);
+    check(standard_profile(Aspect::classic,1920,1080)==Profile::classic_requested);
     check(frame_offset(60,60).count()==1000000000LL);
     check(frame_offset(3600,60).count()==60000000000LL);
     check(frame_offset(144,144).count()==1000000000LL);
