@@ -2,7 +2,7 @@
 
 Modern compatibility, enhanced graphics and optional restoration of Xbox-exclusive content for Spider-Man (2002), original Windows release.
 
-**Status: development.** The combined US 1.3 widescreen, native font scaling, custom menu and SDL3 profile was accepted by the maintainer under Wine (build 190). Standard-launch integration is now a candidate on this branch, pending a normal-launch regression test. Native Windows regression of the combined profile, physical controller gameplay/hotplug and broader resolution support remain pending. This repository contains no original game assets or executables.
+**Status: development.** The combined US 1.3 widescreen, native font scaling, custom menu and SDL3 profile has been accepted under Wine, including adaptive combat prompts (build 212) and shared custom-menu rendering (build 215). The next cleanup removes the superseded typography runtime paths, pending regression validation. Native Windows regression, physical controller hotplug and broader resolution support remain pending. This repository contains no original game assets or executables.
 
 ## Standard launch candidate
 
@@ -14,7 +14,7 @@ Run `SpiderMan2k2Fix.exe` without arguments (or use `--launch-borderless`). The 
 
 `--launch-standard-test` selects the identical profile but always records a diagnostic journal. Ordinary launch honors `[Debug] Log=0` (default). The accepted `--launch-global-font-sdl3-test` and `--launch-classic` commands remain available unchanged for comparisons. The original verified executable and resource archives remain unchanged; corrections use a checked derived image and in-memory script edits. FPSLimit is still a configuration/probe setting, not an active in-game cap. Loading duration settings are best-effort at the observed native boundary and may be shortened by input, focus/device loss or pending messages.
 
-The research sections below document historical experiments and their original launch behavior; the standard-launch policy above takes precedence.
+The research sections below document historical experiments and their original launch behavior; the standard-launch policy above takes precedence. The legacy per-screen font scaling and VM scalar substitutions are retired. The old `--launch-typography-test`, `--launch-loading-test`, `--launch-video-lock-test`, `--launch-sdl3-test`, `--launch-sdl3-isolation-test`, `--launch-sdl3-menu-test` and `--diagnose-loading` commands are no longer available. Use `--launch-standard-test` for the integrated profile with logging. Keep the explicit original, classic and global-font comparison paths for diagnostics.
 
 ## Target game version
 
@@ -73,7 +73,7 @@ Target: fullscreen borderless, desktop aspect for `auto` or centered original `4
 
 ### Loading screen duration (experimental)
 
-The explicit `--launch-loading-test` command uses two independent minimum display durations in `SpiderMan2k2Fix.ini`, section `[Features]`:
+The combined standard widescreen profile uses two independent minimum display durations in `SpiderMan2k2Fix.ini`, section `[Features]`:
 
 - `LoadingTipsDuration=5000`: screens with a recognized gameplay tip.
 - `LoadingWaitDuration=2500`: illustrated loading screens, including Please Wait without a recognized tip.
@@ -193,7 +193,7 @@ The first pause-only quad scaling experiment was rejected after visual testing: 
 
 The explicit UI/FOV trials now observe the original SXL load return before descriptor construction. The original loader is called once with its original arguments. The returned data is copied into a bounded private snapshot (up to 2 MiB), and five complete pause-function SHA-256 signatures are checked. The journal reports sizes, read status, memory protection/type, counts and offsets, not script bytes. Maximum 48 observations. No game buffers or archives are modified; typography remains original. A matching snapshot does not itself prove ownership or permission to write. Test a gameplay level and open pause; send the normal runtime log. Existing normal launch path and graphics policy unchanged.
 
-#### Experimental native pause typography
+#### Historical native pause typography (retired)
 
 `--launch-typography-test` combines the existing HD UI/FOV/audio trials with an opt-in VM float-literal substitution. The script observer must identify all five exact original pause function SHA-256 signatures and all 58 base literal locations. Combat layout additionally requires four unique exact function signatures and five validated operands; missing combat signatures leave the base pause correction intact. The plan is cleared on each new script load, restricted to the same thread, and each actual substitution requires the original address, expected float bits, and matching full function structure except symbol-link operands. No script or archive bytes are written. Second trial (maintainer-approved): title (both layers) 2.2 -> 2.97 (+35%), ordinary entries 1.2 -> 1.8 (+50%), pulse peak 2.0 -> 2.5 (+25%). Original positions, timing and rule guards unchanged. Unrecognized or changed functions keep native values. This first trial is limited to the existing FOV test resolution/aspect constraints and does not change ordinary launch. Check pause, audio and general options, selected entry animation, return to gameplay; send the runtime log and screenshot. The first trial confirmed native title scaling and 34 distinct substitutions in a gameplay level under Wine. The revised sizes, audio/general options, combat controls and other levels remain to be visually validated.
 
@@ -211,7 +211,7 @@ Build 82 extends the exact combat atlas width-restoration guard to two additiona
 
 Maintainer approved the 1920x1080 Wine appearance on 2026-12-05: current title/label/icon sizes, native icon aspect, sequence spacing, punctuation placement and available/unavailable contrast are the visual baseline. Retain them. This is visual acceptance, not cross-platform certification; Windows, other supported aspect ratios, additional level scripts and Green Goblin remain to be tested. The correction remains in the explicit typography trial, not normal launch. Next investigate frontend menu typography independently, retaining the validated gameplay UI.
 
-#### Experimental main-menu typography
+#### Historical main-menu typography (retired)
 
 The existing `--launch-typography-test` now also recognizes the exact observed US 1.3 MENU.SXL and adjusts only the starting scale of two native zfrontend width-fitting helpers (1.4 -> 1.82, +30%). Both the main label and its native trailing text layers use the same starting scale. The original maximum width, iterative reduction, alignment, color, animation, circle, arrows and spider remain unchanged. The frontend plan is independent of the accepted pause/combat plan, requires the full script SHA-256 plus both complete function SHA-256 values, and is revoked on each script load. No archive or source script is written. Other frontend pages are not yet rescaled. Test main-menu labels including long entries and return from a level; F7 captures and a screenshot will establish actual rendering. Local portable guard tests passed; the Windows build and in-game appearance are not yet verified.
 
@@ -243,6 +243,6 @@ Frontend uppercase font trial: New Game F7 identifies separate title and centere
 
 Press **F9** while the game window is focused to save a lossless PNG of its client area to the automatically created `screenshots/` directory next to SpiderMan2k2Fix.exe. Each filename includes the local date and time; existing captures are never overwritten. No clipboard or Alt+Tab required. F7 retains its diagnostic purpose. This launcher-side capture copies only the visible client rectangle of the focused game in physical screen coordinates, with a temporary per-monitor DPI context where supported. Visible overlays inside that rectangle may appear; no pixels outside it are captured. A wholly black frame is rejected and reported (press F9 again after the transition). Native Windows and Wine must be validated. The launch log reports screenshot success or failure. No additional executable, DLL or external dependency.
 
-### Video menu read-only navigation trial
+### Historical video menu read-only navigation trial
 
 `--launch-video-lock-test` includes the accepted combined graphics/loading trial and adds an **experimental**, version-locked Video Options input/return-path change. The original editing/selection callbacks are disabled (verified under Wine). An experimental seven-row information display reuses the game's font and keeps the existing title/background. If native owner and frame recognition succeeds, it replaces the old controls without a separate Back caption; otherwise the original locked display remains. Escape and the original controller cancel callback are retained, and the original menu return/cleanup paths skip graphics setting changes. No effect on ordinary launches or `--launch-loading-test`. If menu navigation fails, use the existing combined test without this option. Test entering Video Options, attempting edits and Defaults/Custom Setup, then returning with Escape and re-entering; verify the original menu remains responsive. The page renderer is experimental; native Windows acceptance remains pending. The resource file on disk is unchanged.
