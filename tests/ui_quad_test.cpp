@@ -312,7 +312,7 @@ int main() {
     if(!bounds(tinted,bb)||!map(tinted,out,1920,1080)||
        enlarge_frontend_menu_text(tinted,out,bb,1920,1080)!=FrontendMenuText::none)return 84;
     // Actual build 94 Windows 1920x1200 carousel and animated START
-    // sample. Keep its original mapped geometry, without a second scale.
+    // sample. Test a separate guarded label scale, not generic menu sizing.
     Quad carousel{{{960,280,.000749167f,749167.f,0xffffffff,.001953125f,.001953125f},
                    {1728,280,.000749167f,749167.f,0xffffffff,.998046875f,.001953125f},
                    {960,920,.000749167f,749167.f,0xffffffff,.001953125f,.998046875f},
@@ -327,12 +327,32 @@ int main() {
                 {1298.23f,605.362f,.000331667f,331667.f,0xffffffff,.765625f,.263671875f}}};
     if(!bounds(start,bb)||!map(start,out,1920,1200))return 87;
     const auto start_mapped=out;
-    if(enlarge_frontend_menu_text(start,out,bb,1920,1200,context.seen())!=FrontendMenuText::none||
-       enlarge_frontend_menu_text(start,out,bb,1920,1200)!=FrontendMenuText::none)return 88;
+    if(enlarge_frontend_menu_text(start,out,bb,1920,1200,context.seen())!=FrontendMenuText::entry||
+       !bounds(out,after)||std::fabs(after.b-after.t-90.f)>.02f||
+       std::fabs((after.t+after.b)-(bb.t+bb.b))>.02f)return 88;
+    const float carousel_scale=90.f/(bb.b-bb.t);
+    const auto start_scaled=out;
+    if(std::fabs(after.l-(1280.f+(bb.l-1344.f)*carousel_scale))>.02f||
+       std::fabs(after.r-after.l-(bb.r-bb.l)*carousel_scale)>.02f)return 89;
+    auto next_start=start;for(auto& v:next_start)v.x+=25.f;
+    if(!bounds(next_start,bb)||!map(next_start,out,1920,1200)||
+       enlarge_frontend_menu_text(next_start,out,bb,1920,1200,context.seen())!=FrontendMenuText::entry||
+       std::fabs(out[0].x-start_scaled[0].x-25.f*carousel_scale)>.02f)return 189;
+    if(!bounds(start,bb)||!map(start,out,1920,1200)||
+       enlarge_frontend_menu_text(start,out,bb,1920,1200)!=FrontendMenuText::none)return 190;
     for(std::size_t i=0;i<out.size();++i)
-        if(out[i].x!=start_mapped[i].x||out[i].y!=start_mapped[i].y)return 89;
-    // Even a smaller width-fitted carousel glyph must not be changed
-    // during the recognized carousel pass.
+        if(out[i].x!=start_mapped[i].x||out[i].y!=start_mapped[i].y)return 191;
+    auto small_start=start;
+    for(auto& v:small_start){v.x=1344.f+(v.x-1344.f)*.6f;v.y=580.f+(v.y-580.f)*.6f;}
+    if(!bounds(small_start,bb)||!map(small_start,out,1920,1200)||
+       enlarge_frontend_menu_text(small_start,out,bb,1920,1200,true)!=FrontendMenuText::entry||
+       !bounds(out,after)||std::fabs((after.b-after.t)-2.f*(bb.b-bb.t))>.02f)return 192;
+    auto faded_start=start;for(auto& v:faded_start)v.diffuse=0x80ffffffu;
+    if(!bounds(faded_start,bb)||!map(faded_start,out,1920,1200)||
+       enlarge_frontend_menu_text(faded_start,out,bb,1920,1200,true)!=FrontendMenuText::none)return 193;
+    if(!bounds(carousel,bb)||!map(carousel,out,1920,1200)||
+       enlarge_frontend_menu_text(carousel,out,bb,1920,1200,true)!=FrontendMenuText::none)return 194;
+    // A central submenu glyph must not be changed during the carousel pass.
     auto submenu=menu_next;
     for(auto& v:submenu)v.y+=54.f;
     if(!bounds(submenu,bb)||!map(submenu,out,1920,1200)||
