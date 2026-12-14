@@ -2,7 +2,19 @@
 
 Modern compatibility, enhanced graphics and optional restoration of Xbox-exclusive content for Spider-Man (2002), original Windows release.
 
-**Status: development.** Automatic US 1.3 installation, integrity verification, borderless window management and the Bink video correction have been validated under Wine. Default-launch integration is being tested; HD rendering, FOV, controller integration and native Windows regression testing remain pending. This repository contains no original game assets or executables.
+**Status: development.** The combined US 1.3 widescreen, native font scaling, custom menu and SDL3 profile was accepted by the maintainer under Wine (build 190). Standard-launch integration is now a candidate on this branch, pending a normal-launch regression test. Native Windows regression of the combined profile, physical controller gameplay/hotplug and broader resolution support remain pending. This repository contains no original game assets or executables.
+
+## Standard launch candidate
+
+Run `SpiderMan2k2Fix.exe` without arguments (or use `--launch-borderless`). The launcher installs if needed, verifies US 1.3 and selects a profile using the primary display and `[Graphics] AspectRatio`.
+
+- `auto`: use the accepted combined widescreen profile within 640x480 through 1920x1200, strictly wider than 4:3 and no wider than 16:9. This includes native font compensation, centered 4:3 HUD, FOV, movie/audio fixes, SDL3, modern keyboard mapping, menu replacements and loading holds.
+- `4:3`: preserve the original 1024x768 reference rendering path, centered on the display. This comparison profile retains native controls; the complete SDL3/menu integration is not yet available in it.
+- Unsupported automatic display geometry: report the fallback and use the same classic reference profile. This includes 1366x768 (slightly wider than 16:9), ultrawide, QHD and 4K. No automatic display-mode change.
+
+`--launch-standard-test` selects the identical profile but always records a diagnostic journal. Ordinary launch honors `[Debug] Log=0` (default). The accepted `--launch-global-font-sdl3-test` and `--launch-classic` commands remain available unchanged for comparisons. The original verified executable and resource archives remain unchanged; corrections use a checked derived image and in-memory script edits. FPSLimit is still a configuration/probe setting, not an active in-game cap. Loading duration settings are best-effort at the observed native boundary and may be shortened by input, focus/device loss or pending messages.
+
+The research sections below document historical experiments and their original launch behavior; the standard-launch policy above takes precedence.
 
 ## Target game version
 
@@ -57,7 +69,7 @@ LoadingWaitDuration=2500
 Log=0
 ```
 
-Target: fullscreen borderless, desktop aspect for `auto` or centered original `4:3`, with the HUD and menus preserving their proportions. FPSLimit is an integer from 1 to 240 (provisional accepted range). Existing INIs lacking Graphics keys keep these defaults without being rewritten. `--diagnose-graphics` reports the primary display's planned scene and HUD rectangles and target frame period without starting the game. These are configuration and geometry calculations only: actual borderless rendering, camera/HUD corrections and FPS enforcement are not implemented in the game yet. 60 FPS gameplay stability is not validated.
+Target: fullscreen borderless, desktop aspect for `auto` or centered original `4:3`, with the HUD and menus preserving their proportions. FPSLimit is an integer from 1 to 240 (provisional accepted range). Existing INIs lacking Graphics keys keep these defaults without being rewritten. `--diagnose-graphics` reports the primary display's planned scene and HUD rectangles and target frame period without starting the game. The standalone diagnostic reports planned values only; actual rendering corrections are enabled by the combined profile described above. In-game FPS enforcement and 60 FPS gameplay stability are not validated.
 
 ### Loading screen duration (experimental)
 
@@ -66,7 +78,7 @@ The explicit `--launch-loading-test` command uses two independent minimum displa
 - `LoadingTipsDuration=5000`: screens with a recognized gameplay tip.
 - `LoadingWaitDuration=2500`: illustrated loading screens, including Please Wait without a recognized tip.
 
-Both are integer milliseconds from 0 to 30000. Zero disables the corresponding extra hold. Existing INIs receive only missing keys on the explicit loading trial; invalid values are reported rather than silently overwritten. Time already spent displaying the recognized screen counts toward the minimum; there is no extra wait for a long enough load. The final image is held only at the tested native loading boundary, with early Enter/Space continuation and release on focus/device loss or pending messages. F7 and F9 remain available. Ordinary launch is unchanged until the trial is validated; these settings currently apply only to `--launch-loading-test`.
+Both are integer milliseconds from 0 to 30000. Zero disables the corresponding extra hold. Existing INIs receive only missing keys on the explicit loading trial; invalid values are reported rather than silently overwritten. Time already spent displaying the recognized screen counts toward the minimum; there is no extra wait for a long enough load. The final image is held only at the tested native loading boundary, with early Enter/Space continuation and release on focus/device loss or pending messages. F7 and F9 remain available. These settings also apply to the combined standard widescreen candidate and its explicit combined trial. They do not apply to the classic reference profile.
 
 ### Standalone D3D8 presentation probe
 
@@ -93,7 +105,7 @@ Place the two original US CD images and the verified original `stm_patch_v1.3.ex
 
 ### Bink movie compatibility and normal launch
 
-Run SpiderMan2k2Fix.exe without arguments to install if necessary, verify the official US 1.3 files, and launch borderless. Keep the original CD2 available; media checks are unchanged.
+Run SpiderMan2k2Fix.exe without arguments to install if necessary, verify the official US 1.3 files, and select the standard borderless profile described above. Local media compatibility is enabled in the standard profile; the explicit `--launch-original` comparison can still require the original CD2.
 
 The original Bink library decodes correctly under Wine, but the game requests a whole-surface D3D8 CopyRects operation from a padded texture into a smaller backbuffer. Our standalone probe reproduces S_OK with zero transferred pixels; a bounded copy works. The game-side correction was confirmed by the maintainer under Wine. It is now selected automatically under Wine/Proton; native Windows uses the original movie path until regression testing. The correction creates the same hash-verified temporary local executable as the successful experiment, without overwriting SpiderMan.exe or modifying its receipt. A stale test file is never overwritten; normal shutdown removes only the known derived image. No Bink replacement, DXVK dependency, or proprietary assets are distributed.
 
