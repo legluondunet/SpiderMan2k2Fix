@@ -792,5 +792,27 @@ int main() {
        !bounds(out,after)||std::fabs(after.b-after.t-29.4f*1.4f)>.03f)return 197;
     if(enlarge_control_options_entry(control_row,out,bb,1920,1080,false))return 198;
     if(!bounds(compact_later,bb)||!enlarge_control_options_entry(compact_later,out,bb,1920,1080,true))return 199;
+    // Native font loading recognition: no vertex modification, and
+    // both text families preserve their original atlas aspect.
+    for(const auto dims:std::array<std::array<int,2>,3>{{{{1280,720}},{{1920,1080}},{{1920,1200}}}}) {
+        const int w=dims[0],h=dims[1];
+        const float sx=w/1024.f,sy=h/768.f;
+        for(bool is_tip:{false,true}) {
+            const float cx=(is_tip?.4f:.48f)*w,cy=(is_tip?.5f:.85f)*h;
+            const float hw=(is_tip?12.75f:14.45f)*sx*.5f,hh=24.65f*sy*.5f;
+            auto sample=make_build99_quad(cx-hw,cy-hh,cx+hw,cy+hh,
+                is_tip?.0000499148f:.0000665815f,is_tip?499167.f:665833.f,
+                is_tip?.66796875f:.857421875f,.068359375f,
+                is_tip?.6953125f:.888671875f,.123046875f);
+            if(!bounds(sample,bb)||!native_font_loading_candidate(sample,bb,w,h))return 200;
+            const auto ref=native_font_reference_bounds(bb,w,h);
+            if(std::fabs(ref.b-ref.t-24.65f)>.02f||
+               std::fabs(ref.r-ref.l-(is_tip?12.75f:14.45f))>.02f)return 201;
+            for(auto& v:sample)v.y-=.25f*h;
+            if(!bounds(sample,bb)||native_font_loading_candidate(sample,bb,w,h))return 202;
+            for(auto& v:sample){v.y+=.25f*h;v.z=.000331667f;v.rhw=331667.f;}
+            if(!bounds(sample,bb)||native_font_loading_candidate(sample,bb,w,h))return 203;
+        }
+    }
     return 0;
 }
