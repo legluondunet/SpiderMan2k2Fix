@@ -285,6 +285,7 @@ thread_local video_information_render::Frame video_page_frame;
 thread_local unsigned control_options_arrows=0;
 thread_local controller_guide::Evidence guide_frame;
 thread_local void* guide_device=nullptr;
+thread_local bool previous_guide_title=false;
 thread_local unsigned guide_reports=0;
 thread_local unsigned compact_font_reports=0;
 thread_local std::array<std::string,64> compact_font_seen{};
@@ -672,12 +673,29 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 if(guide_device!=d){guide_frame.reset();guide_device=d;}
                 submitted_guide_matte=controller_guide::matte(in,bounds,w,h);
                 submitted_guide_arrow=controller_guide::selector_arrow(in,bounds,w,h);
-                if(guide_frame.ready()) {
+                const std::string_view title(menu_title_evidence.title.data());
+                constexpr std::string_view controller_title="CONTROLLER?SETUP";
+                const bool current_guide=title==controller_title;
+                const bool title_continuing=previous_guide_title&&
+                    title.size()<=controller_title.size()&&controller_title.substr(0,title.size())==title;
+                // The exact controller selector arrows are obsolete in
+                // automatic mode. Retain their recognition as evidence,
+                // but do not submit the decorative arrow draw.
+                if(native_font_menu&&submitted_guide_arrow&&
+                   (guide_frame.mattes==3||current_guide||title_continuing)) {
+                    guide_frame.arrows|=submitted_guide_arrow;
+                    return S_OK;
+                }
+                // Do not wait for both animated arrows if the current
+                // native title and matte already establish ownership.
+                const bool guide_owned=guide_frame.ready()||
+                    (native_font_menu&&guide_frame.mattes==3&&(current_guide||title_continuing));
+                if(guide_owned) {
                     if(controller_guide::footer_glyph(in,recognition_bounds,w,h)) {
                         if(!guide_frame.drawn) {
                             const auto family=controller_guide::family(sdl3_runtime::selected_vendor());
                             auto body=controller_guide::page(family,w,h,in[0]);
-                            auto footer=controller_guide::footer_page(family,w,h,in[0]);
+                            auto footer=controller_guide::footer_page(family,w,h,in[0],native_font_menu);
                             if(!body.empty()&&!footer.empty()) {
                                 bool ok=true;
                                 for(const auto& q:body)if(FAILED(draw(d,primitive,count,q.data(),stride))){ok=false;break;}
@@ -686,7 +704,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                                 if(ok&&guide_reports<12) {
                                     ++guide_reports;
                                     log_line(std::string("controller_guide_render=drawn family=")+controller_guide::name(family)+
-                                        " rows=13 native_atlas=1 footer_arrows=preserved\n",false,false,true);
+                                        " rows=13 native_atlas=1 footer_arrows="+(native_font_menu?"hidden":"preserved")+"\n",false,false,true);
                                 }
                             }
                         }
@@ -930,6 +948,8 @@ void observe_presented_menu_title(bool presented) noexcept {
             }
         }catch(...){}
     }
+    previous_guide_title=presented&&guide_native_rows_hidden&&
+        std::string_view(menu_title_evidence.title.data())=="CONTROLLER?SETUP";
     previous_control_family=presented&&guide_native_rows_hidden&&!frontend_carousel.seen()&&
         video_information_render::control_family_guard(menu_title_evidence.title.data(),false,
             frontend_carousel.compact_submenu(),false);
@@ -1227,7 +1247,7 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
     typography_logged.fill(false);
     frontend_plan.clear();
     frontend_logged.fill(false);
-    guide_native_rows_hidden=false;guide_frame.reset();guide_device=nullptr;
+    guide_native_rows_hidden=false;guide_frame.reset();guide_device=nullptr;previous_guide_title=false;
     controls_native_font=false;previous_control_family=false;
     video_locked_script=0;compact_mouse_menu=false;video_page_owner=false;video_page_frame.reset();control_options_arrows=0;menu_title_evidence={};menu_title_context.reset();
     combat_panel_seen=false;
