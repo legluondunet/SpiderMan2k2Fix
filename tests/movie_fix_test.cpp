@@ -9,6 +9,7 @@
 #include "native_gamepad_mapping_patch.h"
 #include "script_observation.h"
 #include "fov_test.h"
+#include "native_font_patch.h"
 int main() {
     using namespace movie_fix;
     static_assert(enabled(Policy::automatic,true));
@@ -232,5 +233,53 @@ int main() {
     gm::apply(mouse);
     if(mouse!=expected_gm||target(gm::branch_at)!=gm::unsupported_at)return 87;
     try{gm::apply(mouse);return 88;}catch(const std::runtime_error&){}
+    // Native font prototype: the two globals remain the sole metric
+    // multiplier. Rendering scales its two arguments, not individual glyphs.
+    namespace nf=native_font_patch;
+    std::vector<unsigned char> font(image_size,0x55);
+    std::copy(nf::init_original.begin(),nf::init_original.end(),font.begin()+nf::init);
+    std::copy(nf::entry_original.begin(),nf::entry_original.end(),font.begin()+nf::entry);
+    std::fill(font.begin()+nf::cave,font.begin()+nf::entry,0xcc);
+    put32(font,nf::one-0x400000,0x3f800000);
+    for(auto p:nf::render_products) {
+        font[p.at]=0xd8;font[p.at+1]=0x0d;put32(font,p.at+2,p.address);
+    }
+    for(auto p:nf::metric_products) {
+        font[p.at]=p.at==0x3aec90?0xd9:0xd8;
+        font[p.at+1]=p.at==0x3aec90?0x05:0x0d;put32(font,p.at+2,p.address);
+    }
+    const auto original_font=font;
+    nf::apply(font,768);
+    if(font!=original_font)return 89;
+    for(auto at:{nf::init,nf::entry,nf::cave,nf::entry-1,
+                 std::size_t(nf::one-0x400000),nf::render_products[1].at+2,nf::metric_products[2].at}) {
+        auto wrong=font;wrong[at]^=1;const auto saved=wrong;
+        try{nf::apply(wrong,1080);return 90;}catch(const std::runtime_error&){}
+        if(wrong!=saved)return 91;
+    }
+    for(unsigned h:{0u,479u,2049u}) {
+        try{nf::apply(font,h);return 92;}catch(const std::runtime_error&){}
+        if(font!=original_font)return 93;
+    }
+    for(unsigned h:{480u,600u,1080u,1200u,1440u,2048u}) {
+        auto trial=font;nf::apply(trial,h);
+        auto expected=font;
+        put32(expected,nf::init+6,nf::bits(float(h)/768.f));
+        put32(expected,nf::init+16,nf::bits(float(h)/768.f));
+        for(auto p:nf::render_products)put32(expected,p.at+2,nf::one);
+        std::copy(nf::entry_branch.begin(),nf::entry_branch.end(),expected.begin()+nf::entry);
+        std::copy(nf::thunk.begin(),nf::thunk.end(),expected.begin()+nf::cave);
+        if(trial!=expected)return 94;
+        for(auto p:nf::metric_products)if(get32(trial,p.at+2)!=p.address)return 95;
+        if(std::uint32_t(nf::entry+5)+get32(trial,nf::entry+1)!=nf::cave||
+           std::uint32_t(nf::cave+51)+get32(trial,nf::cave+47)!=nf::entry+10||
+           std::uint32_t(0x400000+nf::cave+6)+get32(trial,nf::cave+13)!=nf::x_global||
+           std::uint32_t(0x400000+nf::cave+6)+get32(trial,nf::cave+27)!=nf::y_global)return 96;
+        const auto applied=trial;
+        try{nf::apply(trial,h);return 97;}catch(const std::runtime_error&){}
+        if(trial!=applied)return 98;
+    }
+    if(nf::bits(nf::scale(1080))!=0x3fb40000u||
+       nf::bits(nf::scale(1200))!=0x3fc80000u)return 99;
     return 0;
 }
