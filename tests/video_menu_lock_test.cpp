@@ -111,5 +111,29 @@ int main() {
     if(verify(data.data(),data.size(),false,verified_hash))return 28;
     data=before;data[0]^=1;
     if(verify(data.data(),data.size(),false,verified_hash))return 29;
+    data=before;
+    controller_reference::copy_edit(data.data(),true);
+    for(const auto& e:control_font::edits)
+        std::copy(e.original.begin(),e.original.end(),data.begin()+e.offset);
+    normalized=data;
+    controller_reference::copy_edit(normalized.data(),false);
+    mouse_menu::copy_edits(normalized.data(),false);
+    reveal_timing::copy_literals(normalized.data(),false);
+    if(!control_font::verify(data.data(),data.size(),false,verified_hash))return 30;
+    const auto unscaled=data;
+    control_font::copy_edits(data.data(),true);
+    if(!control_font::verify(data.data(),data.size(),true,verified_hash))return 31;
+    for(const auto& e:control_font::edits) {
+        if(data[e.offset]!=1||data[e.offset+1]!=0x16)return 32;
+        // No instruction may modify the shared setup functions.
+        if(e.offset<98222||e.offset>=101386)return 33;
+    }
+    if(!std::equal(keyboard_call.begin(),keyboard_call.end(),data.begin()+107090+866))return 34;
+    control_font::copy_edits(data.data(),false);
+    if(data!=unscaled)return 35;
+    data[control_font::edits.back().offset+3]^=1;
+    if(control_font::verify(data.data(),data.size(),false,verified_hash))return 36;
+    data=unscaled;data[0]^=1;
+    if(control_font::verify(data.data(),data.size(),false,verified_hash))return 37;
     return 0;
 }

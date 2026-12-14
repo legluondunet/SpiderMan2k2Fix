@@ -377,6 +377,7 @@ public:
     void reset(){seen_=false;submenu_=false;compact_mattes_=0;}
     bool seen()const{return seen_;}
     bool compact_submenu()const{return compact_mattes_==3&&!seen_;}
+    bool legacy_submenu()const{return submenu_&&!seen_;}
     bool submenu()const{return (submenu_||compact_mattes_==3)&&!seen_;}
     void observe(const Quad& q,const Bounds& b,int w,int h) {
         if(!combat_layout_size(w,h)){reset();return;}

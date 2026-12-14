@@ -100,5 +100,15 @@ int main() {
         }
         if(mask!=63)return 15;
     }
+    if(!control_family_guard("KEYBOARD?SETUP",false,false,false)||
+       !control_family_guard("KEYBOARD?SETUP??",false,false,false)||
+       !control_family_guard("CONTROL?OPTIONS",false,false,false)||
+       !control_family_guard("CONTROLLER?SETUP",false,false,false))return 36;
+    if(!control_family_guard("",true,false,false)||
+       !control_family_guard("CONTROL?",false,true,false))return 37;
+    if(control_family_guard("VIDEO?OPTIONS",true,true,false)||
+       control_family_guard("AUDIO?OPTIONS",true,true,false)||
+       control_family_guard("CONTROLLER?SETUP",true,true,true)||
+       control_family_guard("",false,false,false))return 38;
     return 0;
 }

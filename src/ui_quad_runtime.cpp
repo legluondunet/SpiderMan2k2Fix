@@ -291,8 +291,8 @@ thread_local unsigned guide_forward_reports=0;
 thread_local std::array<std::string,48> guide_forward_seen{};
 thread_local std::uintptr_t video_locked_script=0;
 thread_local bool compact_mouse_menu=false;
-thread_local bool controls_source_owner=false;
-thread_local unsigned controls_owner_reports=0;
+thread_local bool controls_native_font=false;
+thread_local bool previous_control_family=false;
 thread_local bool video_page_owner=false;
 thread_local unsigned video_page_reports=0;
 thread_local bool video_signature_reported=false;
@@ -713,28 +713,33 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 control_options_arrows|=ui_quad::control_options_arrow(in,bounds,int(v.width),int(v.height));
             }else if(!frontend_geometry_enabled())control_options_arrows=0;
             if(valid&&mapped&&frontend_geometry_enabled()) {
+                const auto current_title=std::string_view(menu_title_evidence.title.data());
+                // Never run the generic per-glyph body enlargement over
+                // the shared Keyboard/Controller Setup widgets. In the
+                // parent page the native source already scales the whole
+                // text widget, before any glyph is submitted.
+                const bool control_family=guide_native_rows_hidden&&
+                    video_information_render::control_family_guard(current_title,previous_control_family,
+                        frontend_carousel.compact_submenu(),frontend_carousel.seen());
+                const bool native_body=control_family&&
+                    (controls_native_font||current_title!="CONTROL?OPTIONS");
+                const bool title_quad=ui_quad::combat_depth(in,.0000816667f,81666.8f);
                 frontend_width=ui_quad::restore_frontend_width(in,corrected,bounds,int(v.width),int(v.height));
-                if(frontend_width==ui_quad::FrontendWidth::none) {
-                    const auto current_title=std::string_view(menu_title_evidence.title.data());
-                    const bool current_controls=compact_mouse_menu&&!frontend_carousel.seen()&&
-                        (controls_source_owner||current_title=="CONTROL?OPTIONS");
-                    if(ui_quad::enlarge_control_options_entry(in,corrected,bounds,int(v.width),int(v.height),
-                            current_controls)) {
-                        frontend_menu_text=ui_quad::FrontendMenuText::entry;
-                    }
-                    else if(ui_quad::enlarge_compact_vibration(in,corrected,bounds,int(v.width),int(v.height),
+                if(frontend_width==ui_quad::FrontendWidth::none&&(!native_body||title_quad)) {
+                    if(!native_body&&ui_quad::enlarge_compact_vibration(in,corrected,bounds,int(v.width),int(v.height),
                             compact_mouse_menu&&menu_title_context.controls(frontend_carousel.submenu()))) {
                         frontend_menu_text=ui_quad::FrontendMenuText::entry;
                     }
-                    else if(ui_quad::enlarge_control_options_label(in,corrected,bounds,int(v.width),int(v.height),
+                    else if(!native_body&&ui_quad::enlarge_control_options_label(in,corrected,bounds,int(v.width),int(v.height),
                             menu_title_context.controls(frontend_carousel.submenu())?3u:control_options_arrows,
                             !frontend_carousel.seen())) {
                         frontend_menu_text=ui_quad::FrontendMenuText::entry;
                     }
-                    else frontend_menu_text=ui_quad::enlarge_frontend_menu_text(in,corrected,bounds,int(v.width),int(v.height),frontend_carousel.seen(),frontend_carousel.submenu());
+                    else frontend_menu_text=ui_quad::enlarge_frontend_menu_text(in,corrected,bounds,int(v.width),int(v.height),
+                        frontend_carousel.seen(),frontend_carousel.legacy_submenu());
                 }
-                if(frontend_width==ui_quad::FrontendWidth::none&&frontend_menu_text==ui_quad::FrontendMenuText::none)
-                    frontend_detail=ui_quad::enlarge_frontend_detail(in,corrected,bounds,int(v.width),int(v.height),frontend_carousel.submenu());
+                if(!native_body&&frontend_width==ui_quad::FrontendWidth::none&&frontend_menu_text==ui_quad::FrontendMenuText::none)
+                    frontend_detail=ui_quad::enlarge_frontend_detail(in,corrected,bounds,int(v.width),int(v.height),frontend_carousel.legacy_submenu());
                 exit_seam_centered=ui_quad::center_exit_seam(in,corrected,bounds,int(v.width),int(v.height));
             }
             if(valid&&enabled&&typography_enabled()) {
@@ -915,6 +920,9 @@ void observe_presented_menu_title(bool presented) noexcept {
             }
         }catch(...){}
     }
+    previous_control_family=presented&&guide_native_rows_hidden&&!frontend_carousel.seen()&&
+        video_information_render::control_family_guard(menu_title_evidence.title.data(),false,
+            frontend_carousel.compact_submenu(),false);
     menu_title_context.present(menu_title_evidence.title.data(),frontend_carousel.submenu(),
         presented&&video_lock_trial_enabled()&&video_locked_script);
     menu_title_evidence={};
@@ -1200,7 +1208,7 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
     frontend_plan.clear();
     frontend_logged.fill(false);
     guide_native_rows_hidden=false;guide_frame.reset();guide_device=nullptr;
-    controls_source_owner=false;
+    controls_native_font=false;previous_control_family=false;
     video_locked_script=0;compact_mouse_menu=false;video_page_owner=false;video_page_frame.reset();control_options_arrows=0;menu_title_evidence={};menu_title_context.reset();
     combat_panel_seen=false;
     combat_geometry_samples=0;
@@ -1240,6 +1248,12 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                 bool video_already_locked=false;
                 // Normalize only the private snapshot, and require the complete
                 // known locked digest after reversing both independent edits.
+                bool control_font_already_applied=false;
+                if(dialog_trial&&video_lock_trial_enabled()&&
+                   video_menu_lock::control_font::verify(copy.data(),copy.size(),true,script_sha)) {
+                    video_menu_lock::control_font::copy_edits(copy.data(),false);
+                    control_font_already_applied=true;
+                }
                 bool controller_already_applied=false;
                 if(dialog_trial&&video_lock_trial_enabled()&&
                    video_menu_lock::controller_reference::verify(copy.data(),copy.size(),true,script_sha)) {
@@ -1391,6 +1405,20 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                                 }
                                 line<<" controller_reference="<<guide_status
                                     <<" scope=controller_entry_only keyboard_show_unchanged=1";
+                                const char* font_status="disabled";
+                                if(guide_native_rows_hidden) {
+                                    font_status="guard_rejected";
+                                    if(control_font_already_applied)font_status="already_applied";
+                                    else if(!writable)font_status="buffer_not_writable";
+                                    else if(video_menu_lock::control_font::verify(live,size,false,script_sha)) {
+                                        video_menu_lock::control_font::copy_edits(live,true);
+                                        font_status="applied";
+                                    }
+                                    controls_native_font=std::strcmp(font_status,"applied")==0||
+                                        std::strcmp(font_status,"already_applied")==0;
+                                }
+                                line<<" control_options_native_font="<<font_status
+                                    <<" normal_scale=1.4 selected_scale=1.96";
                             }
                             line<<" video_menu_lock="<<lock_status<<" visual_redesign=trial";
                         }
@@ -1416,24 +1444,6 @@ extern "C" std::uint32_t __cdecl SpiderMan2k2FixPauseLiteral(const void* instruc
     if(frontend_plan.armed) {
         if(video_locked_script) {
             const auto ip=reinterpret_cast<std::uintptr_t>(instruction);
-            // Controller main-page ownership from exact audited VM
-            // literal offsets, independent of the animated matte.
-            if(compact_mouse_menu) {
-                const bool enter=(ip==video_locked_script+98222+8&&bits==0x41100000u)||
-                    (ip==video_locked_script+99840+8&&bits==0u);
-                const bool leave=(ip==video_locked_script+107090+256&&bits==0x3f800000u)||
-                    (ip==video_locked_script+107090+832&&bits==0x40000000u)||
-                    (ip==video_locked_script+117582+60&&bits==0x40a00000u);
-                if(enter||leave) {
-                    const bool value=enter;
-                    if(controls_source_owner!=value&&controls_owner_reports<24) {
-                        ++controls_owner_reports;
-                        log_line(value?"control_options_owner=entered source=vm\n":
-                            "control_options_owner=left source=vm\n",false,false,true);
-                    }
-                    controls_source_owner=value;
-                }
-            }
             // Original ascreen_settings::position_buttons / show_buttons
             // literals. Scope to the already verified locked script only;
             // this observation never changes the VM value or dispatch.

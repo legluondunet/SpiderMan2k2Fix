@@ -727,7 +727,7 @@ int main() {
     if(setup.submenu())return 184;
     if(!bounds(setup_lower,bb))return 185;
     setup.observe(setup_lower,bb,1920,1080);
-    if(!setup.submenu()||!setup.compact_submenu())return 186;
+    if(!setup.submenu()||!setup.compact_submenu()||setup.legacy_submenu())return 186;
     setup.reset();
     if(setup.submenu())return 187;
     // One matte from each different frame must not combine.
