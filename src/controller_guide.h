@@ -138,16 +138,16 @@ struct Evidence {
     void reset() noexcept {*this={};}
     bool ready() const noexcept {return mattes==3&&arrows==3;}
 };
-inline std::vector<ui_quad::Quad> footer_page(Family f,int w,int h,const ui_quad::Vertex& original) {
+inline std::vector<ui_quad::Quad> footer_page(Family f,int w,int h,const ui_quad::Vertex& original,bool centered=false) {
     std::vector<ui_quad::Quad> out;
     if(w<640||h<480||w>2048||h>2048)return out;
     const auto canvas=graphics::fit_4_3(w,h);
     const auto label=footer(f);
-    const float scale=.00052f*h;
+    const float scale=centered?.00078f*canvas.h:.00052f*h;
     using namespace video_information_render;
     // Native arrows are asymmetric, centered around x=.35 of original
     // screen space before the existing 4:3 map.
-    const float center=canvas.x+.35f*canvas.w;
+    const float center=canvas.x+(centered?.5f:.35f)*canvas.w;
     text(out,label,center-text_width(label,scale)*.5f,.87f*h,scale,original);
     return out;
 }
