@@ -327,10 +327,10 @@ int main() {
                 {1298.23f,605.362f,.000331667f,331667.f,0xffffffff,.765625f,.263671875f}}};
     if(!bounds(start,bb)||!map(start,out,1920,1200))return 87;
     const auto start_mapped=out;
+    constexpr float carousel_scale=1.8f;
     if(enlarge_frontend_menu_text(start,out,bb,1920,1200,context.seen())!=FrontendMenuText::entry||
-       !bounds(out,after)||std::fabs(after.b-after.t-90.f)>.02f||
-       std::fabs((after.t+after.b)-(bb.t+bb.b))>.02f)return 88;
-    const float carousel_scale=90.f/(bb.b-bb.t);
+       !bounds(out,after)||std::fabs(after.b-after.t-(bb.b-bb.t)*carousel_scale)>.02f||
+       std::fabs(after.t-(576.f+(bb.t-576.f)*carousel_scale))>.02f)return 88;
     const auto start_scaled=out;
     if(std::fabs(after.l-(1280.f+(bb.l-1344.f)*carousel_scale))>.02f||
        std::fabs(after.r-after.l-(bb.r-bb.l)*carousel_scale)>.02f)return 89;
@@ -342,16 +342,30 @@ int main() {
        enlarge_frontend_menu_text(start,out,bb,1920,1200)!=FrontendMenuText::none)return 190;
     for(std::size_t i=0;i<out.size();++i)
         if(out[i].x!=start_mapped[i].x||out[i].y!=start_mapped[i].y)return 191;
+    // Synthetic smaller translucent trail uses the historically observed
+    // second depth and the same atlas. Its offset and relative size
+    // must use exactly the same transform as the foreground.
     auto small_start=start;
-    for(auto& v:small_start){v.x=1344.f+(v.x-1344.f)*.6f;v.y=580.f+(v.y-580.f)*.6f;}
+    for(auto& v:small_start){
+        v.x=1344.f+(v.x-1344.f)*.6f+4.f;
+        v.y=580.f+(v.y-580.f)*.6f-6.f;
+        v.z=.000248333f;v.rhw=248333.f;v.diffuse=0x80ffffffu;
+    }
     if(!bounds(small_start,bb)||!map(small_start,out,1920,1200)||
        enlarge_frontend_menu_text(small_start,out,bb,1920,1200,true)!=FrontendMenuText::entry||
-       !bounds(out,after)||std::fabs((after.b-after.t)-2.f*(bb.b-bb.t))>.02f)return 192;
-    auto faded_start=start;for(auto& v:faded_start)v.diffuse=0x80ffffffu;
-    if(!bounds(faded_start,bb)||!map(faded_start,out,1920,1200)||
-       enlarge_frontend_menu_text(faded_start,out,bb,1920,1200,true)!=FrontendMenuText::none)return 193;
+       !bounds(out,after)||std::fabs((after.b-after.t)-carousel_scale*(bb.b-bb.t))>.02f)return 192;
+    for(std::size_t i=0;i<out.size();++i) {
+        if(std::fabs((out[i].x-start_scaled[i].x)-(small_start[i].x-start[i].x)*carousel_scale)>.02f||
+           std::fabs((out[i].y-start_scaled[i].y)-(small_start[i].y-start[i].y)*carousel_scale)>.02f||
+           out[i].diffuse!=small_start[i].diffuse||out[i].z!=small_start[i].z||
+           out[i].u!=small_start[i].u||out[i].v!=small_start[i].v)return 193;
+    }
     if(!bounds(carousel,bb)||!map(carousel,out,1920,1200)||
        enlarge_frontend_menu_text(carousel,out,bb,1920,1200,true)!=FrontendMenuText::none)return 194;
+    auto wrong_carousel_atlas=small_start;
+    for(auto& v:wrong_carousel_atlas)if(v.v>.2f)v.v+=.01f;
+    if(!bounds(wrong_carousel_atlas,bb)||!map(wrong_carousel_atlas,out,1920,1200)||
+       enlarge_frontend_menu_text(wrong_carousel_atlas,out,bb,1920,1200,true)!=FrontendMenuText::none)return 195;
     // A central submenu glyph must not be changed during the carousel pass.
     auto submenu=menu_next;
     for(auto& v:submenu)v.y+=54.f;
