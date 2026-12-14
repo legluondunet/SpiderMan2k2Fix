@@ -672,6 +672,28 @@ inline bool enlarge_compact_vibration(const Quad& in,Quad& out,const Bounds& b,i
 }
 // Loading F7: Please Wait and central hints share the 28/512 atlas
 // row but occupy separate depths. Preserve line centers and logo.
+// The native font experiment changes glyph dimensions before the
+// rendering hook. Recover reference cell dimensions for recognition
+// only; never use these bounds to change a submitted vertex.
+inline Bounds native_font_reference_bounds(const Bounds& b,int w,int h) noexcept {
+    if(w<=0||h<=0)return b;
+    const float cx=(b.l+b.r)*.5f,cy=(b.t+b.b)*.5f;
+    const float hw=(b.r-b.l)*.5f*1024.f/w,hh=(b.b-b.t)*.5f*768.f/h;
+    return {cx-hw,cy-hh,cx+hw,cy+hh};
+}
+inline bool native_font_loading_candidate(const Quad& q,const Bounds& b,int w,int h) {
+    if(!combat_layout_size(w,h)||b.l<0||b.r>w)return false;
+    const auto ref=native_font_reference_bounds(b,w,h);
+    // Original 1080p captures: 20.52--29.16 pixel cells. Native
+    // reference sizes are fixed pixels, not a fraction of the display.
+    if(ref.b-ref.t<20.5f||ref.b-ref.t>29.2f||
+       ref.r-ref.l<=0||ref.r-ref.l>43.2f)return false;
+    const float cy=(b.t+b.b)*.5f/h;
+    const bool wait=combat_depth(q,.0000665815f,665833.f)&&
+        cy>=.82f&&cy<=.88f&&ref.l>=.35f*w&&ref.r<=.65f*w;
+    const bool tip=combat_depth(q,.0000499148f,499167.f)&&cy>=.43f&&cy<=.58f;
+    return (wait||tip)&&detail_glyph(q,ref,.0546875f);
+}
 inline bool enlarge_loading_text(const Quad& in,Quad& out,const Bounds& b,int w,int h) {
     if(!combat_layout_size(w,h)||b.b-b.t<.019f*h||b.b-b.t>.027f*h||
        b.r-b.l<=0||b.r-b.l>.04f*h||b.l<0||b.r>w)return false;
