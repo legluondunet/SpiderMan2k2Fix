@@ -34,6 +34,27 @@ inline std::uint32_t activity(const Sample& s,std::uint32_t previous) noexcept {
     return result;
 }
 struct Result {Id owner=0;bool ready=false;bool ambiguous=false;};
+// Visual input hints are deliberately independent from the input owner.
+// A connected idle pad does not replace keyboard prompts; only a fresh
+// deliberate control edge does. Start is a meaningful prompt event
+// even though it must never claim ownership in the gameplay policy.
+class PromptSource {
+    Id active_=0,previous_owner_=0;
+    std::uint32_t activity_=0;
+public:
+    void reset() noexcept {*this={};}
+    void keyboard() noexcept {active_=0;}
+    void update(Result owner,const Sample& sample) noexcept {
+        if(!owner.ready||!owner.owner) {reset();return;}
+        if(active_&&active_!=owner.owner)active_=0;
+        const auto previous=previous_owner_==owner.owner?activity_:0u;
+        const auto next=activity(sample,previous)|(sample.buttons&(1u<<6));
+        if(!owner.ambiguous&&(next&~previous))active_=owner.owner;
+        previous_owner_=owner.owner;activity_=next;
+    }
+    Id owner() const noexcept {return active_;}
+};
+
 // A consumer must use this gated snapshot, never the raw sample of an
 // unarmed owner. Also fail closed if the owner vanished between scans.
 inline Sample selected_sample(const Samples& samples,const Result& selection) noexcept {
