@@ -686,8 +686,30 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     guide_frame.arrows|=submitted_guide_arrow;
                     return S_OK;
                 }
-                // Do not wait for both animated arrows if the current
-                // native title and matte already establish ownership.
+                // In the global profile the selector's show() calls
+                // are disabled in the authenticated script. Draw from
+                // the last verified title glyph instead: the title uses
+                // the same native 512x512 atlas, and remains present
+                // even though the old footer is no longer submitted.
+                if(native_font_menu&&!guide_frame.drawn&&current_guide&&
+                   ui_quad::combat_depth(in,.0000816667f,81666.8f)) {
+                    const auto family=controller_guide::family(sdl3_runtime::selected_vendor());
+                    const auto body=controller_guide::page(family,w,h,in[0]);
+                    const auto footer=controller_guide::footer_page(family,w,h,in[0],true);
+                    if(!body.empty()&&!footer.empty()) {
+                        bool ok=true;
+                        for(const auto& q:body)if(FAILED(draw(d,primitive,count,q.data(),stride))){ok=false;break;}
+                        if(ok)for(const auto& q:footer)if(FAILED(draw(d,primitive,count,q.data(),stride))){ok=false;break;}
+                        guide_frame.drawn=ok;
+                        if(ok&&guide_reports<12) {
+                            ++guide_reports;
+                            log_line(std::string("controller_guide_render=drawn family=")+controller_guide::name(family)+
+                                " rows=13 native_atlas=1 footer_arrows=hidden source=title_atlas\n",false,false,true);
+                        }
+                    }
+                }
+                // Legacy trial still uses the original footer as its
+                // atlas trigger. Keep that reference path unchanged.
                 const bool guide_owned=guide_frame.ready()||
                     (native_font_menu&&guide_frame.mattes==3&&(current_guide||title_continuing));
                 if(guide_owned) {
@@ -1316,7 +1338,8 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                         <<" frontend_plan="<<(armed?"armed":"not_armed")
                         <<" legacy_font_operands=unchanged frontend_literals=0"
                         <<" video_menu_lock="<<status<<" mouse_menu_trial="<<status
-                        <<" controller_reference="<<status<<" video_reveal_timing="<<status
+                        <<" controller_reference="<<status<<" controller_selector="<<status
+                        <<" video_reveal_timing="<<status
                         <<" modified="<<dialog_modified<<"\n";
                     log_line(line.str(),false,false,true);
                     return result;
