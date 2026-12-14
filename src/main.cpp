@@ -2471,8 +2471,10 @@ static void migrate_legacy_keyboard(const fs::path& game) {
 static int native_launch(NativeMode mode=NativeMode::borderless,
                          movie_fix::Policy policy=movie_fix::Policy::automatic,bool hd=false,bool trace_audio=false,bool audio_fix=false,bool local_media=true,bool ui_test=false,bool fov_trial=false,bool original_ui=false,bool typography_trial=false,bool force_classic=false,bool trace_loading=false,bool loading_trial=false,bool video_lock_trial=false,bool sdl3_trial=false,bool gamepad_mapping_trial=false,bool sdl3_menu_trial=false,bool font_reference=false,bool global_font_trial=false) {
     const auto root=executable_dir(), game=root/L"game";
+    const bool global_font_gameplay=global_font_trial&&fov_trial;
     require(!global_font_trial||font_reference,"Global font trial requires isolated reference mode");
-    require(!font_reference||(hd&&ui_test&&(original_ui||global_font_trial)&&!fov_trial&&!typography_trial&&!loading_trial&&!sdl3_trial),"Font reference requires passive native UI observation");
+    require(!global_font_gameplay||(!original_ui&&!force_classic&&audio_fix),"Global font gameplay trial requires mapped widescreen UI and audio fix");
+    require(!font_reference||(hd&&ui_test&&(original_ui||global_font_trial)&&(!fov_trial||global_font_gameplay)&&!typography_trial&&!loading_trial&&!sdl3_trial),"Font reference requires passive native UI observation");
     require(!sdl3_trial||video_lock_trial,"SDL3 read-only trial requires combined menu trial");
     require(!gamepad_mapping_trial||sdl3_trial,"Native gamepad mapping isolation requires SDL3 observation");
     require(!sdl3_menu_trial||gamepad_mapping_trial,"SDL3 frontend events require native isolation");
@@ -2498,7 +2500,7 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
         (force_classic||(!font_reference&&settings.aspect==graphics::Aspect::classic));
     if(font_reference) {
         settings.aspect=classic?graphics::Aspect::classic:graphics::Aspect::automatic;
-        std::cout<<"font_reference=1 scope=native_ui_geometry profile="<<(classic?"1024x768":"desktop")<<" typography=off\n";
+        std::cout<<"font_reference=1 scope="<<(global_font_gameplay?"global_font_gameplay":"native_ui_geometry")<<" profile="<<(classic?"1024x768":"desktop")<<" typography=off\n";
     }
     if(classic) {
         require((!ui_test||font_reference)&&!fov_trial&&!typography_trial,"Classic reference mode excludes widescreen/UI typography trials; set AspectRatio=auto for those tests");
@@ -2561,7 +2563,7 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
     BOOL created=FALSE;
     DWORD create_error=0;
     {
-        std::optional<ChildTraceEnvironment> env,aspect_env,ui_env,typography_env,loading_env,tip_duration_env,wait_duration_env,video_lock_env,sdl3_env,sdl3_menu_env;
+        std::optional<ChildTraceEnvironment> env,aspect_env,ui_env,typography_env,loading_env,tip_duration_env,wait_duration_env,video_lock_env,sdl3_env,sdl3_menu_env,global_geometry_env;
         if(hd) {
             env.emplace(L"SPIDERMAN2K2FIX_MOVIE_TRACE",trace_file.c_str());
             const bool automatic=settings.aspect==graphics::Aspect::automatic;
@@ -2569,6 +2571,8 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
             std::cout<<"movie_aspect_requested="<<(automatic?"auto":"4:3")<<"\n";
             if(ui_test)ui_env.emplace(L"SPIDERMAN2K2FIX_UI_MODE",original_ui?L"original":L"corrected");
             typography_env.emplace(L"SPIDERMAN2K2FIX_TYPOGRAPHY",typography_trial?L"trial":L"off");
+            global_geometry_env.emplace(L"SPIDERMAN2K2FIX_GLOBAL_FONT_GEOMETRY",global_font_gameplay?L"on":L"off");
+            if(global_font_gameplay)std::cout<<"global_font_gameplay=1 geometry_plans=read_only legacy_font_scaling=off\n";
             loading_env.emplace(L"SPIDERMAN2K2FIX_LOADING_TRIAL",loading_trial?L"on":L"off");
             video_lock_env.emplace(L"SPIDERMAN2K2FIX_VIDEO_LOCK_TRIAL",video_lock_trial?L"on":L"off");
             sdl3_env.emplace(L"SPIDERMAN2K2FIX_SDL3_TRIAL",sdl3_trial?L"on":L"off");
@@ -3082,7 +3086,7 @@ static bool runtime_log_enabled() {
 static int run(const std::vector<fs::path>& args) {
     try {
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--audit-cd2-resources [image]\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--launch-classic\n--diagnose-font-reference [--classic]\n--launch-global-font-test [--classic]\n--launch-global-font-ui-test\n--launch-ui-test [--original-ui]\n--launch-fov-test [--original-ui]\n--launch-typography-test\n--diagnose-loading\n--launch-loading-test\n--launch-video-lock-test\n--launch-sdl3-test\n--launch-sdl3-isolation-test\n--launch-sdl3-menu-test\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--inspect-menu-resources [package]\n--inspect-script-index\n--probe-controller-hotplug\n--probe-sdl3\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix research diagnostic\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--audit-cd2-resources [image]\n--launch-windowed\n--launch-borderless\n--launch-movie-fix\n--launch-original\n--launch-hd\n--launch-classic\n--diagnose-font-reference [--classic]\n--launch-global-font-test [--classic]\n--launch-global-font-ui-test\n--launch-global-font-gameplay-test\n--launch-ui-test [--original-ui]\n--launch-fov-test [--original-ui]\n--launch-typography-test\n--diagnose-loading\n--launch-loading-test\n--launch-video-lock-test\n--launch-sdl3-test\n--launch-sdl3-isolation-test\n--launch-sdl3-menu-test\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--inspect-menu-resources [package]\n--inspect-script-index\n--probe-controller-hotplug\n--probe-sdl3\n--runtime-check\n(no arguments: install if absent, verify, start borderless with automatic movie compatibility)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
@@ -3119,6 +3123,7 @@ static int run(const std::vector<fs::path>& args) {
         else if(args.size()==2&&args[1]=="--launch-typography-test") return logged_action("launch-typography-test",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,false,true);});
         else if((args.size()==2||(args.size()==3&&args[2]=="--original-ui")) && args[1]=="--launch-fov-test") return logged_action("launch-fov-test",[&]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,args.size()==3);});
         else if((args.size()==2||(args.size()==3&&args[2]=="--original-ui")) && args[1]=="--launch-ui-test") return logged_action("launch-ui-test",[&]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,false,args.size()==3);});
+        else if(args.size()==2&&args[1]=="--launch-global-font-gameplay-test") return logged_action("launch-global-font-gameplay-test",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,true,true,true,true,true,false,false,false,false,false,false,false,false,false,true,true);});
         else if(args.size()==2&&args[1]=="--launch-global-font-ui-test") return logged_action("launch-global-font-ui-test",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,false,false,true,true,false,false,false,false,false,false,false,false,false,false,true,true);});
         else if((args.size()==2||(args.size()==3&&args[2]=="--classic"))&&args[1]=="--launch-global-font-test") return logged_action("launch-global-font-test",[&]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,false,false,true,true,false,true,false,args.size()==3,false,false,false,false,false,false,true,true);});
         else if((args.size()==2||(args.size()==3&&args[2]=="--classic"))&&args[1]=="--diagnose-font-reference") return logged_action("diagnose-font-reference",[&]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,false,false,true,true,false,true,false,args.size()==3,false,false,false,false,false,false,true);});
