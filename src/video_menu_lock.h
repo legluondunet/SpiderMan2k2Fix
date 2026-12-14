@@ -244,7 +244,39 @@ bool verify(const unsigned char* bytes,std::size_t size,bool applied,Hash hash) 
 }
  } // namespace control_font
 
-// Global-font integration: the four non-font edits are independent of
+// Suppress the obsolete selector at its source, rather than waiting
+// for a completed draw. These audited unconditional jumps skip only
+// the balanced widget::show calls (and their receiver pushes). Leave
+// the hide calls, type values, positioning and other menu logic intact.
+namespace controller_selector {
+inline constexpr std::array<Edit,7> edits{{
+    // position_controller_buttons +204 -> +232, skips both arrow shows.
+    {87858+204,4,{0x06,0x1d,0xf8,0xff},{0x05,0x03,0x18,0x00}},
+    // change_controller: the six mutually exclusive legacy names.
+    {101386+602,4,{0x06,0x1d,0xf8,0xff},{0x05,0x03,0x0a,0x00}},
+    {101386+638,4,{0x06,0x1d,0xf8,0xff},{0x05,0x03,0x0a,0x00}},
+    {101386+894,4,{0x06,0x1d,0xf8,0xff},{0x05,0x03,0x0a,0x00}},
+    {101386+1150,4,{0x06,0x1d,0xf8,0xff},{0x05,0x03,0x0a,0x00}},
+    {101386+1406,4,{0x06,0x1d,0xf8,0xff},{0x05,0x03,0x0a,0x00}},
+    {101386+1662,4,{0x06,0x1d,0xf8,0xff},{0x05,0x03,0x0a,0x00}}
+}};
+inline bool matches(const unsigned char* p,std::size_t n,bool applied) noexcept {
+    if(!p||n!=frontend_typography::script_size)return false;
+    for(const auto& e:edits) {
+        const auto& expected=applied?e.trial:e.original;
+        if(!std::equal(expected.begin(),expected.begin()+e.length,p+e.offset))return false;
+    }
+    return true;
+}
+inline void copy_edits(unsigned char* p,bool applied) noexcept {
+    for(const auto& e:edits) {
+        const auto& value=applied?e.trial:e.original;
+        std::copy_n(value.begin(),e.length,p+e.offset);
+    }
+}
+} // namespace controller_selector
+
+// Global-font integration: the non-font edits are independent of
 // the legacy dialog/control font changes. Authenticate the full original
 // script, or reverse exactly this complete edit set and authenticate it.
 // Never publish a partial set or touch the font operands.
@@ -252,6 +284,7 @@ namespace global_font_menu {
 inline bool matches(const unsigned char* p,std::size_t n,bool applied) noexcept {
     return operands_match(p,n,applied)&&reveal_timing::matches(p,n,applied)&&
         mouse_menu::matches(p,n,applied)&&controller_reference::matches(p,n,applied)&&
+        controller_selector::matches(p,n,applied)&&
         control_font::matches(p,n,false)&&frontend_typography::dialog_operands_match(p,n,false);
 }
 inline void copy_edits(unsigned char* p,bool applied) noexcept {
@@ -259,6 +292,7 @@ inline void copy_edits(unsigned char* p,bool applied) noexcept {
     reveal_timing::copy_literals(p,applied);
     mouse_menu::copy_edits(p,applied);
     controller_reference::copy_edit(p,applied);
+    controller_selector::copy_edits(p,applied);
 }
 template<class Hash>
 bool prepare(const std::vector<unsigned char>& input,std::vector<unsigned char>& original,
