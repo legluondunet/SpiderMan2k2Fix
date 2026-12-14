@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <string_view>
+#include <vector>
 #include "frontend_typography.h"
 
 namespace video_menu_lock {
@@ -157,4 +158,88 @@ inline void copy_edits(unsigned char* bytes,bool applied) noexcept {
 }
 } // namespace mouse_menu
 
+namespace controller_reference {
+// make_selection_main(), controller-only branch:
+// 286: push this; 290: call show_controller_buttons(); 296: push this.
+// The 22 shared label/value widgets stay hidden on controller entry.
+// Keyboard entry has its own call at 866; do not modify that call,
+// shared show/hide routines, setup/teardown, or footer selection.
+inline constexpr std::size_t offset=107090+286;
+inline constexpr std::array<unsigned char,10> original{
+    0x06,0x1d,0xfc,0xff,0x09,0x05,0x0b,0x00,0x07,0x00};
+inline constexpr std::array<unsigned char,10> trial{
+    0x05,0x03,0x06,0x00,0x09,0x05,0x0b,0x00,0x07,0x00};
+inline bool matches(const unsigned char* bytes,std::size_t size,bool applied) noexcept {
+    if(!bytes||size!=frontend_typography::script_size)return false;
+    const auto& expected=applied?trial:original;
+    return std::equal(expected.begin(),expected.end(),bytes+offset);
+}
+inline void copy_edit(unsigned char* bytes,bool applied) noexcept {
+    const auto& value=applied?trial:original;
+    std::copy_n(value.begin(),4,bytes+offset);
+}
+// Call on a private copy only. Verify the whole existing menu image
+// with all accepted modifications reversed to its known locked hash.
+template<class Hash>
+bool verify(const unsigned char* bytes,std::size_t size,bool applied,Hash hash) {
+    if(!matches(bytes,size,applied)||!mouse_menu::matches(bytes,size,true))return false;
+    std::vector<unsigned char> candidate(bytes,bytes+size);
+    copy_edit(candidate.data(),false);
+    mouse_menu::copy_edits(candidate.data(),false);
+    return reveal_timing::normalize(candidate.data(),candidate.size(),hash);
+}
+} // namespace controller_reference
+
+// Set the main Control Options widgets' scale at the native source,
+// not on individual rendered glyphs. These are MUL (0x16) immediate
+// operands in three audited controller_setup functions. The original
+// animation timings, alignment, colors and native calls are unchanged.
+namespace control_font {
+inline constexpr std::array<unsigned char,6> normal{1,0x16,0x80,0x3f,0,0};
+inline constexpr std::array<unsigned char,6> normal_large{1,0x16,0xb3,0x3f,0x33,0x33};
+inline constexpr std::array<unsigned char,6> small{1,0x16,0x66,0x3f,0x66,0x66};
+inline constexpr std::array<unsigned char,6> small_large{1,0x16,0xa1,0x3f,0xae,0x47};
+inline constexpr std::array<unsigned char,6> selected_large{1,0x16,0xfa,0x3f,0x48,0xe1};
+inline constexpr std::array<Edit,14> edits{{
+    // position_buttons: Controller, Keyboard, Vibration label and value.
+    {98222+62,6,normal,normal_large},
+    {98222+196,6,normal,normal_large},
+    {98222+464,6,normal,normal_large},
+    {98222+598,6,small,small_large},
+    // show_buttons: the same four widgets on return.
+    {99840+26,6,normal,normal_large},
+    {99840+86,6,normal,normal_large},
+    {99840+206,6,normal,normal_large},
+    {99840+266,6,small,small_large},
+    // change_focus_main: the stored normal and selected scale pairs.
+    // The vibration value has native normal 0.9 and selected 1.4.
+    {100774+196,6,normal,normal_large},
+    {100774+208,6,normal_large,selected_large},
+    {100774+290,6,normal,normal_large},
+    {100774+302,6,normal_large,selected_large},
+    {100774+478,6,small,small_large},
+    {100774+490,6,normal_large,selected_large}
+}};
+inline bool matches(const unsigned char* bytes,std::size_t size,bool applied) noexcept {
+    if(!bytes||size!=frontend_typography::script_size)return false;
+    for(const auto& e:edits) {
+        const auto& expected=applied?e.trial:e.original;
+        if(!std::equal(expected.begin(),expected.end(),bytes+e.offset))return false;
+    }
+    return true;
+}
+inline void copy_edits(unsigned char* bytes,bool applied) noexcept {
+    for(const auto& e:edits) {
+        const auto& value=applied?e.trial:e.original;
+        std::copy_n(value.begin()+2,4,bytes+e.offset+2);
+    }
+}
+template<class Hash>
+bool verify(const unsigned char* bytes,std::size_t size,bool applied,Hash hash) {
+    if(!matches(bytes,size,applied))return false;
+    std::vector<unsigned char> candidate(bytes,bytes+size);
+    copy_edits(candidate.data(),false);
+    return controller_reference::verify(candidate.data(),candidate.size(),true,hash);
+}
+} // namespace control_font
 }

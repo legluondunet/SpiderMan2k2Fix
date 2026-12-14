@@ -372,10 +372,13 @@ inline FrontendWidth restore_frontend_width(const Quad& in,Quad& out,const Bound
 // definitive engine screen-state hook.
 class FrontendCarouselContext {
     bool seen_=false,submenu_=false;
+    unsigned compact_mattes_=0;
 public:
-    void reset(){seen_=false;submenu_=false;}
+    void reset(){seen_=false;submenu_=false;compact_mattes_=0;}
     bool seen()const{return seen_;}
-    bool submenu()const{return submenu_&&!seen_;}
+    bool compact_submenu()const{return compact_mattes_==3&&!seen_;}
+    bool legacy_submenu()const{return submenu_&&!seen_;}
+    bool submenu()const{return (submenu_||compact_mattes_==3)&&!seen_;}
     void observe(const Quad& q,const Bounds& b,int w,int h) {
         if(!combat_layout_size(w,h)){reset();return;}
         const auto close=[](float a,float target){return std::fabs(a-target)<=3.f;};
@@ -394,6 +397,19 @@ public:
             for(const auto& v:q)
                 if(v.diffuse!=0xff000000u||v.u!=.5f||v.v!=.5f)opaque=false;
             if(opaque)submenu_=true;
+        }
+        // Controller/Keyboard Setup and the returned Control Options
+        // use the shorter 18%/82% matte pair. Both opaque panels must
+        // be observed on this frame; a single panel is not a menu.
+        if(combat_depth(q,.0003325f,332500.f)&&
+           close(b.l,-.15f*w)&&close(b.r,1.15f*w)) {
+            bool opaque=true;
+            for(const auto& v:q)
+                if(v.diffuse!=0xff000000u||v.u!=.5f||v.v!=.5f)opaque=false;
+            if(opaque) {
+                if(close(b.t,-.22f*h)&&close(b.b,.18f*h))compact_mattes_|=1;
+                if(close(b.t,.82f*h)&&close(b.b,1.22f*h))compact_mattes_|=2;
+            }
         }
         if(!combat_depth(q,.000749167f,749167.f)||
            !close((b.l+b.r)*.5f,.7f*w)||!close((b.t+b.b)*.5f,.5f*h)||
@@ -488,7 +504,7 @@ enum class FrontendMenuText {none,title,entry};
 inline FrontendMenuText enlarge_frontend_menu_text(const Quad& in,Quad& out,const Bounds& b,int w,int h,bool carousel=false,bool stable_submenu=false) {
     if(carousel||!combat_layout_size(w,h))return FrontendMenuText::none;
     const bool title=combat_depth(in,.0000816667f,81666.8f)&&
-        b.l>=.095f*w&&b.r<=.70f*w&&b.t>=.06f*h&&b.b<=.16f*h&&
+        b.l>=.045f*w&&b.r<=.95f*w&&b.t>=.045f*h&&b.b<=.18f*h&&
         b.b-b.t>=.036f*h&&b.b-b.t<=.056f*h;
     const bool normal_layer=combat_depth(in,.000331667f,331667.f);
     const bool alternate_layer=stable_submenu&&combat_depth(in,.000248333f,248333.f)&&
@@ -578,6 +594,27 @@ inline bool enlarge_control_options_label(const Quad& in,Quad& out,const Bounds&
     if(std::fabs(top-.60f*h)>2.f&&std::fabs(top-.70f*h)>2.f)return false;
     if(!detail_glyph(in,b,.080078125f,true))return false;
     scale_text_run(in,out,b,w,h,.30f*w,1.4f);
+    return true;
+}
+// Control Options has an exact title available before the body is
+// drawn. Do not wait for the matte animation to reach its final extent.
+// Keep native focus scaling and alpha, and use each row's own anchor.
+inline bool enlarge_control_options_entry(const Quad& in,Quad& out,const Bounds& b,int w,int h,
+                                          bool current_controls) {
+    if(!current_controls||!combat_layout_size(w,h)||
+       (!combat_depth(in,.000248333f,248333.f)&&!combat_depth(in,.000331667f,331667.f))||
+       b.b-b.t<.018f*h||b.b-b.t>.065f*h||b.r-b.l<=0||b.r-b.l>.06f*w||
+       !detail_glyph(in,b,.080078125f,true))return false;
+    const float y=(b.t+b.b)*.5f/h;
+    float anchor=0;
+    if((std::fabs(y-.293f)<.035f||std::fabs(y-.393f)<.035f)&&
+       b.l>=.28f*w&&b.r<=.72f*w)anchor=.5f*w;
+    else if(std::fabs(y-.493f)<.035f) {
+        if(b.l>=.15f*w&&b.r<=.45f*w)anchor=.30f*w;
+        else if(b.l>=.73f*w&&b.r<=.87f*w)anchor=.80f*w;
+    }
+    if(anchor==0)return false;
+    scale_text_run(in,out,b,w,h,anchor,1.4f);
     return true;
 }
 // Compact Control Options: its vibration row has moved from y=.60 to
@@ -739,6 +776,27 @@ inline bool pause_confirmation_lower_atlas(const Quad& in,const Bounds& b,int w,
 // its two thin horizontal outlines by 5% of height, preserving their
 // animated offset, native thickness, length and tint. The vertical
 // outlines, panels and all unrelated menu lines are left untouched.
+// Exact black matte halves of the native Exit dialog. Unlike the
+// carousel predicate these stay present when the modal owns the UI.
+inline unsigned exit_dialog_panel(const Quad& q,const Bounds& b,int w,int h) {
+    if(w<640||h<480||!combat_depth(q,.0003325f,332500.f))return 0;
+    for(const auto& v:q)
+        if(v.diffuse!=0xff000000u||v.u!=.5f||v.v!=.5f)return 0;
+    if(std::fabs(b.l+.15f*w)>3.f||std::fabs(b.r-1.15f*w)>3.f)return 0;
+    if(std::fabs(b.t+.05f*h)<3.f&&std::fabs(b.b-.55f*h)<3.f)return 1;
+    if(std::fabs(b.t-.55f*h)<3.f&&std::fabs(b.b-1.15f*h)<3.f)return 2;
+    return 0;
+}
+// Observed pair of full-width cinematic mattes in the US 1.3 trace.
+ // Diagnostic geometry only: does not prove a skippable script.
+inline unsigned cinematic_band(const Quad& q,const Bounds& b,int w,int h) {
+    if(w<640||h<480||!combat_depth(q,.000165833f,165833.f))return 0;
+    if(std::fabs(b.l)>3.f||std::fabs(b.r-w)>3.f)return 0;
+    constexpr float fraction=225.f/1080.f;
+    if(std::fabs(b.t)<3.f&&std::fabs(b.b-h*fraction)<3.f)return 1;
+    if(std::fabs(b.t-h*(1.f-fraction))<3.f&&std::fabs(b.b-h)<3.f)return 2;
+    return 0;
+}
 inline bool center_exit_seam(const Quad& in,Quad& out,const Bounds& b,int w,int h) {
     if(!combat_layout_size(w,h)||!combat_depth(in,.000329175f,329175.f))return false;
     if(std::fabs(b.l+.15f*w)>3.f||std::fabs(b.r-1.15f*w)>3.f||

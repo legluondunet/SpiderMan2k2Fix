@@ -699,5 +699,64 @@ int main() {
     }
     for(auto& v:compact_first)v.y+=108.f;
     if(!bounds(compact_first,bb)||enlarge_compact_vibration(compact_first,out,bb,1920,1080,true))return 174;
+    // Exit modal evidence is independent of aspect correction.
+    auto exit_upper=make_build99_quad(-288,-54,2208,594,.0003325f,332500.f,.5f,.5f,.5f,.5f);
+    auto exit_lower=make_build99_quad(-288,594,2208,1242,.0003325f,332500.f,.5f,.5f,.5f,.5f);
+    for(auto* q:{&exit_upper,&exit_lower})for(auto& v:*q)v.diffuse=0xff000000u;
+    if(!bounds(exit_upper,bb)||exit_dialog_panel(exit_upper,bb,1920,1080)!=1)return 175;
+    if(!bounds(exit_lower,bb)||exit_dialog_panel(exit_lower,bb,1920,1080)!=2)return 176;
+    exit_lower[0].diffuse=0xffffffffu;
+    if(exit_dialog_panel(exit_lower,bb,1920,1080))return 177;
+    exit_lower[0].diffuse=0xff000000u;
+    for(auto& v:exit_lower)v.z=.000665833f;
+    if(exit_dialog_panel(exit_lower,bb,1920,1080))return 178;
+    auto movie_top=make_build99_quad(0,0,1920,225,.000165833f,165833.f,.5f,.5f,.5f,.5f);
+    auto movie_bottom=make_build99_quad(0,855,1920,1080,.000165833f,165833.f,.5f,.5f,.5f,.5f);
+    auto movie_full=make_build99_quad(0,0,1920,1080,.000165833f,165833.f,.5f,.5f,.5f,.5f);
+    if(!bounds(movie_top,bb)||cinematic_band(movie_top,bb,1920,1080)!=1)return 179;
+    if(!bounds(movie_bottom,bb)||cinematic_band(movie_bottom,bb,1920,1080)!=2)return 180;
+    if(!bounds(movie_full,bb)||cinematic_band(movie_full,bb,1920,1080)!=0)return 181;
+    for(auto& v:movie_top)v.z=.0003325f;
+    if(!bounds(movie_top,bb)||cinematic_band(movie_top,bb,1920,1080)!=0)return 182;
+    auto setup_upper=make_build99_quad(-288,-237.6f,2208,194.4f,.0003325f,332500.f,.5f,.5f,.5f,.5f);
+    auto setup_lower=make_build99_quad(-288,885.6f,2208,1317.6f,.0003325f,332500.f,.5f,.5f,.5f,.5f);
+    for(auto* q:{&setup_upper,&setup_lower})for(auto& v:*q)v.diffuse=0xff000000u;
+    FrontendCarouselContext setup;
+    if(!bounds(setup_upper,bb))return 183;
+    setup.observe(setup_upper,bb,1920,1080);
+    if(setup.submenu())return 184;
+    if(!bounds(setup_lower,bb))return 185;
+    setup.observe(setup_lower,bb,1920,1080);
+    if(!setup.submenu()||!setup.compact_submenu()||setup.legacy_submenu())return 186;
+    setup.reset();
+    if(setup.submenu())return 187;
+    // One matte from each different frame must not combine.
+    setup.observe(setup_lower,bb,1920,1080);
+    if(setup.submenu())return 188;
+    setup_upper[0].diffuse=0x80ffffffu;
+    if(!bounds(setup_upper,bb))return 189;
+    setup.observe(setup_upper,bb,1920,1080);
+    if(setup.submenu())return 190;
+    setup_upper[0].diffuse=0xff000000u;
+    setup.observe(setup_upper,bb,1920,1080);
+    if(!setup.compact_submenu())return 191;
+    if(!bounds(exit_upper,bb))return 192;
+    setup.reset();setup.observe(exit_upper,bb,1920,1080);
+    if(setup.submenu())return 193;
+    if(!bounds(carousel,bb))return 194;
+    setup.observe(carousel,bb,1920,1200);
+    if(setup.submenu())return 195;
+    // Windows 1920x1200 title cells moving across the screen.
+    auto moving_title=make_build99_quad(791.487f,69.3009f,817.737f,113.401f,
+        .0000816667f,81666.8f,.732422f,.09375f,.779297f,.173828f);
+    if(!bounds(moving_title,bb)||!map(moving_title,out,1920,1200)||
+       enlarge_frontend_menu_text(moving_title,out,bb,1920,1200,false,false)!=FrontendMenuText::title)return 196;
+    auto control_row=make_build99_quad(907.85f,301.501f,925.35f,330.901f,
+        .000248333f,248333.f,.732421875f,.09375f,.779296875f,.173828125f);
+    if(!bounds(control_row,bb)||!map(control_row,out,1920,1080)||
+       !enlarge_control_options_entry(control_row,out,bb,1920,1080,true)||
+       !bounds(out,after)||std::fabs(after.b-after.t-29.4f*1.4f)>.03f)return 197;
+    if(enlarge_control_options_entry(control_row,out,bb,1920,1080,false))return 198;
+    if(!bounds(compact_later,bb)||!enlarge_control_options_entry(compact_later,out,bb,1920,1080,true))return 199;
     return 0;
 }

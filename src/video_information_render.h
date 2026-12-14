@@ -80,6 +80,24 @@ inline unsigned label_bits(const ui_quad::Quad& q,const ui_quad::Bounds& b,int w
 // The exact native title is present for ~500 ms before the first body
 // glyph. Identify the menu on the last successfully presented frame,
 // never by a generic submenu or by waiting for its last row.
+// The second keyboard page ends in two '?' cells (space and digit).
+// The current full title takes precedence over the preceding frame;
+// compact matte evidence is a conservative fallback during a reveal.
+inline bool control_family_title(std::string_view title) noexcept {
+    return title=="CONTROL?OPTIONS"||title=="CONTROLLER?SETUP"||
+           title=="KEYBOARD?SETUP"||title=="KEYBOARD?SETUP??";
+}
+inline bool control_family_guard(std::string_view title,bool previous,bool compact,bool carousel) noexcept {
+    if(carousel)return false;
+    if(control_family_title(title))return true;
+    if(title.empty())return previous||compact;
+    constexpr std::array<std::string_view,4> names{
+        "CONTROL?OPTIONS","CONTROLLER?SETUP","KEYBOARD?SETUP","KEYBOARD?SETUP??"};
+    for(auto name:names)
+        if(title.size()<name.size()&&name.substr(0,title.size())==title)
+            return previous||compact;
+    return false;
+}
 enum class MenuTitle {none,video,controls};
 struct TitleContext {
     MenuTitle previous=MenuTitle::none;

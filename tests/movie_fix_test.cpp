@@ -6,6 +6,7 @@
 #include "pause_typography_patch.h"
 #include "loading_screen_patch.h"
 #include "mouse_input_patch.h"
+#include "native_gamepad_mapping_patch.h"
 #include "script_observation.h"
 #include "fov_test.h"
 int main() {
@@ -215,5 +216,21 @@ int main() {
     };
     if(target(mi::poll_at)!=mi::cave||target(mi::absolute_at)!=0x4222ff||
        target(mi::cave+0x2b)!=0x422555||target(mi::cave+0x36)!=0x4224db)return 84;
+    // Native mapping isolation: preserve mouse/keyboard selector paths
+    // and fail before writing on any signature mismatch.
+    namespace gm=native_gamepad_mapping_patch;
+    std::copy(gm::selector.begin(),gm::selector.end(),mouse.begin()+gm::selector_at);
+    std::copy(gm::unsupported.begin(),gm::unsupported.end(),mouse.begin()+gm::unsupported_at);
+    const auto before_gm=mouse;
+    for(auto at:{gm::selector_at,gm::branch_at,gm::unsupported_at}) {
+        auto wrong=mouse;wrong[at]^=1;auto saved=wrong;
+        try{gm::apply(wrong);return 85;}catch(const std::runtime_error&){}
+        if(wrong!=saved)return 86;
+    }
+    auto expected_gm=before_gm;
+    std::copy(gm::bypass.begin(),gm::bypass.end(),expected_gm.begin()+gm::branch_at);
+    gm::apply(mouse);
+    if(mouse!=expected_gm||target(gm::branch_at)!=gm::unsupported_at)return 87;
+    try{gm::apply(mouse);return 88;}catch(const std::runtime_error&){}
     return 0;
 }
