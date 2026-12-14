@@ -45,6 +45,9 @@ struct Session {
     std::array<float,4> last_movement{};
     std::array<unsigned,2> axis_reports{};
     unsigned reports=0,menu_reports=0,gate_reports=0,pause_reports=0;
+    unsigned keyboard_arrow_mask=0,keyboard_arrow_reports=0,keyboard_scan_reports=0;
+    bool keyboard_arrow_sampled=false;
+    std::array<float,4> keyboard_native_delta{};
     ULONGLONG next_gate_report=0;
     const char* gate="not_called";
     unsigned native_enable=0,native_disable=0,native_arbitration=0,native_abort=0,native_block=0;
@@ -281,17 +284,68 @@ constexpr std::uintptr_t key_delta_thunk=0x404985,key_delta_body=0x8223e0;
 constexpr unsigned char key_delta_sig[]{0xe9,0x56,0xda,0x41,0x00};
 std::array<unsigned char,5> cinematic_jump{};
 using NativeDeviceDelta=float(__thiscall*)(void*,int,int);
+// Only these four fixed menu keys are observed. No general key logging,
+// no changes to native input, no polling outside the focused game.
+constexpr std::array<int,4> arrow_logical{84,83,86,85};
+constexpr std::array<int,4> arrow_vk{VK_LEFT,VK_RIGHT,VK_UP,VK_DOWN};
+constexpr std::array<unsigned char,4> arrow_dik{0xcb,0xcd,0xc8,0xd0};
+bool arrow_probe_context(const Session& s) noexcept {
+    return s.focused&&s.window&&GetForegroundWindow()==s.window&&
+        (s.menu_context==MenuContext::frontend||s.menu_context==MenuContext::pause||
+         s.menu_context==MenuContext::exit_dialog);
+}
+bool arrow_probe_verified() noexcept {
+    for(unsigned i=0;i<arrow_logical.size();++i)
+        if(*reinterpret_cast<const unsigned char*>(0x8a9d88+arrow_logical[i])!=arrow_dik[i])return false;
+    return true;
+}
+void observe_physical_arrows(Session& s) noexcept {
+    if(!arrow_probe_context(s)) {
+        s.keyboard_arrow_sampled=false;s.keyboard_native_delta.fill(0.f);return;
+    }
+    unsigned mask=0;
+    for(unsigned i=0;i<arrow_vk.size();++i)
+        if(GetAsyncKeyState(arrow_vk[i])&0x8000)mask|=1u<<i;
+    if((!s.keyboard_arrow_sampled||mask!=s.keyboard_arrow_mask)&&s.keyboard_arrow_reports<128) {
+        ++s.keyboard_arrow_reports;
+        try {
+            if(s.reporter)s.reporter("menu_keyboard_physical tick_ms="+std::to_string(GetTickCount64())+
+                " mask="+std::to_string(mask)+" owner="+std::to_string(s.previous.owner)+
+                " armed="+std::to_string(s.previous.ready)+" context="+
+                std::to_string(static_cast<int>(s.menu_context))+"\n");
+        }catch(...){}
+    }
+    s.keyboard_arrow_mask=mask;s.keyboard_arrow_sampled=true;
+}
+void observe_native_arrow(Session& s,int key,int object,float native,std::uintptr_t caller) noexcept {
+    if(!arrow_probe_context(s)||s.keyboard_scan_reports>=192)return;
+    for(unsigned i=0;i<arrow_logical.size();++i)if(key==arrow_logical[i]) {
+        if(native==s.keyboard_native_delta[i])return;
+        s.keyboard_native_delta[i]=native;
+        ++s.keyboard_scan_reports;
+        try {
+            if(s.reporter)s.reporter("menu_keyboard_native tick_ms="+std::to_string(GetTickCount64())+
+                " logical="+std::to_string(key)+" object="+std::to_string(object)+
+                " delta="+std::to_string(native)+" physical_down="+
+                std::to_string((GetAsyncKeyState(arrow_vk[i])&0x8000)!=0)+
+                " scan="+(caller==0x54ad49?"direct":"arbitrated")+
+                " owner="+std::to_string(s.previous.owner)+"\n");
+        }catch(...){}
+        return;
+    }
+}
 float __fastcall cinematic_key_delta(void* device,void*,int object,int key) {
     const auto caller=reinterpret_cast<std::uintptr_t>(_ReturnAddress());
     const float native=reinterpret_cast<NativeDeviceDelta>(key_delta_body)(device,object,key);
-    if(key!=0x2e||object<0||(caller!=0x54ad49&&caller!=0x54ada4)||
+    if(object<0||(caller!=0x54ad49&&caller!=0x54ada4)||
        owner_thread.load(std::memory_order_relaxed)!=GetCurrentThreadId()||!session)return native;
     auto& s=*session;
     const auto* manager=*reinterpret_cast<const unsigned char* const*>(0x9473a8);
     if(!manager||device!=*reinterpret_cast<void* const*>(manager+0x50)||
        *reinterpret_cast<std::uintptr_t const*>(device)!=0x8a9e48||
-       static_cast<const unsigned char*>(device)[0x40]!=3||
-       !s.cinematic_bands||!gameplay_eligible(s)||movie_active())return native;
+       static_cast<const unsigned char*>(device)[0x40]!=3)return native;
+    if(arrow_probe_verified())observe_native_arrow(s,key,object,native,caller);
+    if(key!=0x2e||!s.cinematic_bands||!gameplay_eligible(s)||movie_active())return native;
     if(native==1.f) {
         // A genuine keyboard press wins over a simultaneous pad press.
         s.cinematic_confirm.take();
@@ -334,6 +388,7 @@ void install_cinematic_hook(Reporter report) noexcept {
     cinematic_hook_installed=write_input_thunk(key_delta_thunk,cinematic_jump.data());
     report(cinematic_hook_installed?"sdl3_cinematic_hook=installed scope=script_keyboard_escape\n":
         "sdl3_cinematic_hook=rejected reason=protection\n");
+    if(cinematic_hook_installed)report(arrow_probe_verified()?"menu_keyboard_probe=installed scope=four_arrows_read_only\n":"menu_keyboard_probe=rejected reason=key_table\n");
 }
 void remove_cinematic_hook() noexcept {
     if(cinematic_hook_installed&&
@@ -386,6 +441,9 @@ void __fastcall menu_update(void* self,void*) {
         s.buttons.tick(sdl3_normalized::convert(s.previous_sample),s.previous.owner,
             gameplay_eligible(s),cinematic_hook_installed&&s.cinematic_bands);
     }
+    if(owner_thread.load(std::memory_order_relaxed)==GetCurrentThreadId()&&session&&
+       self==*reinterpret_cast<void* const*>(controller_array)&&!menu_dispatching)
+        observe_physical_arrows(*session);
     // Original update, including keyboard dispatch/arbitration, runs first.
     reinterpret_cast<NativeUpdate>(update_original)(self);
     if(owner_thread.load(std::memory_order_relaxed)!=GetCurrentThreadId()){
@@ -521,6 +579,7 @@ std::filesystem::path bundled_dll() {
 void reset_focus(Session& s,Reporter report) {
     if(!s.focused)return;
     s.cinematic_bands=false;s.cinematic_south=false;
+    s.keyboard_arrow_sampled=false;s.keyboard_native_delta.fill(0.f);
     s.focused=false;s.sampled=false;s.menu_context=MenuContext::none;s.menu.reset();s.start.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();s.movie_confirm.reset();s.cinematic_confirm.reset();s.previous={};s.previous_sample={};s.gate="not_focused";
     s.policy.update({},false);
     report("sdl3_runtime_focus=lost owner=0 effective_buttons=0x0 effective_axes=neutral\n");
