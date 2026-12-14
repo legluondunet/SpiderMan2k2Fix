@@ -746,5 +746,17 @@ int main() {
     if(!bounds(carousel,bb))return 194;
     setup.observe(carousel,bb,1920,1200);
     if(setup.submenu())return 195;
+    // Windows 1920x1200 title cells moving across the screen.
+    auto moving_title=make_build99_quad(791.487f,69.3009f,817.737f,113.401f,
+        .0000816667f,81666.8f,.732422f,.09375f,.779297f,.173828f);
+    if(!bounds(moving_title,bb)||!map(moving_title,out,1920,1200)||
+       enlarge_frontend_menu_text(moving_title,out,bb,1920,1200,false,false)!=FrontendMenuText::title)return 196;
+    auto control_row=make_build99_quad(907.85f,301.501f,925.35f,330.901f,
+        .000248333f,248333.f,.732421875f,.09375f,.779296875f,.173828125f);
+    if(!bounds(control_row,bb)||!map(control_row,out,1920,1080)||
+       !enlarge_control_options_entry(control_row,out,bb,1920,1080,true)||
+       !bounds(out,after)||std::fabs(after.b-after.t-29.4f*1.4f)>.03f)return 197;
+    if(enlarge_control_options_entry(control_row,out,bb,1920,1080,false))return 198;
+    if(!bounds(compact_later,bb)||!enlarge_control_options_entry(compact_later,out,bb,1920,1080,true))return 199;
     return 0;
 }

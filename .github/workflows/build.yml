@@ -38,4 +38,4 @@ jobs:
           name: SpiderMan2k2Fix-win32
           path: build/Release/SpiderMan2k2Fix.exe
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7

@@ -503,7 +503,7 @@ enum class FrontendMenuText {none,title,entry};
 inline FrontendMenuText enlarge_frontend_menu_text(const Quad& in,Quad& out,const Bounds& b,int w,int h,bool carousel=false,bool stable_submenu=false) {
     if(carousel||!combat_layout_size(w,h))return FrontendMenuText::none;
     const bool title=combat_depth(in,.0000816667f,81666.8f)&&
-        b.l>=.095f*w&&b.r<=.70f*w&&b.t>=.06f*h&&b.b<=.16f*h&&
+        b.l>=.045f*w&&b.r<=.95f*w&&b.t>=.045f*h&&b.b<=.18f*h&&
         b.b-b.t>=.036f*h&&b.b-b.t<=.056f*h;
     const bool normal_layer=combat_depth(in,.000331667f,331667.f);
     const bool alternate_layer=stable_submenu&&combat_depth(in,.000248333f,248333.f)&&
@@ -593,6 +593,27 @@ inline bool enlarge_control_options_label(const Quad& in,Quad& out,const Bounds&
     if(std::fabs(top-.60f*h)>2.f&&std::fabs(top-.70f*h)>2.f)return false;
     if(!detail_glyph(in,b,.080078125f,true))return false;
     scale_text_run(in,out,b,w,h,.30f*w,1.4f);
+    return true;
+}
+// Control Options has an exact title available before the body is
+// drawn. Do not wait for the matte animation to reach its final extent.
+// Keep native focus scaling and alpha, and use each row's own anchor.
+inline bool enlarge_control_options_entry(const Quad& in,Quad& out,const Bounds& b,int w,int h,
+                                          bool current_controls) {
+    if(!current_controls||!combat_layout_size(w,h)||
+       (!combat_depth(in,.000248333f,248333.f)&&!combat_depth(in,.000331667f,331667.f))||
+       b.b-b.t<.018f*h||b.b-b.t>.065f*h||b.r-b.l<=0||b.r-b.l>.06f*w||
+       !detail_glyph(in,b,.080078125f,true))return false;
+    const float y=(b.t+b.b)*.5f/h;
+    float anchor=0;
+    if((std::fabs(y-.293f)<.035f||std::fabs(y-.393f)<.035f)&&
+       b.l>=.28f*w&&b.r<=.72f*w)anchor=.5f*w;
+    else if(std::fabs(y-.493f)<.035f) {
+        if(b.l>=.15f*w&&b.r<=.45f*w)anchor=.30f*w;
+        else if(b.l>=.73f*w&&b.r<=.87f*w)anchor=.80f*w;
+    }
+    if(anchor==0)return false;
+    scale_text_run(in,out,b,w,h,anchor,1.4f);
     return true;
 }
 // Compact Control Options: its vibration row has moved from y=.60 to

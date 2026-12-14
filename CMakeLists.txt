@@ -216,3 +216,8 @@ add_executable(controller_guide_test tests/controller_guide_test.cpp)
 target_compile_features(controller_guide_test PRIVATE cxx_std_17)
 target_include_directories(controller_guide_test PRIVATE src)
 add_test(NAME controller_guide COMMAND controller_guide_test)
+
+add_executable(keyboard_defaults_patch_test tests/keyboard_defaults_patch_test.cpp)
+target_compile_features(keyboard_defaults_patch_test PRIVATE cxx_std_17)
+target_include_directories(keyboard_defaults_patch_test PRIVATE src)
+add_test(NAME keyboard_defaults_patch COMMAND keyboard_defaults_patch_test)

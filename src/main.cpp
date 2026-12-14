@@ -46,6 +46,7 @@
 #include "loading_screen_patch.h"
 #include "mouse_input_patch.h"
 #include "native_gamepad_mapping_patch.h"
+#include "keyboard_defaults_patch.h"
 #include "loading_settings.h"
 #include "fov_test.h"
 #include "menu_resources.h"
@@ -2292,6 +2293,8 @@ public:
         if(gamepad_mapping_trial) {
             require(mouse_trial,"Native gamepad mapping isolation requires mouse-free trial");
             native_gamepad_mapping_patch::apply(image);
+            keyboard_defaults_patch::apply(image);
+            std::cout<<"keyboard_defaults=modern scope=derived_executable existing_saved_bindings_preserved=1\n";
             std::cout<<"native_gamepad_mapping_trial=applied scope=joystick_logical_object_lookup native_poll=unchanged keyboard=unchanged\n";
         }
         digest_=bytes_sha(image);

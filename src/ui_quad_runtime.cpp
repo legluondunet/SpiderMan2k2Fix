@@ -713,7 +713,13 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             if(valid&&mapped&&frontend_geometry_enabled()) {
                 frontend_width=ui_quad::restore_frontend_width(in,corrected,bounds,int(v.width),int(v.height));
                 if(frontend_width==ui_quad::FrontendWidth::none) {
-                    if(ui_quad::enlarge_compact_vibration(in,corrected,bounds,int(v.width),int(v.height),
+                    const bool current_controls=compact_mouse_menu&&!frontend_carousel.seen()&&
+                        std::string_view(menu_title_evidence.title.data())=="CONTROL?OPTIONS";
+                    if(ui_quad::enlarge_control_options_entry(in,corrected,bounds,int(v.width),int(v.height),
+                            current_controls)) {
+                        frontend_menu_text=ui_quad::FrontendMenuText::entry;
+                    }
+                    else if(ui_quad::enlarge_compact_vibration(in,corrected,bounds,int(v.width),int(v.height),
                             compact_mouse_menu&&menu_title_context.controls(frontend_carousel.submenu()))) {
                         frontend_menu_text=ui_quad::FrontendMenuText::entry;
                     }
