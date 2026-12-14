@@ -126,7 +126,6 @@ bool draw_combo_prompt(void* d,Draw draw,UINT primitive,UINT count,UINT stride,
     // If submission failed, keep the original rendering path.
     return SUCCEEDED(result);
 }
-thread_local bool pause_confirmation_seen=false;
 thread_local loading_tip_timing::Tracker loading_tip_tracker;
 thread_local unsigned loading_tip_reports=0;
 bool loading_trial_enabled() noexcept {
@@ -181,7 +180,6 @@ struct LoadingFrameState {
     }
 };
 thread_local LoadingFrameState loading_frame;
-thread_local unsigned combat_geometry_samples=0;
 void log_line(const std::string& line,bool capture=false,bool focus=false,bool script=false,bool history=false,bool sdl=false) noexcept {
     static unsigned regular_lines=0,capture_lines=0,focus_lines=0,script_lines=0,history_lines=0,sdl_lines=0;
     auto& lines=sdl?sdl_lines:history?history_lines:script?script_lines:focus?focus_lines:capture?capture_lines:regular_lines;
@@ -353,7 +351,6 @@ void ensure_focus_observer(void* d,ULONGLONG now) noexcept {
 // No device state, render target, INI or menu value is modified.
 thread_local video_mode_observation::Sample latest_video_sample;
 thread_local video_information_render::Frame video_page_frame;
-thread_local unsigned control_options_arrows=0;
 thread_local controller_guide::Evidence guide_frame;
 thread_local void* guide_device=nullptr;
 thread_local bool previous_guide_title=false;
@@ -365,8 +362,6 @@ thread_local unsigned guide_forward_reports=0;
 thread_local std::array<std::string,48> guide_forward_seen{};
 thread_local std::uintptr_t video_locked_script=0;
 thread_local bool compact_mouse_menu=false;
-thread_local bool controls_native_font=false;
-thread_local bool previous_control_family=false;
 thread_local bool video_page_owner=false;
 thread_local unsigned video_page_reports=0;
 thread_local bool video_signature_reported=false;
@@ -820,24 +815,17 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     }
                 }
             }
-            if(valid&&enabled&&frontend_geometry_enabled()) {
+            if(valid&&enabled&&frontend_geometry_enabled())
                 submitted_exit_panel=ui_quad::exit_dialog_panel(in,bounds,int(v.width),int(v.height));
-                if(video_information_render::backdrop(in,bounds,int(v.width),int(v.height)))control_options_arrows=0;
-                control_options_arrows|=ui_quad::control_options_arrow(in,bounds,int(v.width),int(v.height));
-            }else if(!frontend_geometry_enabled())control_options_arrows=0;
             if(valid&&mapped&&frontend_geometry_enabled())
                 exit_seam_centered=ui_quad::center_exit_seam(in,corrected,bounds,int(v.width),int(v.height));
             const bool pause_confirmation_border=valid&&mapped&&combat_geometry_enabled()&&
                 !frontend_geometry_enabled()&&ui_quad::pause_confirmation_vertical(in,corrected,bounds,int(v.width),int(v.height));
             if(valid&&enabled&&combat_geometry_enabled()&&!frontend_geometry_enabled()) {
                 submitted_cinematic_band=ui_quad::cinematic_band(in,bounds,int(v.width),int(v.height));
-                if(ui_quad::combat_pause_backdrop(in,bounds,int(v.width),int(v.height))) {
-                    pause_confirmation_seen=false;
+                if(ui_quad::combat_pause_backdrop(in,bounds,int(v.width),int(v.height)))
                     submitted_pause_backdrop=true;
-                }
-                if(ui_quad::pause_confirmation_panel(in,bounds,int(v.width),int(v.height)))
-                    pause_confirmation_seen=true;
-            }else pause_confirmation_seen=false;
+            }
             if(valid&&enabled&&combat_geometry_enabled()) {
                 if(ui_quad::combat_pause_backdrop(in,bounds,int(v.width),int(v.height)))
                     combat_panel_seen=false;
@@ -990,9 +978,6 @@ void observe_presented_menu_title(bool presented) noexcept {
     }
     previous_guide_title=presented&&guide_native_rows_hidden&&
         std::string_view(menu_title_evidence.title.data())=="CONTROLLER?SETUP";
-    previous_control_family=presented&&guide_native_rows_hidden&&!frontend_carousel.seen()&&
-        video_information_render::control_family_guard(menu_title_evidence.title.data(),false,
-            frontend_carousel.compact_submenu(),false);
     menu_title_context.present(menu_title_evidence.title.data(),frontend_carousel.submenu(),
         presented&&video_lock_trial_enabled()&&video_locked_script);
     menu_title_evidence={};
@@ -1271,19 +1256,15 @@ std::string script_sha(const unsigned char* bytes,std::size_t size) {
 extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* filename,unsigned* length) {
     // The verified native loader is called exactly once, with its original
     // this pointer and arguments. Inspect a private snapshot first; only
-    // the explicit typography experiment may adjust two verified dialog
-    // resource operands in the original loader's writable buffer.
+    // the authenticated non-font menu edits may change the writable buffer.
     using Loader=void* (__thiscall*)(void*,const void*,unsigned*);
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
     release_combo_atlas();
     typography_plan.clear();
     frontend_plan.clear();
     guide_native_rows_hidden=false;guide_frame.reset();guide_device=nullptr;previous_guide_title=false;
-    controls_native_font=false;previous_control_family=false;
-    video_locked_script=0;compact_mouse_menu=false;video_page_owner=false;video_page_frame.reset();control_options_arrows=0;menu_title_evidence={};menu_title_context.reset();
+    video_locked_script=0;compact_mouse_menu=false;video_page_owner=false;video_page_frame.reset();menu_title_evidence={};menu_title_context.reset();
     combat_panel_seen=false;
-    combat_geometry_samples=0;
-    pause_confirmation_seen=false;
     auto result=reinterpret_cast<Loader>(base+0x3ef4f0)(manager,filename,length);
     try {
         static unsigned samples=0;
