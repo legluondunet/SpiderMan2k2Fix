@@ -2662,7 +2662,8 @@ static int native_launch(NativeMode mode=NativeMode::borderless,
 // The standard entry point selects its profile after installation and
 // reading the user's INI. Explicit research commands retain their exact
 // previous behavior. Standard launch does not enable the audio probe.
-static int standard_launch() {
+static int standard_launch(bool keyboard_probe=false) {
+    ChildTraceEnvironment probe(L"SPIDERMAN2K2FIX_MENU_KEYBOARD_PROBE",keyboard_probe?L"on":L"off");
     return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,
         false,false,false,true,false,false,false,false,false,false,false,false,false,false,false,false,false,true);
 }
@@ -3160,7 +3161,7 @@ static int run(const std::vector<fs::path>& args) {
         else if(args.size()==2 && args[1]=="--launch-classic") return logged_action("launch-classic",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true,false,false,true,false,false,false,false,true);});
         else if(args.size()==2 && args[1]=="--launch-hd") return logged_action("launch-hd",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::automatic,true);});
         else if(args.size()==2 && args[1]=="--launch-original") return logged_action("launch-original",[]{return native_launch(NativeMode::borderless,movie_fix::Policy::disabled,false,false,false,false);});
-        else if(args.size()==2&&args[1]=="--launch-standard-test") return logged_action("launch-standard-test",[]{return standard_launch();});
+        else if(args.size()==2&&args[1]=="--launch-standard-test") return logged_action("launch-standard-test",[]{return standard_launch(true);});
         else if(args.size()==2 && args[1]=="--launch-borderless") return logged_action("launch-borderless",[]{return standard_launch();},false,runtime_log_enabled());
         else if((args.size()==2 || args.size()==3) && args[1]=="--audit-cd2-resources")
             return logged_action("audit-cd2-resources",[&]{return audit_cd2_resources(args.size()==3?args[2]:discover_pair(executable_dir()).second);});
