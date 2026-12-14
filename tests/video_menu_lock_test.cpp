@@ -135,5 +135,42 @@ int main() {
     if(control_font::verify(data.data(),data.size(),false,verified_hash))return 36;
     data=unscaled;data[0]^=1;
     if(control_font::verify(data.data(),data.size(),false,verified_hash))return 37;
+    // Global font menu must reproduce only the behavioral edits,
+    // with an authenticated pristine script and no old font literals.
+    auto native_menu=unscaled;
+    controller_reference::copy_edit(native_menu.data(),false);
+    mouse_menu::copy_edits(native_menu.data(),false);
+    reveal_timing::copy_literals(native_menu.data(),false);
+    video_menu_lock::copy_edits(native_menu.data(),false);
+    for(const auto& op:frontend_typography::dialog_operands)
+        std::copy(op.original.begin(),op.original.end(),native_menu.begin()+op.offset);
+    const auto native_hash=[&](const unsigned char* p,std::size_t n)->std::string {
+        return n==native_menu.size()&&std::equal(native_menu.begin(),native_menu.end(),p)?
+            std::string(frontend_typography::script_sha):"mismatch";
+    };
+    namespace gm=video_menu_lock::global_font_menu;
+    std::vector<unsigned char> baseline,replacement;
+    if(!gm::prepare(native_menu,baseline,replacement,native_hash)||baseline!=native_menu||
+       !gm::matches(replacement.data(),replacement.size(),true))return 38;
+    auto expected_menu=native_menu;
+    video_menu_lock::copy_edits(expected_menu.data(),true);
+    reveal_timing::copy_literals(expected_menu.data(),true);
+    mouse_menu::copy_edits(expected_menu.data(),true);
+    controller_reference::copy_edit(expected_menu.data(),true);
+    if(replacement!=expected_menu)return 39;
+    if(!gm::prepare(expected_menu,baseline,replacement,native_hash)||
+       baseline!=native_menu||replacement!=expected_menu)return 40;
+    for(const auto at:{video_menu_lock::edits[0].offset,reveal_timing::offsets[0]+2,
+            mouse_menu::edits[0].offset,controller_reference::offset,
+            control_font::edits[0].offset+2,frontend_typography::dialog_operands[0].offset+2,std::size_t(0)}) {
+        auto wrong=expected_menu;wrong[at]^=1;
+        if(gm::prepare(wrong,baseline,replacement,native_hash)||
+           baseline!=native_menu||replacement!=expected_menu)return 41;
+    }
+    auto partial=native_menu;mouse_menu::copy_edits(partial.data(),true);
+    if(gm::prepare(partial,baseline,replacement,native_hash))return 42;
+    partial=native_menu;partial.pop_back();
+    if(gm::prepare(partial,baseline,replacement,native_hash))return 43;
+    if(!std::equal(keyboard_call.begin(),keyboard_call.end(),replacement.begin()+107090+866))return 44;
     return 0;
 }
