@@ -52,10 +52,8 @@ bool ui_enabled() noexcept {
 int widget_width=0,widget_height=0;
 bool combat_geometry_enabled() noexcept;
 bool frontend_geometry_enabled() noexcept;
-bool typography_enabled() noexcept;
 bool geometry_plan_enabled() noexcept;
 bool global_font_menu_enabled() noexcept;
-bool combat_contrast_enabled() noexcept;
 thread_local bool combat_panel_seen=false;
 // Managed D3D8 texture, owned by this rendering thread. Release when
 // the panel is no longer drawn, on script change, or window teardown.
@@ -642,16 +640,12 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             if(valid&&video_lock_trial_enabled()&&video_locked_script&&frontend_geometry_enabled())
                  menu_title_evidence.observe(in,bounds,int(v.width),int(v.height));
              const bool mapped=enabled&&ui_quad::map(in,corrected,int(v.width),int(v.height));
-            auto frontend_width=ui_quad::FrontendWidth::none;
-            auto frontend_menu_text=ui_quad::FrontendMenuText::none;
             bool exit_seam_centered=false;
-            auto frontend_detail=ui_quad::FrontendDetailText::none;
             const bool native_font_menu=global_font_menu_enabled();
             const auto recognition_bounds=native_font_menu&&valid?
                 ui_quad::native_font_reference_bounds(bounds,int(v.width),int(v.height)):bounds;
-            const bool loading_text=valid&&mapped&&
-                (native_font_menu?ui_quad::native_font_loading_candidate(in,bounds,int(v.width),int(v.height)):
-                    typography_enabled()&&ui_quad::enlarge_loading_text(in,corrected,bounds,int(v.width),int(v.height)));
+            const bool loading_text=valid&&mapped&&native_font_menu&&
+                ui_quad::native_font_loading_candidate(in,bounds,int(v.width),int(v.height));
             // The existing loading hint glyph predicate supplies a passive
             // signal. Never delay a draw, alter loading state or assume that
             // elapsed draw time is the same as actual readable display time.
@@ -662,7 +656,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 submitted_loading_tile=loading_frame_evidence::tile(in,bounds,int(v.width),int(v.height));
             }
             if(valid&&focused&&loading_trial_enabled())transition_trace.quad(now,in,bounds,int(v.width),int(v.height),loading_text,tip_draw);
-            if((typography_enabled()||native_font_menu)&&loading_tip_reports<16) {
+            if(native_font_menu&&loading_tip_reports<16) {
                 const auto timing=loading_tip_tracker.sample(now,focused,tip_draw);
                 if(timing.ended) {
                     ++loading_tip_reports;
@@ -672,8 +666,6 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                         " gap_threshold_ms=250\n",true);
                 }
             }
-            const bool startup_notice_text=valid&&mapped&&typography_enabled()&&
-                !frontend_geometry_enabled()&&ui_quad::enlarge_startup_notice_text(in,corrected,bounds,int(v.width),int(v.height));
             if(valid&&enabled&&frontend_geometry_enabled()) {
                 frontend_carousel.observe(in,bounds,int(v.width),int(v.height));
                 sdl_menu_frame.observe(in,bounds,int(v.width),int(v.height));
@@ -833,49 +825,8 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 if(video_information_render::backdrop(in,bounds,int(v.width),int(v.height)))control_options_arrows=0;
                 control_options_arrows|=ui_quad::control_options_arrow(in,bounds,int(v.width),int(v.height));
             }else if(!frontend_geometry_enabled())control_options_arrows=0;
-            if(valid&&mapped&&frontend_geometry_enabled()) {
-                const auto current_title=std::string_view(menu_title_evidence.title.data());
-                // Never run the generic per-glyph body enlargement over
-                // the shared Keyboard/Controller Setup widgets. In the
-                // parent page the native source already scales the whole
-                // text widget, before any glyph is submitted.
-                const bool control_family=guide_native_rows_hidden&&
-                    video_information_render::control_family_guard(current_title,previous_control_family,
-                        frontend_carousel.compact_submenu(),frontend_carousel.seen());
-                const bool native_body=control_family&&
-                    (controls_native_font||current_title!="CONTROL?OPTIONS");
-                const bool title_quad=ui_quad::combat_depth(in,.0000816667f,81666.8f);
-                // The native global font path already compensates the canvas.
-                // Do not reapply any legacy per-glyph transforms in this mode.
-                if(typography_enabled()) {
-                frontend_width=ui_quad::restore_frontend_width(in,corrected,bounds,int(v.width),int(v.height));
-                if(frontend_width==ui_quad::FrontendWidth::none&&(!native_body||title_quad)) {
-                    if(!native_body&&ui_quad::enlarge_compact_vibration(in,corrected,bounds,int(v.width),int(v.height),
-                            compact_mouse_menu&&menu_title_context.controls(frontend_carousel.submenu()))) {
-                        frontend_menu_text=ui_quad::FrontendMenuText::entry;
-                    }
-                    else if(!native_body&&ui_quad::enlarge_control_options_label(in,corrected,bounds,int(v.width),int(v.height),
-                            menu_title_context.controls(frontend_carousel.submenu())?3u:control_options_arrows,
-                            !frontend_carousel.seen())) {
-                        frontend_menu_text=ui_quad::FrontendMenuText::entry;
-                    }
-                    else frontend_menu_text=ui_quad::enlarge_frontend_menu_text(in,corrected,bounds,int(v.width),int(v.height),
-                        frontend_carousel.seen(),frontend_carousel.legacy_submenu());
-                }
-                if(!native_body&&frontend_width==ui_quad::FrontendWidth::none&&frontend_menu_text==ui_quad::FrontendMenuText::none)
-                    frontend_detail=ui_quad::enlarge_frontend_detail(in,corrected,bounds,int(v.width),int(v.height),frontend_carousel.legacy_submenu());
-                }
+            if(valid&&mapped&&frontend_geometry_enabled())
                 exit_seam_centered=ui_quad::center_exit_seam(in,corrected,bounds,int(v.width),int(v.height));
-            }
-            if(valid&&enabled&&typography_enabled()) {
-                const auto anchor=ui_quad::frontend_capture_anchor(in,bounds,int(v.width),int(v.height));
-                if(anchor!=3||frontend_geometry_enabled())snapshot.auto_capture(anchor,focused,now);
-            }
-            const bool gameplay_objective_text=valid&&mapped&&typography_enabled()&&
-                !frontend_geometry_enabled()&&ui_quad::enlarge_gameplay_objective(in,corrected,bounds,int(v.width),int(v.height));
-            if(valid&&enabled&&typography_enabled()&&!frontend_geometry_enabled()&&
-               ui_quad::gameplay_capture_anchor(in,bounds,int(v.width),int(v.height)))
-                snapshot.auto_capture(4,focused,now);
             const bool pause_confirmation_border=valid&&mapped&&combat_geometry_enabled()&&
                 !frontend_geometry_enabled()&&ui_quad::pause_confirmation_vertical(in,corrected,bounds,int(v.width),int(v.height));
             if(valid&&enabled&&combat_geometry_enabled()&&!frontend_geometry_enabled()) {
@@ -887,11 +838,6 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 if(ui_quad::pause_confirmation_panel(in,bounds,int(v.width),int(v.height)))
                     pause_confirmation_seen=true;
             }else pause_confirmation_seen=false;
-            const bool pause_confirmation_text=valid&&mapped&&pause_confirmation_seen&&typography_enabled()&&
-                ui_quad::enlarge_pause_confirmation_text(in,corrected,bounds,int(v.width),int(v.height));
-            const bool pause_confirmation_buttons=valid&&mapped&&pause_confirmation_seen&&typography_enabled()&&
-                ui_quad::enlarge_pause_confirmation_buttons(in,corrected,bounds,int(v.width),int(v.height));
-            bool combat_width_restored=false,combat_spacing_applied=false,combat_brightened=false;
             if(valid&&enabled&&combat_geometry_enabled()) {
                 if(ui_quad::combat_pause_backdrop(in,bounds,int(v.width),int(v.height)))
                     combat_panel_seen=false;
@@ -901,22 +847,6 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     combo_action=combo_prompts::recognize(in,bounds,int(v.width),int(v.height));
                     combo_prompts::align_sequence(in,corrected,bounds,int(v.width),int(v.height));
                     if(combo_action!=combo_prompts::Action::none)combo_style=sdl3_runtime::prompt_style();
-                }
-                if(mapped&&combat_panel_seen&&typography_enabled()) {
-                    combat_width_restored=ui_quad::restore_combat_button_width(in,corrected,bounds,int(v.width),int(v.height));
-                    combat_spacing_applied=ui_quad::spread_combat_sequence(in,corrected,bounds,int(v.width),int(v.height));
-                    if(combat_contrast_enabled())
-                        combat_brightened=ui_quad::brighten_combat_available(in,corrected,bounds,int(v.width),int(v.height));
-                }
-                if(combat_width_restored&&combat_geometry_samples<8) {
-                    ++combat_geometry_samples;
-                    ui_quad::Bounds output{};
-                    ui_quad::bounds(corrected,output);
-                    std::ostringstream line;
-                    line<<"combat_icon_geometry=restored viewport="<<v.width<<"x"<<v.height
-                        <<" native_size="<<bounds.r-bounds.l<<","<<bounds.b-bounds.t
-                        <<" output_size="<<output.r-output.l<<","<<output.b-output.t<<"\n";
-                    log_line(line.str(),false,false,true);
                 }
             }else combat_panel_seen=false;
             if(mapped)chosen=corrected.data();
@@ -936,7 +866,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                         <<" input="<<bounds.l<<","<<bounds.t<<","<<bounds.r<<","<<bounds.b
                         <<" output="<<output.l<<","<<output.t<<","<<output.r<<","<<output.b
                         <<" uv0="<<in[0].u<<","<<in[0].v<<" uv3="<<in[3].u<<","<<in[3].v
-                        <<" spacing="<<combat_spacing_applied<<" width_restored="<<combat_width_restored
+                        <<" spacing=0 width_restored=0"
                         <<" diffuse_in=0x"<<std::hex<<in[0].diffuse<<" diffuse_out=0x"
                         <<(mapped?corrected[0].diffuse:in[0].diffuse)<<std::dec<<"\n";
                     log_line(line.str(),true);
@@ -959,20 +889,14 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     <<" aspect_in="<<(bounds.r-bounds.l)/(bounds.b-bounds.t)
                     <<" aspect_out="<<((output.b>output.t)?(output.r-output.l)/(output.b-output.t):0.f)
                     <<" diffuse=0x"<<std::hex<<in[0].diffuse<<std::dec
-                    <<" frontend_width="<<(frontend_width==ui_quad::FrontendWidth::glyph?"glyph":frontend_width==ui_quad::FrontendWidth::frame?"frame":"none")
-                    <<" frontend_menu_text="<<(frontend_menu_text==ui_quad::FrontendMenuText::title?"title":frontend_menu_text==ui_quad::FrontendMenuText::entry?"entry":"none")
-                    <<" pause_confirmation_buttons="<<pause_confirmation_buttons
-                    <<" pause_confirmation_text="<<pause_confirmation_text
+                    <<" frontend_width=none frontend_menu_text=none pause_confirmation_buttons=0 pause_confirmation_text=0"
                     <<" pause_confirmation_border="<<pause_confirmation_border
                     <<" loading_text="<<loading_text
-                    <<" frontend_detail="<<(frontend_detail==ui_quad::FrontendDetailText::prompt?"prompt":frontend_detail==ui_quad::FrontendDetailText::statistic?"statistic":"none")
-                    <<" gameplay_objective_text="<<gameplay_objective_text
-                    <<" startup_notice_text="<<startup_notice_text
+                    <<" frontend_detail=none gameplay_objective_text=0 startup_notice_text=0"
                     <<" frontend_carousel="<<frontend_carousel.seen()
                     <<" frontend_stable_submenu="<<frontend_carousel.submenu()
                     <<" exit_seam_centered="<<exit_seam_centered
-                    <<" combat_width_restored="<<combat_width_restored
-                    <<" combat_spacing_applied="<<combat_spacing_applied<<" combat_brightened="<<combat_brightened
+                    <<" combat_width_restored=0 combat_spacing_applied=0 combat_brightened=0"
                     <<" diffuse_out=0x"<<std::hex<<(mapped?corrected[0].diffuse:in[0].diffuse)<<std::dec<<"\n";
                 log_line(line.str(),true);
                 }
@@ -1304,33 +1228,21 @@ namespace {
 // can authorize substitutions. New loads revoke the previous plan first.
 thread_local pause_typography::Plan typography_plan{};
 thread_local frontend_typography::Plan frontend_plan{};
-thread_local std::array<bool,frontend_typography::targets.size()> frontend_logged{};
-thread_local std::array<bool,pause_typography::rules.size()> typography_logged{};
-bool typography_enabled() noexcept {
-    static const bool enabled=[] {
-        wchar_t value[16]{};
-        return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_TYPOGRAPHY",value,16)==5&&std::wcscmp(value,L"trial")==0;
-    }();
-    return enabled;
-}
 bool geometry_plan_enabled() noexcept {
     static const bool global=[] {
         wchar_t value[8]{};
         return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_GLOBAL_FONT_GEOMETRY",value,8)==2&&std::wcscmp(value,L"on")==0;
     }();
-    return typography_enabled()||global;
+    return global;
 }
 bool global_font_menu_enabled() noexcept {
-    return geometry_plan_enabled()&&!typography_enabled()&&video_lock_trial_enabled()&&loading_trial_enabled();
+    return geometry_plan_enabled()&&video_lock_trial_enabled()&&loading_trial_enabled();
 }
 bool frontend_geometry_enabled() noexcept {
     return geometry_plan_enabled()&&frontend_plan.armed;
 }
 bool combat_geometry_enabled() noexcept {
     return geometry_plan_enabled()&&typography_plan.combat_armed;
-}
-bool combat_contrast_enabled() noexcept {
-    return typography_enabled()&&typography_plan.contrast_armed;
 }
 std::string script_sha(const unsigned char* bytes,std::size_t size) {
     BCRYPT_ALG_HANDLE alg=nullptr;
@@ -1365,9 +1277,7 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
     release_combo_atlas();
     typography_plan.clear();
-    typography_logged.fill(false);
     frontend_plan.clear();
-    frontend_logged.fill(false);
     guide_native_rows_hidden=false;guide_frame.reset();guide_device=nullptr;previous_guide_title=false;
     controls_native_font=false;previous_control_family=false;
     video_locked_script=0;compact_mouse_menu=false;video_page_owner=false;video_page_frame.reset();control_options_arrows=0;menu_title_evidence={};menu_title_context.reset();
@@ -1443,188 +1353,18 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                     log_line(line.str(),false,false,true);
                     return result;
                 }
-                auto resource_digest=digest;
-                auto plan_digest=digest;
-                const bool dialog_trial=typography_enabled()&&ui_enabled();
-                bool video_already_locked=false;
-                // Normalize only the private snapshot, and require the complete
-                // known locked digest after reversing both independent edits.
-                bool control_font_already_applied=false;
-                if(dialog_trial&&video_lock_trial_enabled()&&
-                   video_menu_lock::control_font::verify(copy.data(),copy.size(),true,script_sha)) {
-                    video_menu_lock::control_font::copy_edits(copy.data(),false);
-                    control_font_already_applied=true;
-                }
-                bool controller_already_applied=false;
-                if(dialog_trial&&video_lock_trial_enabled()&&
-                   video_menu_lock::controller_reference::verify(copy.data(),copy.size(),true,script_sha)) {
-                    video_menu_lock::controller_reference::copy_edit(copy.data(),false);
-                    controller_already_applied=true;
-                }
-                bool mouse_already_applied=false;
-                if(dialog_trial&&video_lock_trial_enabled()&&
-                   video_menu_lock::mouse_menu::matches(copy.data(),copy.size(),true)) {
-                    auto normalized=copy;
-                    video_menu_lock::mouse_menu::copy_edits(normalized.data(),false);
-                    if(video_menu_lock::reveal_timing::normalize(normalized.data(),normalized.size(),script_sha)) {
-                        video_menu_lock::mouse_menu::copy_edits(copy.data(),false);
-                        mouse_already_applied=true;
-                    }
-                }
-                const bool reveal_already_fast=dialog_trial&&video_lock_trial_enabled()&&
-                    video_menu_lock::reveal_timing::normalize(copy.data(),copy.size(),script_sha);
-                if(reveal_already_fast)resource_digest=std::string(video_menu_lock::combined_sha);
-                if(dialog_trial&&video_lock_trial_enabled()&&resource_digest==video_menu_lock::combined_sha) {
-                    video_already_locked=video_menu_lock::transform(copy.data(),copy.size(),resource_digest,false,script_sha);
-                    if(video_already_locked)resource_digest=std::string(frontend_typography::dialog_scaled_sha);
-                }
-                bool dialog_already_scaled=false;
-                if(dialog_trial&&resource_digest==frontend_typography::dialog_scaled_sha) {
-                    dialog_already_scaled=frontend_typography::normalize_dialog_copy(copy.data(),copy.size(),resource_digest,script_sha);
-                    if(dialog_already_scaled)plan_digest=std::string(frontend_typography::script_sha);
-                }
                 line<<" unique_pause_functions="<<unique<<" unique_combat_functions="<<combat_unique<<" unique_contrast_functions="<<contrast_unique<<" sha256="<<digest;
                 if(geometry_plan_enabled()) {
-                    line<<" geometry_plan_mode="<<(typography_enabled()?"legacy_typography":"native_font_read_only");
+                    line<<" geometry_plan_mode=native_font_read_only";
                     const bool armed=unique==script_observation::pause_count&&typography_plan.prepare(copy.data(),copy.size(),reinterpret_cast<std::uintptr_t>(result),matches);
                     line<<" typography_plan="<<(armed?"armed":"not_armed")
-                        <<" typography_literals="<<(armed&&typography_enabled()?pause_typography::pause_rules:0)
+                        <<" typography_literals=0"
                         <<" combat_plan="<<(typography_plan.combat_armed?"armed":"not_armed")
-                        <<" combat_literals="<<(typography_plan.combat_armed&&typography_enabled()?pause_typography::combat_rules:0)
+                        <<" combat_literals=0"
                         <<" contrast_plan="<<(typography_plan.contrast_armed?"armed":"not_armed")
-                        <<" contrast_literals="<<(typography_plan.contrast_armed&&typography_enabled()?pause_typography::contrast_rules:0);
-                    // A known frontend image and a gameplay plan are mutually exclusive.
-                    const bool frontend_armed=!armed&&frontend_plan.prepare(copy.data(),copy.size(),reinterpret_cast<std::uintptr_t>(result),plan_digest,script_sha);
-                    line<<" frontend_plan="<<(frontend_armed?"armed":"not_armed")
-                        <<" frontend_literals="<<(frontend_armed&&typography_enabled()?frontend_typography::targets.size():0);
-                    if(frontend_armed&&dialog_trial) {
-                        const char* status="guard_rejected";
-                        if(dialog_already_scaled) {
-                            status="already_scaled";dialog_modified=true;
-                        } else {
-                            const auto address=reinterpret_cast<std::uintptr_t>(result);
-                            const auto region_base=reinterpret_cast<std::uintptr_t>(region.BaseAddress);
-                            const bool writable=region_ok&&region.State==MEM_COMMIT&&
-                                (region.Protect==PAGE_READWRITE||region.Protect==PAGE_WRITECOPY)&&
-                                address>=region_base&&address-region_base<=region.RegionSize&&
-                                size<=region.RegionSize-(address-region_base);
-                            if(!writable)status="buffer_not_writable";
-                            else if(frontend_typography::scale_dialog_copy(copy.data(),copy.size(),digest,script_sha)) {
-                                auto* live=static_cast<unsigned char*>(result);
-                                // Recheck the live original operands before committing
-                                // either of the two same-length data replacements.
-                                if(frontend_typography::dialog_operands_match(live,size,false)) {
-                                    for(const auto& operand:frontend_typography::dialog_operands)
-                                        std::memcpy(live+operand.offset+2,copy.data()+operand.offset+2,4);
-                                    status="applied";dialog_modified=true;
-                                } else status="live_operand_mismatch";
-                            }
-                        }
-                        line<<" frontend_dialog_scale="<<status;
-                        if(dialog_modified)line<<" dialog_scale_normal=1.5 dialog_scale_selected=2.1";
-                        if(video_lock_trial_enabled()) {
-                            const char* lock_status="guard_rejected";
-                            if(video_already_locked&&dialog_already_scaled)lock_status="already_applied";
-                            else if(dialog_modified) {
-                                // The loader buffer is still owned by the original
-                                // script loader; verify the exact scaled resource
-                                // before committing the eight menu-specific edits.
-                                const auto address=reinterpret_cast<std::uintptr_t>(result);
-                                const auto region_base=reinterpret_cast<std::uintptr_t>(region.BaseAddress);
-                                const bool writable=region_ok&&region.State==MEM_COMMIT&&
-                                    (region.Protect==PAGE_READWRITE||region.Protect==PAGE_WRITECOPY)&&
-                                    address>=region_base&&address-region_base<=region.RegionSize&&
-                                    size<=region.RegionSize-(address-region_base);
-                                if(!writable)lock_status="buffer_not_writable";
-                                else {
-                                    auto* live=static_cast<unsigned char*>(result);
-                                    if(std::string_view(script_sha(live,size))==frontend_typography::dialog_scaled_sha) {
-                                        std::vector<unsigned char> candidate(live,live+size);
-                                        if(video_menu_lock::transform(candidate.data(),candidate.size(),
-                                                frontend_typography::dialog_scaled_sha,true,script_sha)&&
-                                           video_menu_lock::operands_match(live,size,false)) {
-                                            for(const auto& edit:video_menu_lock::edits)
-                                                std::memcpy(live+edit.offset,candidate.data()+edit.offset,edit.length);
-                                            lock_status="applied";
-                                        }
-                                    }
-                                }
-                            }
-                            if(std::strcmp(lock_status,"applied")==0||std::strcmp(lock_status,"already_applied")==0) {
-                                video_locked_script=reinterpret_cast<std::uintptr_t>(result);
-                                const char* reveal_status="guard_rejected";
-                                const auto address=reinterpret_cast<std::uintptr_t>(result);
-                                const auto region_base=reinterpret_cast<std::uintptr_t>(region.BaseAddress);
-                                const bool writable=region_ok&&region.State==MEM_COMMIT&&
-                                    (region.Protect==PAGE_READWRITE||region.Protect==PAGE_WRITECOPY)&&
-                                    address>=region_base&&address-region_base<=region.RegionSize&&
-                                    size<=region.RegionSize-(address-region_base);
-                                auto* live=static_cast<unsigned char*>(result);
-                                if(reveal_already_fast)reveal_status="already_applied";
-                                else if(!writable)reveal_status="buffer_not_writable";
-                                else if(video_menu_lock::reveal_timing::matches(live,size,false)&&
-                                        std::string_view(script_sha(live,size))==video_menu_lock::combined_sha) {
-                                    std::vector<unsigned char> candidate(live,live+size);
-                                    if(video_menu_lock::reveal_timing::prepare(candidate.data(),candidate.size(),script_sha)) {
-                                        // Only literal values change, never the VM calls.
-                                        for(auto at:video_menu_lock::reveal_timing::offsets)
-                                            std::memcpy(live+at+2,candidate.data()+at+2,4);
-                                        reveal_status="applied";
-                                    }
-                                }
-                                line<<" video_reveal_timing="<<reveal_status
-                                    <<" native_delay_calls_preserved=1 target_wait_ms=0";
-                                const char* mouse_status="guard_rejected";
-                                if(mouse_already_applied)mouse_status="already_applied";
-                                else if(!writable)mouse_status="buffer_not_writable";
-                                else if(video_menu_lock::mouse_menu::matches(live,size,false)) {
-                                    std::vector<unsigned char> candidate(live,live+size);
-                                    if(video_menu_lock::reveal_timing::normalize(candidate.data(),candidate.size(),script_sha)) {
-                                        // Exact full image verified, with reveal edits reversed
-                                        // only on the private copy. Publish menu-specific bytes.
-                                        for(const auto& edit:video_menu_lock::mouse_menu::edits)
-                                            std::memcpy(live+edit.offset,edit.trial.data(),edit.length);
-                                        mouse_status="applied";
-                                    }
-                                }
-                                compact_mouse_menu=std::strcmp(mouse_status,"applied")==0||
-                                    std::strcmp(mouse_status,"already_applied")==0;
-                                line<<" mouse_menu_trial="<<mouse_status
-                                    <<" scope=control_options_only entries=3";
-                                const char* guide_status="disabled";
-                                wchar_t guide_env[8]{};
-                                const auto guide_n=GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SDL3_MENU_TRIAL",guide_env,8);
-                                if(guide_n==2&&std::wcscmp(guide_env,L"on")==0&&compact_mouse_menu) {
-                                    guide_status="guard_rejected";
-                                    if(controller_already_applied)guide_status="already_applied";
-                                    else if(!writable)guide_status="buffer_not_writable";
-                                    else if(video_menu_lock::controller_reference::verify(live,size,false,script_sha)) {
-                                        video_menu_lock::controller_reference::copy_edit(live,true);
-                                        guide_status="applied";
-                                    }
-                                    guide_native_rows_hidden=std::strcmp(guide_status,"applied")==0||
-                                        std::strcmp(guide_status,"already_applied")==0;
-                                }
-                                line<<" controller_reference="<<guide_status
-                                    <<" scope=controller_entry_only keyboard_show_unchanged=1";
-                                const char* font_status="disabled";
-                                if(guide_native_rows_hidden) {
-                                    font_status="guard_rejected";
-                                    if(control_font_already_applied)font_status="already_applied";
-                                    else if(!writable)font_status="buffer_not_writable";
-                                    else if(video_menu_lock::control_font::verify(live,size,false,script_sha)) {
-                                        video_menu_lock::control_font::copy_edits(live,true);
-                                        font_status="applied";
-                                    }
-                                    controls_native_font=std::strcmp(font_status,"applied")==0||
-                                        std::strcmp(font_status,"already_applied")==0;
-                                }
-                                line<<" control_options_native_font="<<font_status
-                                    <<" normal_scale=1.4 selected_scale=1.96";
-                            }
-                            line<<" video_menu_lock="<<lock_status<<" visual_redesign=trial";
-                        }
-                    }
+                        <<" contrast_literals=0";
+                    const bool frontend_armed=!armed&&frontend_plan.prepare(copy.data(),copy.size(),reinterpret_cast<std::uintptr_t>(result),digest,script_sha);
+                    line<<" frontend_plan="<<(frontend_armed?"armed":"not_armed")<<" frontend_literals=0";
                 }
             }
         }
@@ -1636,13 +1376,9 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
 
 
 extern "C" std::uint32_t __cdecl SpiderMan2k2FixPauseLiteral(const void* instruction,std::uint32_t bits) noexcept {
-    // The native handler still pushes one float and advances its own stack.
-    // Only its scalar input is substituted, never the source script buffer.
-    if(!geometry_plan_enabled()||(!typography_plan.armed&&!frontend_plan.armed))return bits;
-    const auto read=[](std::uintptr_t address,unsigned char* output,std::size_t size) noexcept {
-        SIZE_T got=0;
-        return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(address),output,size,&got)&&got==size;
-    };
+    // Observe the verified video-menu boundaries only. Never substitute
+    // a scalar: native font scaling is the sole typography mechanism.
+    if(!geometry_plan_enabled()||!frontend_plan.armed)return bits;
     if(frontend_plan.armed) {
         if(video_locked_script) {
             const auto ip=reinterpret_cast<std::uintptr_t>(instruction);
@@ -1661,53 +1397,6 @@ extern "C" std::uint32_t __cdecl SpiderMan2k2FixPauseLiteral(const void* instruc
                 video_page_owner=false;video_page_frame.reset();
             }
         }
-        if(!typography_enabled())return bits;
-        using frontend_typography::Status;
-        const auto decision=frontend_plan.choose(reinterpret_cast<std::uintptr_t>(instruction),bits,read);
-        if(decision.status!=Status::unrelated&&!frontend_logged[decision.target]) {
-            frontend_logged[decision.target]=true;
-            try {
-                std::ostringstream line;
-                line<<"frontend_typography="<<(decision.status==Status::applied?"applied":"rejected")
-                    <<" function="<<frontend_typography::targets[decision.target].name
-                    <<" old_bits=0x"<<std::hex<<bits<<" result_bits=0x"<<decision.bits
-                    <<" literal_substitution_only=1";
-                if(decision.status!=Status::applied)
-                    line<<" reason="<<(decision.status==Status::original_value?"original_value":
-                        decision.status==Status::unreadable?"unreadable":"function_changed");
-                line<<"\n";
-                log_line(line.str(),false,false,true);
-            }catch(...) {}
-        }
-        return decision.bits;
     }
-    if(!typography_enabled())return bits;
-    const auto decision=typography_plan.choose(reinterpret_cast<std::uintptr_t>(instruction),bits,read);
-    if(decision.status!=pause_typography::Status::unrelated&&!typography_logged[decision.rule]) {
-        typography_logged[decision.rule]=true;
-        try {
-            const auto& rule=pause_typography::rules[decision.rule];
-            std::ostringstream line;
-            line<<"pause_typography="<<(decision.status==pause_typography::Status::applied?"applied":"rejected")
-                <<" function="<<script_observation::signatures[rule.fn].name<<" offset="<<rule.offset
-                <<" old_bits=0x"<<std::hex<<bits<<" result_bits=0x"<<decision.bits
-                <<" script_modified=0";
-            if(decision.status==pause_typography::Status::rejected) {
-                using pause_typography::Reason;
-                line<<" reason="<<(decision.reason==Reason::original_value?"original_value":
-                    decision.reason==Reason::unreadable?"unreadable":
-                    decision.reason==Reason::function_changed?"function_changed":"unknown");
-                if(decision.reason==Reason::function_changed) {
-                    const auto& diff=decision.difference;
-                    line<<std::dec<<" fixed_byte_differences="<<diff.count
-                        <<" first_difference_offset="<<diff.first
-                        <<" expected_byte=0x"<<std::hex<<unsigned(diff.expected)
-                        <<" actual_byte=0x"<<unsigned(diff.actual);
-                }
-            }
-            line<<"\n";
-            log_line(line.str(),false,false,true);
-        }catch(...) {}
-    }
-    return decision.bits;
+    return bits;
 }
