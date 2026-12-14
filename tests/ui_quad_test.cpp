@@ -856,5 +856,32 @@ int main() {
         }
         if(bright_x<40||bright_p<40)return 212;
     }
+    // Same sequence alignment in all input styles: exact native source
+    // positions at 1080p, scaled proportionately in other viewports.
+    for(const auto dim:std::array<std::array<int,2>,3>{{{{1280,720}},{{1920,1080}},{{1920,1200}}}}) {
+        const int w=dim[0],h=dim[1];
+        for(unsigned row:{0u,6u,13u}) {
+            for(unsigned type=0;type<8;++type) {
+                const bool punctuation=type>=6;
+                const float u=type<5?combo_u[type]:type==5?.001953125f:type==6?.416015625f:.376953125f;
+                const float du=type==4?.068359375f:type==6?.015625f:type==7?.029296875f:.0625f;
+                const float x=(type==4?153.6f:punctuation?186.6f:199.1f)*w/1920.f;
+                const float y=(punctuation?176.707f:183.6f)*h/1080.f+row*.045f*h;
+                const float width=(punctuation?14.062f:34.031f)*w/1920.f;
+                const float height=(punctuation?37.5f:27.844f)*h/1080.f;
+                auto q=make_build99_quad(x,y,x+width,y+height,.000248333f,248333.f,
+                    u,punctuation?.00390625f:.03125f,u+du,punctuation?.064453125f:.578125f);
+                for(auto& v:q)v.diffuse=0xff4c4c4cu;
+                if(!bounds(q,bb)||!map(q,out,w,h))return 213;
+                const auto before=out;
+                if(!combo_prompts::align_sequence(q,out,bb,w,h))return 214;
+                for(unsigned j=0;j<4;++j)
+                    if(std::fabs(out[j].y-before[j].y-15.442f*h/1080.f)>.002f||
+                       out[j].x!=before[j].x||std::memcmp(&out[j].z,&before[j].z,20)!=0)return 215;
+                for(auto& v:q)v.y+=.012f*h;
+                if(!bounds(q,bb)||combo_prompts::align_sequence(q,out,bb,w,h))return 216;
+            }
+        }
+    }
     return 0;
 }
