@@ -18,6 +18,7 @@ using namespace sdl3_api;
 struct Session {
     Api api;
     sdl3_ownership::Policy policy;
+    sdl3_ownership::PromptSource prompt_source;
     sdl3_ownership::Result previous{};
     sdl3_ownership::Sample previous_sample{};
     ULONGLONG next_scan=0,next_poll=0,settle_until=0;
@@ -360,6 +361,10 @@ float __fastcall cinematic_key_delta(void* device,void*,int object,int key) {
     if(!manager||device!=*reinterpret_cast<void* const*>(manager+0x50)||
        *reinterpret_cast<std::uintptr_t const*>(device)!=0x8a9e48||
        static_cast<const unsigned char*>(device)[0x40]!=3)return native;
+    if(native==1.f&&object>=0&&s.focused&&s.window&&GetForegroundWindow()==s.window&&
+       (s.menu_context==MenuContext::frontend||s.menu_context==MenuContext::pause||
+        s.menu_context==MenuContext::exit_dialog||s.menu_context==MenuContext::gameplay))
+        s.prompt_source.keyboard();
     if(arrow_probe_enabled()&&arrow_probe_verified())observe_native_arrow(s,key,object,native,caller);
     if(key!=0x2e||object<0||!s.cinematic_bands||!gameplay_eligible(s)||movie_active())return native;
     if(native==1.f) {
@@ -597,7 +602,7 @@ void reset_focus(Session& s,Reporter report) {
     s.cinematic_bands=false;s.cinematic_south=false;
     s.keyboard_arrow_sampled=false;s.keyboard_native_delta.fill(0.f);s.keyboard_native_seen=0;
     s.focused=false;s.sampled=false;s.menu_context=MenuContext::none;s.menu.reset();s.start.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();s.movie_confirm.reset();s.cinematic_confirm.reset();s.previous={};s.previous_sample={};s.gate="not_focused";
-    s.policy.update({},false);
+    s.policy.update({},false);s.prompt_source.reset();
     report("sdl3_runtime_focus=lost owner=0 effective_buttons=0x0 effective_axes=neutral\n");
 }
 void sample(Session& s,ULONGLONG now,Reporter report) {
@@ -609,7 +614,7 @@ void sample(Session& s,ULONGLONG now,Reporter report) {
         bool ok=false;
         const auto mapped=s.api.enumerate(s.api.gamepads,ok);
         if(!ok) {
-            s.policy.update({},false);s.previous={};s.previous_sample={};s.sampled=false;s.menu.reset();s.start.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();s.movie_confirm.reset();s.cinematic_confirm.reset();
+            s.policy.update({},false);s.prompt_source.reset();s.previous={};s.previous_sample={};s.sampled=false;s.menu.reset();s.start.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();s.movie_confirm.reset();s.cinematic_confirm.reset();
             report("sdl3_runtime_scan=failed effective_input=neutral\n");
             return;
         }
@@ -643,6 +648,7 @@ void sample(Session& s,ULONGLONG now,Reporter report) {
     }
     const auto owner=s.policy.update(samples);
     const auto effective=sdl3_ownership::selected_sample(samples,owner);
+    s.prompt_source.update(owner,effective);
     bool changed=!s.sampled||owner.owner!=s.previous.owner||owner.ready!=s.previous.ready||
         owner.ambiguous!=s.previous.ambiguous||effective.buttons!=s.previous_sample.buttons;
     for(unsigned i=0;i<axis_count;++i)
@@ -757,6 +763,17 @@ std::uint16_t selected_vendor() noexcept {
     const auto it=s.api.pads.find(s.previous.owner);
     if(it==s.api.pads.end()||!s.api.connected(it->second.handle))return 0;
     return s.api.vendor(s.previous.owner);
+}
+combo_prompts::Style prompt_style() noexcept {
+    using combo_prompts::Style;
+    if(!session||owner_thread!=GetCurrentThreadId()||!menu_trial())return Style::keyboard;
+    const auto& s=*session;
+    if(!s.focused||!s.window||GetForegroundWindow()!=s.window||!s.sampled||
+       GetTickCount64()>s.next_poll+100||!s.previous.ready||!s.previous.owner||
+       s.prompt_source.owner()!=s.previous.owner)return Style::keyboard;
+    const auto it=s.api.pads.find(s.previous.owner);
+    if(it==s.api.pads.end()||!s.api.connected(it->second.handle))return Style::keyboard;
+    return s.api.vendor(s.previous.owner)==0x054c?Style::playstation:Style::xbox;
 }
 bool loading_confirm_down() noexcept {
     if(!session||owner_thread!=GetCurrentThreadId()||!menu_trial())return false;
