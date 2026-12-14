@@ -500,17 +500,21 @@ inline bool gameplay_capture_anchor(const Quad& q,const Bounds& b,int w,int h) {
            (std::fabs(v.v-.00390625f)>.0002f&&std::fabs(v.v-.99609375f)>.0002f))return false;
     return true;
 }
-// Carousel label trial: preserve the fitted circle and all artwork. The
-// native uppercase glyphs have physical proportions before canvas mapping.
-// A shared horizontal anchor keeps the complete label's advances together.
+// The native carousel draws its opaque label and translucent animation
+// trail at separate depths (build 94 F7 capture). Both must share one
+// affine transform: scaling only the foreground leaves a second word.
+// Preserve the native alpha, relative positions, sizes and glyph advances.
 inline bool enlarge_carousel_label(const Quad& in,Quad& out,const Bounds& b,int w,int h) {
-    if(!combat_layout_size(w,h)||!combat_depth(in,.000331667f,331667.f))return false;
+    if(!combat_layout_size(w,h))return false;
+    const bool foreground=combat_depth(in,.000331667f,331667.f);
+    const bool trail=combat_depth(in,.000248333f,248333.f);
+    if(!foreground&&!trail)return false;
     const float gh=b.b-b.t,gw=b.r-b.l;
-    if(gh<.015f*h||gh>.075f*h||gw<=0||gw>.09f*h||
-       b.l<.51f*w||b.r>.96f*w||b.t<.32f*h||b.b>.68f*h)return false;
+    if(gh<.008f*h||gh>.10f*h||gw<=0||gw>.12f*h||
+       b.l<.51f*w||b.r>.97f*w||b.t<.28f*h||b.b>.72f*h)return false;
     float ul=in[0].u,ur=ul,vt=in[0].v,vb=vt;
     for(const auto& v:in) {
-        if(v.diffuse!=0xffffffffu||!std::isfinite(v.u)||!std::isfinite(v.v)||
+        if((v.diffuse&0xffffffu)!=0xffffffu||!std::isfinite(v.u)||!std::isfinite(v.v)||
            v.u<0||v.u>1||v.v<0||v.v>1)return false;
         ul=(std::min)(ul,v.u);ur=(std::max)(ur,v.u);
         vt=(std::min)(vt,v.v);vb=(std::max)(vb,v.v);
@@ -519,12 +523,11 @@ inline bool enlarge_carousel_label(const Quad& in,Quad& out,const Bounds& b,int 
     if(du<.009f||du>.10f||std::fabs(dv-.080078125f)>.0006f)return false;
     const float ratio=(gw/gh)/(du/dv);
     if(!std::isfinite(ratio)||ratio<.85f||ratio>1.20f)return false;
-    // Approximately double small glyphs, but do not double a label
-    // already enlarged by the native animation. Height cap is shared by
-    // glyphs in the same native uppercase line.
-    const float scale=(std::min)(2.f,.075f*h/gh);
+    // Fixed shared scale and anchor; no per-glyph height cap, which
+    // would distort the relative size of the two animation layers.
+    constexpr float scale=1.8f;
     const auto c=graphics::fit_4_3(w,h);
-    const float anchor=.7f*w,ox=c.x+.7f*c.w,cy=(b.t+b.b)*.5f;
+    const float anchor=.7f*w,ox=c.x+.7f*c.w,cy=.48f*h;
     for(std::size_t i=0;i<out.size();++i) {
         out[i].x=ox+(in[i].x-anchor)*scale;
         out[i].y=cy+(in[i].y-cy)*scale;
@@ -533,7 +536,7 @@ inline bool enlarge_carousel_label(const Quad& in,Quad& out,const Bounds& b,int 
 }
 enum class FrontendMenuText {none,title,entry};
 inline FrontendMenuText enlarge_frontend_menu_text(const Quad& in,Quad& out,const Bounds& b,int w,int h,bool carousel=false,bool stable_submenu=false) {
-    if(carousel)return enlarge_carousel_label(in,out,b,w,h)?FrontendMenuText::entry:FrontendMenuText::none;
+    if(carousel)return !stable_submenu&&enlarge_carousel_label(in,out,b,w,h)?FrontendMenuText::entry:FrontendMenuText::none;
     if(!combat_layout_size(w,h))return FrontendMenuText::none;
     const bool title=combat_depth(in,.0000816667f,81666.8f)&&
         b.l>=.045f*w&&b.r<=.95f*w&&b.t>=.045f*h&&b.b<=.18f*h&&
