@@ -1,3 +1,4 @@
+#include <cmath>
 #include "movie_fix.h"
 #include "hd_test.h"
 #include "movie_scale_patch.h"
@@ -281,5 +282,34 @@ int main() {
     }
     if(nf::bits(nf::scale(1080))!=0x3fb40000u||
        nf::bits(nf::scale(1200))!=0x3fc80000u)return 99;
+    // The full 4:3 canvas map is applied after native font geometry.
+    // Test independent X/Y metrics, with no second glyph scale.
+    for(const auto dims:std::array<std::array<unsigned,2>,5>{{
+        {{1024,768}},{{1920,1080}},{{1920,1200}},{{1280,1024}},{{800,600}}
+    }}) {
+        const auto w=dims[0],h=dims[1];
+        const auto units=(std::min)(w/4,h/3);
+        const auto sx=nf::horizontal_scale(h,w),sy=nf::scale(h);
+        if(std::fabs(sx*float(units*4)/w-sy*float(units*3)/h)>.00001f)return 100;
+        auto mapped_font=original_font;
+        nf::apply(mapped_font,h,w);
+        if(w==1024&&h==768) {
+            if(mapped_font!=original_font)return 101;
+        } else {
+            auto expected=original_font;
+            put32(expected,nf::init+6,nf::bits(sx));
+            put32(expected,nf::init+16,nf::bits(sy));
+            for(auto p:nf::render_products)put32(expected,p.at+2,nf::one);
+            std::copy(nf::entry_branch.begin(),nf::entry_branch.end(),expected.begin()+nf::entry);
+            std::copy(nf::thunk.begin(),nf::thunk.end(),expected.begin()+nf::cave);
+            if(mapped_font!=expected)return 102;
+        }
+    }
+    for(unsigned w:{639u,2049u}) {
+        auto wrong=original_font;
+        try{nf::apply(wrong,1080,w);return 103;}catch(const std::runtime_error&){}
+        if(wrong!=original_font)return 104;
+    }
+    if(nf::bits(nf::horizontal_scale(1080,1920))!=0x3ff00000u)return 105;
     return 0;
 }
