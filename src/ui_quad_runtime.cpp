@@ -52,6 +52,7 @@ int widget_width=0,widget_height=0;
 bool combat_geometry_enabled() noexcept;
 bool frontend_geometry_enabled() noexcept;
 bool typography_enabled() noexcept;
+bool geometry_plan_enabled() noexcept;
 bool combat_contrast_enabled() noexcept;
 thread_local bool combat_panel_seen=false;
 thread_local bool pause_confirmation_seen=false;
@@ -724,6 +725,9 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 const bool native_body=control_family&&
                     (controls_native_font||current_title!="CONTROL?OPTIONS");
                 const bool title_quad=ui_quad::combat_depth(in,.0000816667f,81666.8f);
+                // The native global font path already compensates the canvas.
+                // Do not reapply any legacy per-glyph transforms in this mode.
+                if(typography_enabled()) {
                 frontend_width=ui_quad::restore_frontend_width(in,corrected,bounds,int(v.width),int(v.height));
                 if(frontend_width==ui_quad::FrontendWidth::none&&(!native_body||title_quad)) {
                     if(!native_body&&ui_quad::enlarge_compact_vibration(in,corrected,bounds,int(v.width),int(v.height),
@@ -740,6 +744,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 }
                 if(!native_body&&frontend_width==ui_quad::FrontendWidth::none&&frontend_menu_text==ui_quad::FrontendMenuText::none)
                     frontend_detail=ui_quad::enlarge_frontend_detail(in,corrected,bounds,int(v.width),int(v.height),frontend_carousel.legacy_submenu());
+                }
                 exit_seam_centered=ui_quad::center_exit_seam(in,corrected,bounds,int(v.width),int(v.height));
             }
             if(valid&&enabled&&typography_enabled()) {
@@ -762,9 +767,9 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 if(ui_quad::pause_confirmation_panel(in,bounds,int(v.width),int(v.height)))
                     pause_confirmation_seen=true;
             }else pause_confirmation_seen=false;
-            const bool pause_confirmation_text=valid&&mapped&&pause_confirmation_seen&&
+            const bool pause_confirmation_text=valid&&mapped&&pause_confirmation_seen&&typography_enabled()&&
                 ui_quad::enlarge_pause_confirmation_text(in,corrected,bounds,int(v.width),int(v.height));
-            const bool pause_confirmation_buttons=valid&&mapped&&pause_confirmation_seen&&
+            const bool pause_confirmation_buttons=valid&&mapped&&pause_confirmation_seen&&typography_enabled()&&
                 ui_quad::enlarge_pause_confirmation_buttons(in,corrected,bounds,int(v.width),int(v.height));
             bool combat_width_restored=false,combat_spacing_applied=false,combat_brightened=false;
             if(valid&&enabled&&combat_geometry_enabled()) {
@@ -772,7 +777,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     combat_panel_seen=false;
                 if(ui_quad::combat_panel(in,bounds,int(v.width),int(v.height)))
                     combat_panel_seen=true;
-                if(mapped&&combat_panel_seen) {
+                if(mapped&&combat_panel_seen&&typography_enabled()) {
                     combat_width_restored=ui_quad::restore_combat_button_width(in,corrected,bounds,int(v.width),int(v.height));
                     combat_spacing_applied=ui_quad::spread_combat_sequence(in,corrected,bounds,int(v.width),int(v.height));
                     if(combat_contrast_enabled())
@@ -1163,11 +1168,18 @@ bool typography_enabled() noexcept {
     }();
     return enabled;
 }
+bool geometry_plan_enabled() noexcept {
+    static const bool global=[] {
+        wchar_t value[8]{};
+        return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_GLOBAL_FONT_GEOMETRY",value,8)==2&&std::wcscmp(value,L"on")==0;
+    }();
+    return typography_enabled()||global;
+}
 bool frontend_geometry_enabled() noexcept {
-    return typography_enabled()&&frontend_plan.armed;
+    return geometry_plan_enabled()&&frontend_plan.armed;
 }
 bool combat_geometry_enabled() noexcept {
-    return typography_enabled()&&typography_plan.combat_armed;
+    return geometry_plan_enabled()&&typography_plan.combat_armed;
 }
 bool combat_contrast_enabled() noexcept {
     return typography_enabled()&&typography_plan.contrast_armed;
@@ -1283,18 +1295,19 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                     if(dialog_already_scaled)plan_digest=std::string(frontend_typography::script_sha);
                 }
                 line<<" unique_pause_functions="<<unique<<" unique_combat_functions="<<combat_unique<<" unique_contrast_functions="<<contrast_unique<<" sha256="<<digest;
-                if(typography_enabled()) {
+                if(geometry_plan_enabled()) {
+                    line<<" geometry_plan_mode="<<(typography_enabled()?"legacy_typography":"native_font_read_only");
                     const bool armed=unique==script_observation::pause_count&&typography_plan.prepare(copy.data(),copy.size(),reinterpret_cast<std::uintptr_t>(result),matches);
                     line<<" typography_plan="<<(armed?"armed":"not_armed")
-                        <<" typography_literals="<<(armed?pause_typography::pause_rules:0)
+                        <<" typography_literals="<<(armed&&typography_enabled()?pause_typography::pause_rules:0)
                         <<" combat_plan="<<(typography_plan.combat_armed?"armed":"not_armed")
-                        <<" combat_literals="<<(typography_plan.combat_armed?pause_typography::combat_rules:0)
+                        <<" combat_literals="<<(typography_plan.combat_armed&&typography_enabled()?pause_typography::combat_rules:0)
                         <<" contrast_plan="<<(typography_plan.contrast_armed?"armed":"not_armed")
-                        <<" contrast_literals="<<(typography_plan.contrast_armed?pause_typography::contrast_rules:0);
+                        <<" contrast_literals="<<(typography_plan.contrast_armed&&typography_enabled()?pause_typography::contrast_rules:0);
                     // A known frontend image and a gameplay plan are mutually exclusive.
                     const bool frontend_armed=!armed&&frontend_plan.prepare(copy.data(),copy.size(),reinterpret_cast<std::uintptr_t>(result),plan_digest,script_sha);
                     line<<" frontend_plan="<<(frontend_armed?"armed":"not_armed")
-                        <<" frontend_literals="<<(frontend_armed?frontend_typography::targets.size():0);
+                        <<" frontend_literals="<<(frontend_armed&&typography_enabled()?frontend_typography::targets.size():0);
                     if(frontend_armed&&dialog_trial) {
                         const char* status="guard_rejected";
                         if(dialog_already_scaled) {
