@@ -570,8 +570,12 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             auto frontend_menu_text=ui_quad::FrontendMenuText::none;
             bool exit_seam_centered=false;
             auto frontend_detail=ui_quad::FrontendDetailText::none;
-            const bool loading_text=valid&&mapped&&typography_enabled()&&
-                ui_quad::enlarge_loading_text(in,corrected,bounds,int(v.width),int(v.height));
+            const bool native_font_menu=global_font_menu_enabled();
+            const auto recognition_bounds=native_font_menu&&valid?
+                ui_quad::native_font_reference_bounds(bounds,int(v.width),int(v.height)):bounds;
+            const bool loading_text=valid&&mapped&&
+                (native_font_menu?ui_quad::native_font_loading_candidate(in,bounds,int(v.width),int(v.height)):
+                    typography_enabled()&&ui_quad::enlarge_loading_text(in,corrected,bounds,int(v.width),int(v.height)));
             // The existing loading hint glyph predicate supplies a passive
             // signal. Never delay a draw, alter loading state or assume that
             // elapsed draw time is the same as actual readable display time.
@@ -582,7 +586,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 submitted_loading_tile=loading_frame_evidence::tile(in,bounds,int(v.width),int(v.height));
             }
             if(valid&&focused&&loading_trial_enabled())transition_trace.quad(now,in,bounds,int(v.width),int(v.height),loading_text,tip_draw);
-            if(typography_enabled()&&loading_tip_reports<16) {
+            if((typography_enabled()||native_font_menu)&&loading_tip_reports<16) {
                 const auto timing=loading_tip_tracker.sample(now,focused,tip_draw);
                 if(timing.ended) {
                     ++loading_tip_reports;
@@ -642,7 +646,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                             return S_OK;
                     }
                     video_page_frame.note_label(label_bits(in,bounds,w,h));
-                    if(mapped&&menu_title_context.video(frontend_carousel.submenu())&&body_glyph(in,bounds,w,h)) {
+                    if(mapped&&menu_title_context.video(frontend_carousel.submenu())&&body_glyph(in,recognition_bounds,w,h)) {
                         if(!video_page_frame.drawn) {
                             auto quads=page(latest_video_sample,w,h,in[0]);
                             if(!quads.empty()) {
@@ -669,7 +673,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 submitted_guide_matte=controller_guide::matte(in,bounds,w,h);
                 submitted_guide_arrow=controller_guide::selector_arrow(in,bounds,w,h);
                 if(guide_frame.ready()) {
-                    if(controller_guide::footer_glyph(in,bounds,w,h)) {
+                    if(controller_guide::footer_glyph(in,recognition_bounds,w,h)) {
                         if(!guide_frame.drawn) {
                             const auto family=controller_guide::family(sdl3_runtime::selected_vendor());
                             auto body=controller_guide::page(family,w,h,in[0]);
