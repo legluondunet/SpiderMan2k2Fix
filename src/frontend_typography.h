@@ -7,8 +7,8 @@
 #include <string_view>
 
 namespace frontend_typography {
-// This experiment is independent of the gameplay pause plan. Only the
-// exact observed US 1.3 MENU.SXL can authorize these two replacements.
+// Read-only recognition of the exact US 1.3 MENU.SXL and native
+// layout functions, independent of the gameplay script plan.
 inline constexpr std::size_t script_size=238394,function_size=78;
 inline constexpr std::string_view script_sha="dc4af947270272c3c76ad04938bb423105041433b3ef83457d71a7c2506bbbfd";
 struct Target {const char* name;std::size_t offset;std::string_view sha;};
@@ -18,46 +18,19 @@ inline constexpr std::array<Target,2> targets{{
 }};
 inline constexpr std::array<unsigned char,6> original_literal{0x01,0x1d,0xb3,0x3f,0x33,0x33};
 inline constexpr std::array<std::size_t,3> native_calls{14,24,62};
-// Exact US 1.3 dialog constructor: the shared normal/selected
-// scale multipliers are immediate arithmetic operands, not float pushes.
-// Adjust only these two values in an opt-in loaded resource. The native
-// widget measurement and window sizing routines remain responsible for layout.
-inline constexpr std::size_t dialog_constructor=192756,dialog_constructor_size=308;
-inline constexpr std::string_view dialog_constructor_sha="5e18440672b2b4e9606d7909242e904ef92270ca39e7805b71bf834a60313307";
-inline constexpr std::string_view dialog_scaled_sha="20e3155831fb45f6a1f284f10805ec72a06d1697492daf0f87fbb011e5405a27";
-struct DialogOperand {std::size_t offset;std::array<unsigned char,6> original,scaled;};
+// The original dialog multipliers must remain untouched. Only
+// authenticate these operands; native global scaling owns typography.
+inline constexpr std::size_t dialog_constructor=192756;
+struct DialogOperand {std::size_t offset;std::array<unsigned char,6> original;};
 inline constexpr std::array<DialogOperand,2> dialog_operands{{
-    {dialog_constructor+176,{0x01,0x16,0x80,0x3f,0x00,0x00},{0x01,0x16,0xc0,0x3f,0x00,0x00}},
-    {dialog_constructor+196,{0x01,0x16,0xb3,0x3f,0x33,0x33},{0x01,0x16,0x06,0x40,0x66,0x66}}
-}}; // 1.0 -> 1.5; 1.4 -> 2.1
-inline bool dialog_operands_match(const unsigned char* data,std::size_t size,bool scaled) {
+    {dialog_constructor+176,{0x01,0x16,0x80,0x3f,0x00,0x00}},
+    {dialog_constructor+196,{0x01,0x16,0xb3,0x3f,0x33,0x33}}
+}};
+inline bool dialog_operands_match(const unsigned char* data,std::size_t size) {
     if(!data||size!=script_size)return false;
-    for(const auto& operand:dialog_operands) {
-        const auto& expected=scaled?operand.scaled:operand.original;
-        if(!std::equal(expected.begin(),expected.end(),data+operand.offset))return false;
-    }
+    for(const auto& operand:dialog_operands)
+        if(!std::equal(operand.original.begin(),operand.original.end(),data+operand.offset))return false;
     return true;
-}
-template<class Hash>
-bool scale_dialog_copy(unsigned char* data,std::size_t size,std::string_view digest,Hash hash) {
-    if(digest!=script_sha||!dialog_operands_match(data,size,false)||
-       hash(data+dialog_constructor,dialog_constructor_size)!=dialog_constructor_sha)return false;
-    for(const auto& operand:dialog_operands)
-        std::copy(operand.scaled.begin()+2,operand.scaled.end(),data+operand.offset+2);
-    if(hash(data,size)==dialog_scaled_sha)return true;
-    for(const auto& operand:dialog_operands)
-        std::copy(operand.original.begin()+2,operand.original.end(),data+operand.offset+2);
-    return false;
-}
-template<class Hash>
-bool normalize_dialog_copy(unsigned char* data,std::size_t size,std::string_view digest,Hash hash) {
-    if(digest!=dialog_scaled_sha||!dialog_operands_match(data,size,true))return false;
-    for(const auto& operand:dialog_operands)
-        std::copy(operand.original.begin()+2,operand.original.end(),data+operand.offset+2);
-    if(hash(data,size)==script_sha&&hash(data+dialog_constructor,dialog_constructor_size)==dialog_constructor_sha)return true;
-    for(const auto& operand:dialog_operands)
-        std::copy(operand.scaled.begin()+2,operand.scaled.end(),data+operand.offset+2);
-    return false;
 }
 struct Guard {
     std::uintptr_t address=0;
