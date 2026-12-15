@@ -10,18 +10,24 @@ namespace graphics {
 inline constexpr char default_ini[]="[Graphics]\r\nAspectRatio=auto\r\nFPSLimit=60\r\n\r\n[Features]\r\nLoadingTipsDuration=5000\r\nLoadingWaitDuration=2500\r\n\r\n[Debug]\r\nLog=0\r\n";
 enum class Aspect { automatic, classic };
 struct Settings {Aspect aspect=Aspect::automatic; unsigned fps=60;};
-// The combined native-font/SDL3 trial relies on the existing widescreen
-// projection and menu-recognition limits. Outside that intersection,
-// retain the original 1024x768 reference rather than enabling only
-// part of the controller/menu patch chain.
-enum class LaunchProfile { combined_widescreen, classic_requested, classic_fallback };
+// Aspect selects geometry only. All standard profiles use the same
+// modernization group. Keep the bounded render envelope until larger
+// movie surfaces and projection have been validated.
+enum class LaunchProfile { combined_widescreen, classic_requested, classic_native, classic_fallback };
 inline constexpr LaunchProfile standard_profile(Aspect aspect,unsigned w,unsigned h) noexcept {
     if(aspect==Aspect::classic)return LaunchProfile::classic_requested;
+    if(w>=640&&h>=480&&w<=1600&&h<=1200&&3*w==4*h)
+        return LaunchProfile::classic_native;
     if(w>=640&&h>=480&&w<=1920&&h<=1200&&3*w>4*h&&9*w<=16*h)
         return LaunchProfile::combined_widescreen;
     return LaunchProfile::classic_fallback;
 }
-
+struct RenderSize {unsigned width,height;};
+inline constexpr RenderSize classic_render_size(unsigned w,unsigned h) noexcept {
+    const auto units=(std::min)((std::min)(w/4,h/3),400u);
+    // Retain a supported reference even on unusually small desktops.
+    return units<160?RenderSize{1024,768}:RenderSize{4*units,3*units};
+}
 
 inline Settings parse(std::string_view aspect,std::string_view fps) {
     Settings result;
