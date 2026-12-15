@@ -110,5 +110,30 @@ int main() {
        control_family_guard("AUDIO?OPTIONS",true,true,false)||
        control_family_guard("CONTROLLER?SETUP",true,true,true)||
        control_family_guard("",false,false,false))return 38;
+    for(const auto dims:std::array<std::array<int,2>,3>{{{{640,480}},{{1024,768}},{{1600,1200}}}}) {
+        const int w=dims[0],h=dims[1];
+        s.surface.width=w;s.surface.height=h;
+        auto quads=page(s,w,h,v);
+        if(quads.empty()||quads.size()>256)return 39;
+        for(const auto& q:quads) {
+            ui_quad::Bounds b{};
+            if(!ui_quad::bounds(q,b)||b.l<0||b.r>w||b.t<.2f*h||b.b>.8f*h)return 40;
+        }
+        // Native font metrics are normalized before body recognition.
+        const auto g=glyph('D');
+        const float u=g.x/512.f,vt=g.y/512.f,ur=(g.x+g.w)/512.f,vb=(g.y+41)/512.f;
+        const float l=.2f*w,t=.4f*h,rr=l+19.6f*w/1024.f,bt=t+29.4f*h/768.f;
+        ui_quad::Quad q{{{l,t,.000248333f,248333.f,0xffffffff,u,vt},
+                         {rr,t,.000248333f,248333.f,0xffffffff,ur,vt},
+                         {l,bt,.000248333f,248333.f,0xffffffff,u,vb},
+                         {rr,bt,.000248333f,248333.f,0xffffffff,ur,vb}}};
+        ui_quad::Bounds b{};
+        if(!ui_quad::bounds(q,b)||!body_glyph(q,ui_quad::native_font_reference_bounds(b,w,h),w,h))return 41;
+        ui_quad::Quad a{{{.53f*w,.188f*h,.000249167f,249167.f,0xffffffff,127.f/128,1.f/256},
+                         {.57f*w,.188f*h,.000249167f,249167.f,0xffffffff,1.f/128,1.f/256},
+                         {.53f*w,.292f*h,.000249167f,249167.f,0xffffffff,127.f/128,255.f/256},
+                         {.57f*w,.292f*h,.000249167f,249167.f,0xffffffff,1.f/128,255.f/256}}};
+        if(!ui_quad::bounds(a,b)||arrow(a,b,w,h)!=1)return 42;
+    }
     return 0;
 }
