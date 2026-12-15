@@ -16,7 +16,6 @@ int main() {
     };
     const std::uintptr_t base=0x100000;
     Plan plan;
-    auto live=data;
     if(!plan.prepare(data.data(),data.size(),base,script_sha,hash))return 1;
     for(std::size_t i=0;i<targets.size();++i) {
         const auto& g=plan.guards[i];
@@ -41,33 +40,19 @@ int main() {
     if(!plan.prepare(data.data(),data.size(),base,script_sha,hash))return 13;
     plan.clear();
     if(plan.armed)return 14;
-    // Synthetic guarded dialog resource: arithmetic opcode and both
-    // original values must match. A failed post-transform digest rolls back.
+    // The global font transaction requires both original dialog operands.
+    // These checks are read-only; there is no replacement value.
     for(const auto& op:dialog_operands)
         std::copy(op.original.begin(),op.original.end(),data.begin()+op.offset);
-    const auto dialog_hash=[&](const unsigned char* p,std::size_t size)->std::string_view {
-        if(p==data.data()+dialog_constructor&&size==dialog_constructor_size)return dialog_constructor_sha;
-        if(p!=data.data()||size!=script_size)return {};
-        if(dialog_operands_match(p,size,true))return dialog_scaled_sha;
-        if(dialog_operands_match(p,size,false))return script_sha;
-        return {};
-    };
-    const auto original=data;
-    if(scale_dialog_copy(data.data(),data.size(),"wrong",dialog_hash)||data!=original)return 15;
-    if(!scale_dialog_copy(data.data(),data.size(),script_sha,dialog_hash)||
-       !dialog_operands_match(data.data(),data.size(),true))return 16;
-    for(std::size_t i=0;i<data.size();++i) {
-        bool changed=false;for(const auto& op:dialog_operands)if(i>=op.offset+2&&i<op.offset+6)changed=true;
-        if(!changed&&data[i]!=original[i])return 17;
+    if(!dialog_operands_match(data.data(),data.size()))return 15;
+    if(dialog_operands_match(data.data(),data.size()-1)||dialog_operands_match(nullptr,data.size()))return 16;
+    for(const auto& op:dialog_operands) {
+        for(std::size_t i=0;i<op.original.size();++i) {
+            data[op.offset+i]^=1;
+            if(dialog_operands_match(data.data(),data.size()))return 17;
+            data[op.offset+i]^=1;
+        }
     }
-    if(!normalize_dialog_copy(data.data(),data.size(),dialog_scaled_sha,dialog_hash)||data!=original)return 18;
-    const auto bad_post=[&](const unsigned char* p,std::size_t size)->std::string_view {
-        if(size==dialog_constructor_size&&p==data.data()+dialog_constructor)return dialog_constructor_sha;
-        return {};
-    };
-    if(scale_dialog_copy(data.data(),data.size(),script_sha,bad_post)||data!=original)return 19;
-    data[dialog_operands[1].offset]^=1;
-    const auto invalid=data;
-    if(scale_dialog_copy(data.data(),data.size(),script_sha,dialog_hash)||data!=invalid)return 20;
+    if(!dialog_operands_match(data.data(),data.size()))return 18;
     return 0;
 }
