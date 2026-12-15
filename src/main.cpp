@@ -2469,9 +2469,9 @@ static int native_launch(launch_profiles::Profile profile,
                          launch_profiles::Variant variant=launch_profiles::Variant::normal) {
     auto options=launch_profiles::make(profile,variant);
     const auto root=executable_dir(), game=root/L"game";
-    bool global_font_gameplay=options.global_font_trial&&options.fov_trial;
+    bool global_font_gameplay=options.global_font_gameplay();
     require(!options.global_font_trial||options.font_reference,"Global font trial requires isolated reference mode");
-    require(!global_font_gameplay||(!options.original_ui&&!options.force_classic&&options.audio_fix),"Global font gameplay trial requires mapped widescreen UI and audio fix");
+    require(!global_font_gameplay||(!options.original_ui&&options.audio_fix&&(!options.force_classic||options.integrated)),"Global font gameplay trial requires mapped widescreen UI and audio fix");
     require(!options.font_reference||(options.hd&&options.ui_test&&(options.original_ui||options.global_font_trial)&&(!options.fov_trial||global_font_gameplay)&&(!options.integrated||global_font_gameplay)),"Font reference requires isolated typography or combined global menu trial");
     require(!options.integrated||global_font_gameplay,"Loading holds require the combined global font profile");
     const bool fresh=!occupied(game);
@@ -2487,7 +2487,7 @@ static int native_launch(launch_profiles::Profile profile,
     }
     if(verify_installation(root,true,true)!=0)return 1;
     auto settings=read_graphics_settings(root);
-    std::optional<hd_test::Size> desktop;
+    std::optional<hd_test::Size> desktop,modern_classic_target;
     if(options.standard) {
         DEVMODEW display{};display.dmSize=sizeof(display);
         require(EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&display)!=0,"Cannot read primary display mode");
@@ -2498,10 +2498,14 @@ static int native_launch(launch_profiles::Profile profile,
         if(selected_profile==graphics::LaunchProfile::combined_widescreen) {
             std::cout<<"standard_launch_profile=combined_widescreen\n";
         } else {
-            std::cout<<"standard_launch_profile="<<(selected_profile==graphics::LaunchProfile::classic_requested?
-                "classic_requested":"classic_fallback")<<"\n";
-            if(selected_profile==graphics::LaunchProfile::classic_fallback)
-                std::cerr<<"Desktop dimensions outside the combined widescreen profile; using the 1024x768 reference (native controls).\n";
+            const bool fallback=selected_profile==graphics::LaunchProfile::classic_fallback;
+            const auto render=fallback?graphics::RenderSize{1024,768}:
+                graphics::classic_render_size(desktop->width,desktop->height);
+            modern_classic_target=hd_test::Size{render.width,render.height};
+            std::cout<<"standard_launch_profile="<<(fallback?"classic_fallback":
+                selected_profile==graphics::LaunchProfile::classic_native?"classic_native":"classic_requested")<<"\n";
+            if(fallback)
+                std::cerr<<"Desktop dimensions outside the validated widescreen envelope; using the modernized 1024x768 4:3 profile.\n";
         }
     }
     const auto loading=options.integrated?read_loading_settings(root):loading_settings::Settings{};
@@ -2510,7 +2514,7 @@ static int native_launch(launch_profiles::Profile profile,
         (options.force_classic||(!options.font_reference&&settings.aspect==graphics::Aspect::classic));
     if(options.font_reference) {
         settings.aspect=classic?graphics::Aspect::classic:graphics::Aspect::automatic;
-        std::cout<<"font_reference=1 scope="<<(global_font_gameplay?"global_font_gameplay":"native_ui_geometry")<<" profile="<<(classic?"1024x768":"desktop")<<" typography=off\n";
+        std::cout<<"font_reference=1 scope="<<(global_font_gameplay?"global_font_gameplay":"native_ui_geometry")<<" profile="<<(classic?(modern_classic_target?"modern_classic":"1024x768"):"desktop")<<" typography=off\n";
     }
     if(classic) {
         require((!options.ui_test||options.font_reference)&&!options.fov_trial,"Classic reference mode excludes widescreen/UI typography trials; set AspectRatio=auto for those tests");
@@ -2527,8 +2531,10 @@ static int native_launch(launch_profiles::Profile profile,
             require(EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&display)!=0,"Cannot read primary display mode");
             desktop=hd_test::Size{display.dmPelsWidth,display.dmPelsHeight};
         }
-        target=classic?hd_test::Size{1024,768}:*desktop;
-        if(classic)std::cout<<"graphics_classic_reference=1024x768\ngraphics_classic_original_ui=1\n";
+        target=classic?modern_classic_target.value_or(hd_test::Size{1024,768}):*desktop;
+        if(classic)std::cout<<"graphics_classic_reference="<<target->width<<"x"<<target->height
+            <<"\ngraphics_classic_original_ui="<<(!options.integrated)
+            <<"\ngraphics_classic_integrated="<<options.integrated<<"\n";
         require(hd_test::supported(*target),"HD experiment requires a primary display within 640x480..2048x2048");
         std::cout<<"hd_experiment=1\nhd_backbuffer_requested="<<target->width<<"x"<<target->height<<"\nhd_backbuffer_verified=0\n";
     }
