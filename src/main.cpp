@@ -2228,14 +2228,14 @@ static void apply_local_media_fix(std::vector<unsigned char>& image) {
     std::cout<<"local_media_fix_applied=1\n";
 }
 
-class MovieTestImage {
+class DerivedGameImage {
     fs::path path_;
     std::string digest_;
     bool hd_=false,audio_=false;
 public:
-    MovieTestImage()=default;
-    MovieTestImage(const MovieTestImage&)=delete;
-    MovieTestImage& operator=(const MovieTestImage&)=delete;
+    DerivedGameImage()=default;
+    DerivedGameImage(const DerivedGameImage&)=delete;
+    DerivedGameImage& operator=(const DerivedGameImage&)=delete;
     void prepare(const fs::path& original,std::optional<hd_test::Size> hd,
                  const launch_profiles::Options& options,bool correct_movie) {
         auto image=read_exact(original,static_cast<unsigned>(movie_fix::image_size));
@@ -2318,7 +2318,7 @@ public:
         std::cout<<"movie_test_sha256="<<digest_<<"\nmovie_test_original_unchanged=1\n";
     }
     const fs::path& path() const {return path_;}
-    ~MovieTestImage() {
+    ~DerivedGameImage() {
         if(path_.empty())return;
         try {
             if(regular_file(path_)&&file_sha(path_)==digest_&&DeleteFileW(path_.c_str())) {
@@ -2540,13 +2540,13 @@ static int native_launch(launch_profiles::Profile profile,
     if(options.integrated)deploy_sdl3(game);
     auto exe=game/L"SpiderMan.exe";
     require(regular_file(exe) && file_sha(exe)==patch13::exe_sha,"US 1.3 game executable changed; launch refused");
-    MovieTestImage movie_test;
+    DerivedGameImage derived_image;
     const bool corrected=movie_fix::enabled(options.policy,running_under_wine(),options.hd);
     std::cout<<"movie_fix_policy="<<movie_fix::policy_name(options.policy)<<"\nmovie_fix_applied="<<corrected<<"\n";
     if(options.hd)std::cout<<"movie_fix_required_by_hd=1\n";
     std::cout<<"local_media_fix_requested="<<options.local_media<<"\n";
     if(corrected||options.audio_fix||options.local_media) {
-        movie_test.prepare(exe,target,options,corrected);exe=movie_test.path();
+        derived_image.prepare(exe,target,options,corrected);exe=derived_image.path();
     }
     if(options.integrated)migrate_legacy_keyboard(game);
     if(options.hd)configure_hd_quality(game);
