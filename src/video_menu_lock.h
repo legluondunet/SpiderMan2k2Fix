@@ -204,7 +204,7 @@ inline bool matches(const unsigned char* p,std::size_t n,bool applied) noexcept 
     return operands_match(p,n,applied)&&reveal_timing::matches(p,n,applied)&&
         mouse_menu::matches(p,n,applied)&&controller_reference::matches(p,n,applied)&&
         controller_selector::matches(p,n,applied)&&
-        control_font::matches(p,n)&&frontend_typography::dialog_operands_match(p,n,false);
+        control_font::matches(p,n)&&frontend_typography::dialog_operands_match(p,n);
 }
 inline void copy_edits(unsigned char* p,bool applied) noexcept {
     video_menu_lock::copy_edits(p,applied);
