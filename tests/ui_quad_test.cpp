@@ -243,7 +243,7 @@ int main() {
     if(setup.submenu())return 195;
     // Native font loading recognition: no vertex modification, and
     // both text families preserve their original atlas aspect.
-    for(const auto dims:std::array<std::array<int,2>,3>{{{{1280,720}},{{1920,1080}},{{1920,1200}}}}) {
+    for(const auto dims:std::array<std::array<int,2>,6>{{{{640,480}},{{1024,768}},{{1600,1200}},{{1280,720}},{{1920,1080}},{{1920,1200}}}}) {
         const int w=dims[0],h=dims[1];
         const float sx=w/1024.f,sy=h/768.f;
         for(bool is_tip:{false,true}) {
@@ -267,7 +267,7 @@ int main() {
     // preserved quad geometry, tint, and rejection of other UI cells.
     using combo_prompts::Action;
     constexpr std::array<float,5> combo_u{.15234375f,.224609375f,.296875f,.369140625f,.44140625f};
-    for(auto dim:std::array<std::array<int,2>,3>{{{{1280,720}},{{1920,1080}},{{1920,1200}}}}) {
+    for(auto dim:std::array<std::array<int,2>,6>{{{{640,480}},{{1024,768}},{{1600,1200}},{{1280,720}},{{1920,1080}},{{1920,1200}}}}) {
         const int w=dim[0],h=dim[1];
         for(unsigned i=0;i<combo_u.size();++i) {
             for(unsigned tint:{0xff4c4c4cu,0xffafafafu}) {
@@ -277,7 +277,10 @@ int main() {
                     combo_u[i]+(i==4?.068359375f:.0625f),.578125f);
                 for(auto& v:q)v.diffuse=tint;
                 if(!bounds(q,bb)||combo_prompts::recognize(q,bb,w,h)!=static_cast<Action>(i+1))return 204;
-                if(!map(q,out,w,h))return 205;
+                if(identity_layout(w,h)) {
+                    if(map(q,out,w,h))return 205;
+                    out=q;
+                }else if(!map(q,out,w,h))return 205;
                 const auto before=out;
                 if(!combo_prompts::remap(out,static_cast<Action>(i+1)))return 206;
                 for(unsigned j=0;j<4;++j)
@@ -306,7 +309,7 @@ int main() {
     }
     // Same sequence alignment in all input styles: exact native source
     // positions at 1080p, scaled proportionately in other viewports.
-    for(const auto dim:std::array<std::array<int,2>,3>{{{{1280,720}},{{1920,1080}},{{1920,1200}}}}) {
+    for(const auto dim:std::array<std::array<int,2>,6>{{{{640,480}},{{1024,768}},{{1600,1200}},{{1280,720}},{{1920,1080}},{{1920,1200}}}}) {
         const int w=dim[0],h=dim[1];
         for(unsigned row:{0u,6u,13u}) {
             for(unsigned type=0;type<8;++type) {
@@ -320,7 +323,11 @@ int main() {
                 auto q=make_build99_quad(x,y,x+width,y+height,.000248333f,248333.f,
                     u,punctuation?.00390625f:.03125f,u+du,punctuation?.064453125f:.578125f);
                 for(auto& v:q)v.diffuse=0xff4c4c4cu;
-                if(!bounds(q,bb)||!map(q,out,w,h))return 213;
+                if(!bounds(q,bb))return 213;
+                if(identity_layout(w,h)) {
+                    if(map(q,out,w,h))return 213;
+                    out=q;
+                }else if(!map(q,out,w,h))return 213;
                 const auto before=out;
                 if(!combo_prompts::align_sequence(q,out,bb,w,h))return 214;
                 for(unsigned j=0;j<4;++j)
@@ -331,5 +338,31 @@ int main() {
             }
         }
     }
+    // Functional menu context is recognized at exact 4:3 without
+    // transforming geometry or authorizing unrelated viewport shapes.
+    for(const auto dims:std::array<std::array<int,2>,3>{{{{640,480}},{{1024,768}},{{1600,1200}}}}) {
+        const int w=dims[0],h=dims[1];
+        if(!identity_layout(w,h))return 217;
+        auto circle=make_build99_quad(.5f*w,(.5f-4.f/15)*h,.9f*w,(.5f+4.f/15)*h,
+            .000749167f,749167.f,.001953125f,.001953125f,.998046875f,.998046875f);
+        FrontendCarouselContext ctx;
+        if(!bounds(circle,bb))return 218;
+        ctx.observe(circle,bb,w,h);
+        if(!ctx.seen())return 219;
+        auto back=make_build99_quad(0,0,.2f*w,(8.f/15)*h,.000915f,915000.f,
+            .00390625f,.001953125f,.99609375f,.998046875f);
+        if(!bounds(back,bb))return 220;
+        ctx.observe(back,bb,w,h);
+        if(ctx.seen())return 221;
+        for(bool top:{true,false}) {
+            auto matte=make_build99_quad(-.15f*w,(top?-.22f:.82f)*h,1.15f*w,(top?.18f:1.22f)*h,
+                .0003325f,332500.f,.5f,.5f,.5f,.5f);
+            for(auto& v:matte)v.diffuse=0xff000000u;
+            if(!bounds(matte,bb))return 222;
+            ctx.observe(matte,bb,w,h);
+        }
+        if(!ctx.compact_submenu())return 223;
+    }
+    if(identity_layout(1920,1080)||identity_layout(800,800)||combat_layout_size(2560,1440))return 224;
     return 0;
 }
