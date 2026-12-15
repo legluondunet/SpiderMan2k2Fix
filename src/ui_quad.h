@@ -197,7 +197,12 @@ inline bool combat_pause_backdrop(const Quad& q,const Bounds& b,int w,int h) {
            std::fabs(b.r-w)<2.f&&std::fabs(b.b-h)<2.f;
 }
 inline bool combat_layout_size(int w,int h) noexcept {
-    return w>=640&&h>=480&&w<=1920&&h<=1200&&3*w>4*h&&9*w<=16*h;
+    return w>=640&&h>=480&&w<=1920&&h<=1200&&3*w>=4*h&&9*w<=16*h;
+}
+// Functional rendering and recognition must not depend on whether
+// the aspect map moves vertices. Exact 4:3 uses the unchanged quad.
+inline bool identity_layout(int w,int h) noexcept {
+    return combat_layout_size(w,h)&&3*w==4*h;
 }
 inline bool combat_uniform_gray(const Quad& q) noexcept {
     const auto c=q[0].diffuse;
@@ -336,7 +341,7 @@ inline bool native_font_loading_candidate(const Quad& q,const Bounds& b,int w,in
 // larger than the accepted frontend Exit frame. Match only its measured
 // centered geometry and native outline layer, not arbitrary game borders.
 inline bool pause_confirmation_vertical(const Quad& in,Quad& out,const Bounds& b,int w,int h) {
-    if(!combat_layout_size(w,h)||!combat_depth(in,.000246675f,246675.f))return false;
+    if(!combat_layout_size(w,h)||3*w==4*h||!combat_depth(in,.000246675f,246675.f))return false;
     const auto close=[](float a,float target){return std::fabs(a-target)<=2.f;};
     if(!close(b.r-b.l,2.f)||!close(b.t,.5f*h-.1120667f*h)||
        !close(b.b,.5f*h+.1120667f*h))return false;
@@ -406,7 +411,7 @@ inline unsigned cinematic_band(const Quad& q,const Bounds& b,int w,int h) {
     return 0;
 }
 inline bool center_exit_seam(const Quad& in,Quad& out,const Bounds& b,int w,int h) {
-    if(!combat_layout_size(w,h)||!combat_depth(in,.000329175f,329175.f))return false;
+    if(!combat_layout_size(w,h)||3*w==4*h||!combat_depth(in,.000329175f,329175.f))return false;
     if(std::fabs(b.l+.15f*w)>3.f||std::fabs(b.r-1.15f*w)>3.f||
        b.b-b.t>3.f||std::fabs((b.t+b.b)*.5f-.55f*h)>.018f*h)return false;
     for(const auto& v:in)if(v.diffuse!=0xffb2b2b2u)return false;
