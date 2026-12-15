@@ -1,6 +1,48 @@
 #include "graphics_settings.h"
+#include "launch_profiles.h"
 #include <iostream>
 using namespace graphics;
+namespace lp=launch_profiles;
+// Pin the old 16 positional flags (build 229) independently of the
+// factory. The former five always-coincident flags share one field now.
+constexpr unsigned legacy_mask(lp::Options o) {
+    const bool flags[]={o.hd,o.trace_audio,o.audio_fix,o.local_media,
+        o.ui_test,o.fov_trial,o.original_ui,o.force_classic,
+        o.integrated,o.integrated,o.integrated,o.integrated,o.integrated,
+        o.font_reference,o.global_font_trial,o.standard};
+    unsigned result=0;
+    for(unsigned i=0;i<16;++i)if(flags[i])result|=1u<<i;
+    return result;
+}
+static_assert(legacy_mask(lp::make(lp::Profile::standard,lp::Variant::normal))==0x8008u);
+static_assert(legacy_mask(lp::make(lp::Profile::windowed,lp::Variant::normal))==0x8u);
+static_assert(legacy_mask(lp::make(lp::Profile::forced_movie,lp::Variant::normal))==0x8u);
+static_assert(legacy_mask(lp::make(lp::Profile::audio_diagnostic,lp::Variant::normal))==0xau);
+static_assert(legacy_mask(lp::make(lp::Profile::audio_diagnostic,lp::Variant::hd))==0xbu);
+static_assert(legacy_mask(lp::make(lp::Profile::audio_fix,lp::Variant::normal))==0xeu);
+static_assert(legacy_mask(lp::make(lp::Profile::audio_fix,lp::Variant::hd))==0xfu);
+static_assert(legacy_mask(lp::make(lp::Profile::fov_reference,lp::Variant::normal))==0x3fu);
+static_assert(legacy_mask(lp::make(lp::Profile::fov_reference,lp::Variant::original_ui))==0x7fu);
+static_assert(legacy_mask(lp::make(lp::Profile::ui_reference,lp::Variant::normal))==0x1fu);
+static_assert(legacy_mask(lp::make(lp::Profile::ui_reference,lp::Variant::original_ui))==0x5fu);
+static_assert(legacy_mask(lp::make(lp::Profile::combined_reference,lp::Variant::normal))==0x7f3fu);
+static_assert(legacy_mask(lp::make(lp::Profile::gameplay_reference,lp::Variant::normal))==0x603fu);
+static_assert(legacy_mask(lp::make(lp::Profile::font_ui_reference,lp::Variant::normal))==0x6019u);
+static_assert(legacy_mask(lp::make(lp::Profile::font_native_reference,lp::Variant::normal))==0x6059u);
+static_assert(legacy_mask(lp::make(lp::Profile::font_native_reference,lp::Variant::classic))==0x60d9u);
+static_assert(legacy_mask(lp::make(lp::Profile::native_reference,lp::Variant::normal))==0x2059u);
+static_assert(legacy_mask(lp::make(lp::Profile::native_reference,lp::Variant::classic))==0x20d9u);
+static_assert(legacy_mask(lp::make(lp::Profile::classic_reference,lp::Variant::normal))==0x89u);
+static_assert(legacy_mask(lp::make(lp::Profile::hd_reference,lp::Variant::normal))==0x9u);
+static_assert(legacy_mask(lp::make(lp::Profile::original,lp::Variant::normal))==0x0u);
+static_assert(legacy_mask(lp::resolve_standard(true))==0x7f3du);
+static_assert(legacy_mask(lp::resolve_standard(false))==0x88u);
+static_assert(lp::make(lp::Profile::windowed).mode==lp::Mode::windowed);
+static_assert(lp::make(lp::Profile::forced_movie).policy==movie_fix::Policy::forced);
+static_assert(lp::make(lp::Profile::original).policy==movie_fix::Policy::disabled);
+static_assert(lp::make(lp::Profile::standard).policy==movie_fix::Policy::automatic);
+static_assert(lp::resolve_standard(true).global_font_gameplay());
+static_assert(!lp::resolve_standard(false).global_font_gameplay());
 int main() {
     auto check=[](bool b){if(!b)throw std::runtime_error("Graphics geometry or timing assertion failed");};
     auto eq=[&](Rect r,int x,int y,int w,int h){check(r.x==x&&r.y==y&&r.w==w&&r.h==h);};
