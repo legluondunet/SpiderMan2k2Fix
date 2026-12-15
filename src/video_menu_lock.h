@@ -8,10 +8,8 @@
 #include "frontend_typography.h"
 
 namespace video_menu_lock {
-// Exact original US 1.3 MENU.SXL, after the previously accepted dialog
-// scaling. These eight edits belong ONLY to the two video menu objects.
-// No generic VM rewriting or modification of the original package on disk.
-inline constexpr std::string_view combined_sha="d8a78a3ed44da5296da9d3abe3e20ad42d156566673e80d9cf13cf136685d672";
+// Behavioral edits to the exact original US 1.3 MENU.SXL.
+// The font operands are never changed by this transaction.
 struct Edit {
     std::size_t offset,length;
     std::array<unsigned char,6> original,trial;
@@ -45,23 +43,6 @@ inline void copy_edits(unsigned char* bytes,bool locked) noexcept {
         std::copy_n(value.begin(),edit.length,bytes+edit.offset);
     }
 }
-// Operate on a private copy; verify both complete image digests before
-// publishing any live changes. On hash rejection restore the copy.
-template<class Hash>
-bool transform(unsigned char* bytes,std::size_t size,std::string_view digest,bool lock,Hash hash) {
-    const auto from=lock?frontend_typography::dialog_scaled_sha:combined_sha;
-    const auto to=lock?combined_sha:frontend_typography::dialog_scaled_sha;
-    if(digest!=from||!operands_match(bytes,size,!lock)||hash(bytes,size)!=from)return false;
-    copy_edits(bytes,lock);
-    try {
-        if(hash(bytes,size)==to)return true;
-    } catch(...) {
-        copy_edits(bytes,!lock);
-        throw;
-    }
-    copy_edits(bytes,!lock);
-    return false;
-}
 // Audio synchronization trial: the early replacement renders the full
 // page before the original progressive reveal has finished. Remove only
 // the four 0.2 s waits in each position_buttons function. Preserve
@@ -91,27 +72,6 @@ inline bool matches(const unsigned char* bytes,std::size_t size,bool fast) noexc
 inline void copy_literals(unsigned char* bytes,bool fast) noexcept {
     const auto& value=fast?trial:original;
     for(auto at:offsets)std::copy_n(value.begin()+2,4,bytes+at+2);
-}
-// Reversibility proves that the only changed bytes are the eight float
-// operands. A normalized copy must reproduce the known full locked hash.
-template<class Hash>
-bool normalize(unsigned char* bytes,std::size_t size,Hash hash) {
-    if(!matches(bytes,size,true))return false;
-    copy_literals(bytes,false);
-    try {
-        if(hash(bytes,size)==combined_sha)return true;
-    } catch(...) {
-        copy_literals(bytes,true);
-        throw;
-    }
-    copy_literals(bytes,true);
-    return false;
-}
-template<class Hash>
-bool prepare(unsigned char* bytes,std::size_t size,Hash hash) {
-    if(!matches(bytes,size,false)||hash(bytes,size)!=combined_sha)return false;
-    copy_literals(bytes,true);
-    return true;
 }
 } // namespace reveal_timing
 
@@ -179,70 +139,29 @@ inline void copy_edit(unsigned char* bytes,bool applied) noexcept {
     const auto& value=applied?trial:original;
     std::copy_n(value.begin(),4,bytes+offset);
 }
-// Call on a private copy only. Verify the whole existing menu image
-// with all accepted modifications reversed to its known locked hash.
-template<class Hash>
-bool verify(const unsigned char* bytes,std::size_t size,bool applied,Hash hash) {
-    if(!matches(bytes,size,applied)||!mouse_menu::matches(bytes,size,true))return false;
-    std::vector<unsigned char> candidate(bytes,bytes+size);
-    copy_edit(candidate.data(),false);
-    mouse_menu::copy_edits(candidate.data(),false);
-    return reveal_timing::normalize(candidate.data(),candidate.size(),hash);
-}
 } // namespace controller_reference
 
-// Set the main Control Options widgets' scale at the native source,
-// not on individual rendered glyphs. These are MUL (0x16) immediate
-// operands in three audited controller_setup functions. The original
-// animation timings, alignment, colors and native calls are unchanged.
+// Read-only original Control Options operands. Reject any resource
+// containing old local font scaling; do not provide a font write API.
 namespace control_font {
 inline constexpr std::array<unsigned char,6> normal{1,0x16,0x80,0x3f,0,0};
-inline constexpr std::array<unsigned char,6> normal_large{1,0x16,0xb3,0x3f,0x33,0x33};
 inline constexpr std::array<unsigned char,6> small{1,0x16,0x66,0x3f,0x66,0x66};
-inline constexpr std::array<unsigned char,6> small_large{1,0x16,0xa1,0x3f,0xae,0x47};
-inline constexpr std::array<unsigned char,6> selected_large{1,0x16,0xfa,0x3f,0x48,0xe1};
-inline constexpr std::array<Edit,14> edits{{
-    // position_buttons: Controller, Keyboard, Vibration label and value.
-    {98222+62,6,normal,normal_large},
-    {98222+196,6,normal,normal_large},
-    {98222+464,6,normal,normal_large},
-    {98222+598,6,small,small_large},
-    // show_buttons: the same four widgets on return.
-    {99840+26,6,normal,normal_large},
-    {99840+86,6,normal,normal_large},
-    {99840+206,6,normal,normal_large},
-    {99840+266,6,small,small_large},
-    // change_focus_main: the stored normal and selected scale pairs.
-    // The vibration value has native normal 0.9 and selected 1.4.
-    {100774+196,6,normal,normal_large},
-    {100774+208,6,normal_large,selected_large},
-    {100774+290,6,normal,normal_large},
-    {100774+302,6,normal_large,selected_large},
-    {100774+478,6,small,small_large},
-    {100774+490,6,normal_large,selected_large}
+inline constexpr std::array<unsigned char,6> selected{1,0x16,0xb3,0x3f,0x33,0x33};
+struct Operand {std::size_t offset;std::array<unsigned char,6> original;};
+inline constexpr std::array<Operand,14> operands{{
+    {98222+62,normal},{98222+196,normal},{98222+464,normal},{98222+598,small},
+    {99840+26,normal},{99840+86,normal},{99840+206,normal},{99840+266,small},
+    {100774+196,normal},{100774+208,selected},
+    {100774+290,normal},{100774+302,selected},
+    {100774+478,small},{100774+490,selected}
 }};
-inline bool matches(const unsigned char* bytes,std::size_t size,bool applied) noexcept {
+inline bool matches(const unsigned char* bytes,std::size_t size) noexcept {
     if(!bytes||size!=frontend_typography::script_size)return false;
-    for(const auto& e:edits) {
-        const auto& expected=applied?e.trial:e.original;
-        if(!std::equal(expected.begin(),expected.end(),bytes+e.offset))return false;
-    }
+    for(const auto& e:operands)
+        if(!std::equal(e.original.begin(),e.original.end(),bytes+e.offset))return false;
     return true;
 }
-inline void copy_edits(unsigned char* bytes,bool applied) noexcept {
-    for(const auto& e:edits) {
-        const auto& value=applied?e.trial:e.original;
-        std::copy_n(value.begin()+2,4,bytes+e.offset+2);
-    }
-}
-template<class Hash>
-bool verify(const unsigned char* bytes,std::size_t size,bool applied,Hash hash) {
-    if(!matches(bytes,size,applied))return false;
-    std::vector<unsigned char> candidate(bytes,bytes+size);
-    copy_edits(candidate.data(),false);
-    return controller_reference::verify(candidate.data(),candidate.size(),true,hash);
-}
- } // namespace control_font
+} // namespace control_font
 
 // Suppress the obsolete selector at its source, rather than waiting
 // for a completed draw. These audited unconditional jumps skip only
@@ -285,7 +204,7 @@ inline bool matches(const unsigned char* p,std::size_t n,bool applied) noexcept 
     return operands_match(p,n,applied)&&reveal_timing::matches(p,n,applied)&&
         mouse_menu::matches(p,n,applied)&&controller_reference::matches(p,n,applied)&&
         controller_selector::matches(p,n,applied)&&
-        control_font::matches(p,n,false)&&frontend_typography::dialog_operands_match(p,n,false);
+        control_font::matches(p,n)&&frontend_typography::dialog_operands_match(p,n,false);
 }
 inline void copy_edits(unsigned char* p,bool applied) noexcept {
     video_menu_lock::copy_edits(p,applied);
