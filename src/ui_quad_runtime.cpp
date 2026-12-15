@@ -637,9 +637,14 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
              const bool mapped=enabled&&ui_quad::map(in,corrected,int(v.width),int(v.height));
             bool exit_seam_centered=false;
             const bool native_font_menu=integrated_menu_enabled();
+            // Functional UI replacement is independent of aspect mapping.
+            const bool identity=enabled&&valid&&native_font_menu&&ui_quad::identity_layout(int(v.width),int(v.height));
+            const bool functional_layout=mapped||identity;
+            if(identity)corrected=in;
+            bool combo_aligned=false;
             const auto recognition_bounds=native_font_menu&&valid?
                 ui_quad::native_font_reference_bounds(bounds,int(v.width),int(v.height)):bounds;
-            const bool loading_text=valid&&mapped&&native_font_menu&&
+            const bool loading_text=valid&&functional_layout&&native_font_menu&&
                 ui_quad::native_font_loading_candidate(in,bounds,int(v.width),int(v.height));
             // The existing loading hint glyph predicate supplies a passive
             // signal. Never delay a draw, alter loading state or assume that
@@ -704,12 +709,12 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     const auto bit=arrow(in,bounds,w,h);
                     if(bit) {
                         video_page_frame.note_arrow(bit);
-                        if(mapped&&menu_title_context.video(frontend_carousel.submenu())&&latest_video_sample.available&&
+                        if(functional_layout&&menu_title_context.video(frontend_carousel.submenu())&&latest_video_sample.available&&
                            latest_video_sample.surface.width==v.width&&latest_video_sample.surface.height==v.height)
                             return S_OK;
                     }
                     video_page_frame.note_label(label_bits(in,bounds,w,h));
-                    if(mapped&&menu_title_context.video(frontend_carousel.submenu())&&body_glyph(in,recognition_bounds,w,h)) {
+                    if(functional_layout&&menu_title_context.video(frontend_carousel.submenu())&&body_glyph(in,recognition_bounds,w,h)) {
                         if(!video_page_frame.drawn) {
                             auto quads=page(latest_video_sample,w,h,in[0]);
                             if(!quads.empty()) {
@@ -831,13 +836,13 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     combat_panel_seen=false;
                 if(ui_quad::combat_panel(in,bounds,int(v.width),int(v.height)))
                     combat_panel_seen=true;
-                if(mapped&&combat_panel_seen&&native_font_menu&&!frontend_geometry_enabled()) {
+                if(functional_layout&&combat_panel_seen&&native_font_menu&&!frontend_geometry_enabled()) {
                     combo_action=combo_prompts::recognize(in,bounds,int(v.width),int(v.height));
-                    combo_prompts::align_sequence(in,corrected,bounds,int(v.width),int(v.height));
+                    combo_aligned=combo_prompts::align_sequence(in,corrected,bounds,int(v.width),int(v.height));
                     if(combo_action!=combo_prompts::Action::none)combo_style=sdl3_runtime::prompt_style();
                 }
             }else combat_panel_seen=false;
-            if(mapped)chosen=corrected.data();
+            if(mapped||combo_aligned||(identity&&combo_action!=combo_prompts::Action::none))chosen=corrected.data();
             if(snapshot.active(now)&&valid) {
                 const auto family=ui_quad::capture_family(in,bounds,int(v.width),int(v.height));
                 const int texture=snapshot.texture_token(d);
