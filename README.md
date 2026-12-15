@@ -2,7 +2,7 @@
 
 Modern compatibility, enhanced graphics and optional restoration of Xbox-exclusive content for Spider-Man (2002), original Windows release.
 
-**Status: development.** The combined US 1.3 widescreen, native font scaling, custom menu and SDL3 profile has been accepted under Wine, including adaptive combat prompts (build 212) and shared custom-menu rendering (build 215). The next cleanup removes the superseded typography runtime paths, pending regression validation. Native Windows regression, physical controller hotplug and broader resolution support remain pending. This repository contains no original game assets or executables.
+**Status: development.** The combined US 1.3 widescreen, native font scaling, custom menu and SDL3 profile has been accepted under Wine, including adaptive combat prompts (build 212) and shared custom-menu rendering (build 215). The superseded typography paths have been retired and the launcher consolidated into named profiles (build 232 passed CI). The cleaned branch still needs a complete in-game regression pass. Native Windows regression, physical controller hotplug and broader resolution support remain pending. This repository contains no original game assets or executables.
 
 ## Standard launch candidate
 
@@ -15,6 +15,20 @@ Run `SpiderMan2k2Fix.exe` without arguments (or use `--launch-borderless`). The 
 `--launch-standard-test` selects the identical profile but always records a diagnostic journal. Ordinary launch honors `[Debug] Log=0` (default). The accepted `--launch-global-font-sdl3-test` and `--launch-classic` commands remain available unchanged for comparisons. The original verified executable and resource archives remain unchanged; corrections use a checked derived image and in-memory script edits. FPSLimit is still a configuration/probe setting, not an active in-game cap. Loading duration settings are best-effort at the observed native boundary and may be shortened by input, focus/device loss or pending messages.
 
 The research sections below document historical experiments and their original launch behavior; the standard-launch policy above takes precedence. The legacy per-screen font scaling and VM scalar substitutions are retired. The old `--launch-typography-test`, `--launch-loading-test`, `--launch-video-lock-test`, `--launch-sdl3-test`, `--launch-sdl3-isolation-test`, `--launch-sdl3-menu-test` and `--diagnose-loading` commands are no longer available. Use `--launch-standard-test` for the integrated profile with logging. Keep the explicit original, classic and global-font comparison paths for diagnostics.
+
+## Current implementation and validation
+
+The standard widescreen launch has a single native font scaling mechanism. The same native font metrics are used for rendering, text measurement and wrapping. The 4:3 UI mapping is separate from the widescreen scene projection. Custom controller and video pages share one atlas text renderer; combat sequences preserve their native order and availability state, with Xbox/PlayStation prompts following the active input. The original advanced-impact web symbol is retained.
+
+The launch profile definitions live in `src/launch_profiles.h`. The launcher selects its standard profile after checking the installation and reading the INI and desktop dimensions. The integrated profile enables loading holds, read-only video information, mouse-menu removal, modern keyboard mapping and SDL3 together. Explicit comparison commands retain their previous options. The derived game image is checked, written privately, and removed after exit when its identity still matches; the original executable and resources are not overwritten. The script observer authenticates the original menu image before applying only the behavioral edits in memory; old font operands remain unchanged. The VM literal hook observes video-page ownership and returns the original value.
+
+For regression testing, run the standard launch with logging:
+
+```sh
+wine SpiderMan2k2Fix.exe --launch-standard-test
+```
+
+On Windows use `.\SpiderMan2k2Fix.exe --launch-standard-test` in PowerShell. Verify menu navigation, Video Options, Controller Setup, keyboard settings, adaptive combat prompts, pause/confirmation dialogs, loading durations, gameplay, Alt+Tab and exit. F7 and F9 remain available for focused diagnostic capture. A fresh Wine and native Windows regression pass is still required for the cleaned branch. Nonzero original game exit codes have been observed even when the derived image is removed; the cause remains unestablished. Do not treat successful cleanup as proof of a clean native game exit.
 
 ## Target game version
 
@@ -71,14 +85,14 @@ Log=0
 
 Target: fullscreen borderless, desktop aspect for `auto` or centered original `4:3`, with the HUD and menus preserving their proportions. FPSLimit is an integer from 1 to 240 (provisional accepted range). Existing INIs lacking Graphics keys keep these defaults without being rewritten. `--diagnose-graphics` reports the primary display's planned scene and HUD rectangles and target frame period without starting the game. The standalone diagnostic reports planned values only; actual rendering corrections are enabled by the combined profile described above. In-game FPS enforcement and 60 FPS gameplay stability are not validated.
 
-### Loading screen duration (experimental)
+### Loading screen duration
 
 The combined standard widescreen profile uses two independent minimum display durations in `SpiderMan2k2Fix.ini`, section `[Features]`:
 
 - `LoadingTipsDuration=5000`: screens with a recognized gameplay tip.
 - `LoadingWaitDuration=2500`: illustrated loading screens, including Please Wait without a recognized tip.
 
-Both are integer milliseconds from 0 to 30000. Zero disables the corresponding extra hold. Existing INIs receive only missing keys on the explicit loading trial; invalid values are reported rather than silently overwritten. Time already spent displaying the recognized screen counts toward the minimum; there is no extra wait for a long enough load. The final image is held only at the tested native loading boundary, with early Enter/Space continuation and release on focus/device loss or pending messages. F7 and F9 remain available. These settings also apply to the combined standard widescreen candidate and its explicit combined trial. They do not apply to the classic reference profile.
+Both are integer milliseconds from 0 to 30000. Zero disables the corresponding extra hold. Existing INIs receive only missing keys on the integrated launch; invalid values are reported rather than silently overwritten. Time already spent displaying the recognized screen counts toward the minimum; there is no extra wait for a long enough load. The final image is held only at the tested native loading boundary, with early Enter/Space continuation and release on focus/device loss or pending messages. F7 and F9 remain available. These settings also apply to the combined standard widescreen candidate and its explicit combined trial. They do not apply to the classic reference profile.
 
 ### Standalone D3D8 presentation probe
 
