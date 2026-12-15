@@ -1359,22 +1359,20 @@ extern "C" std::uint32_t __cdecl SpiderMan2k2FixPauseLiteral(const void* instruc
     // Observe the verified video-menu boundaries only. Never substitute
     // a scalar: native font scaling is the sole typography mechanism.
     if(!script_geometry_enabled()||!frontend_script_plan.armed||!video_locked_script)return bits;
-    {
-        const auto ip=reinterpret_cast<std::uintptr_t>(instruction);
-        // Original ascreen_settings::position_buttons / show_buttons
-        // literals. Scope to the already verified locked script only;
-        // this observation never changes the VM value or dispatch.
-        if((ip==video_locked_script+57574&&bits==0x41100000u)||
-           (ip==video_locked_script+59658&&bits==0u)) {
-            if(!video_page_owner) {
+    const auto ip=reinterpret_cast<std::uintptr_t>(instruction);
+    // Original ascreen_settings::position_buttons / show_buttons
+    // literals. Scope to the already verified locked script only;
+    // this observation never changes the VM value or dispatch.
+    if((ip==video_locked_script+57574&&bits==0x41100000u)||
+       (ip==video_locked_script+59658&&bits==0u)) {
+        if(!video_page_owner) {
             video_page_owner=true;video_page_frame.reset();
             log_line("video_information_owner=entered\n",true);
-            }
         }
-        // Native return's retained final float, or a new script load.
-        if(ip==video_locked_script+62686&&bits==0x40000000u) {
-            video_page_owner=false;video_page_frame.reset();
-        }
+    }
+    // Native return's retained final float, or a new script load.
+    if(ip==video_locked_script+62686&&bits==0x40000000u) {
+        video_page_owner=false;video_page_frame.reset();
     }
     return bits;
 }
