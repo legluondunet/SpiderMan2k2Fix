@@ -52,8 +52,8 @@ bool ui_enabled() noexcept {
 int widget_width=0,widget_height=0;
 bool combat_geometry_enabled() noexcept;
 bool frontend_geometry_enabled() noexcept;
-bool geometry_plan_enabled() noexcept;
-bool global_font_menu_enabled() noexcept;
+bool script_geometry_enabled() noexcept;
+bool integrated_menu_enabled() noexcept;
 thread_local bool combat_panel_seen=false;
 // Managed D3D8 texture, owned by this rendering thread. Release when
 // the panel is no longer drawn, on script change, or window teardown.
@@ -636,7 +636,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                  menu_title_evidence.observe(in,bounds,int(v.width),int(v.height));
              const bool mapped=enabled&&ui_quad::map(in,corrected,int(v.width),int(v.height));
             bool exit_seam_centered=false;
-            const bool native_font_menu=global_font_menu_enabled();
+            const bool native_font_menu=integrated_menu_enabled();
             const auto recognition_bounds=native_font_menu&&valid?
                 ui_quad::native_font_reference_bounds(bounds,int(v.width),int(v.height)):bounds;
             const bool loading_text=valid&&mapped&&native_font_menu&&
@@ -1009,7 +1009,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     if(!combo_atlas_used||result!=S_OK||combo_atlas_device!=d)release_combo_atlas();
     combo_atlas_used=false;
     // Require current-frame combat panel evidence in the new profile.
-    if(global_font_menu_enabled())combat_panel_seen=false;
+    if(integrated_menu_enabled())combat_panel_seen=false;
     guide_frame.reset();guide_device=nullptr;
     // Also cover native SetCursor calls between window messages.
     if(cursor_policy_window&&result==S_OK)hide_game_cursor(cursor_policy_window);
@@ -1209,25 +1209,25 @@ extern "C" void __cdecl SpiderMan2k2FixWidgetTransform(const void* widget,const 
 
 
 namespace {
-// Thread-local registration: only the most recent SXL load on this thread
-// can authorize substitutions. New loads revoke the previous plan first.
-thread_local pause_typography::Plan typography_plan{};
-thread_local frontend_typography::Plan frontend_plan{};
-bool geometry_plan_enabled() noexcept {
+// Thread-local registration: only the most recent authenticated SXL
+// load can authorize geometry and menu ownership. New loads revoke it.
+thread_local pause_typography::Plan gameplay_script_plan{};
+thread_local frontend_typography::Plan frontend_script_plan{};
+bool script_geometry_enabled() noexcept {
     static const bool global=[] {
         wchar_t value[8]{};
         return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_GLOBAL_FONT_GEOMETRY",value,8)==2&&std::wcscmp(value,L"on")==0;
     }();
     return global;
 }
-bool global_font_menu_enabled() noexcept {
-    return geometry_plan_enabled()&&video_lock_trial_enabled()&&loading_trial_enabled();
+bool integrated_menu_enabled() noexcept {
+    return script_geometry_enabled()&&video_lock_trial_enabled()&&loading_trial_enabled();
 }
 bool frontend_geometry_enabled() noexcept {
-    return geometry_plan_enabled()&&frontend_plan.armed;
+    return script_geometry_enabled()&&frontend_script_plan.armed;
 }
 bool combat_geometry_enabled() noexcept {
-    return geometry_plan_enabled()&&typography_plan.combat_armed;
+    return script_geometry_enabled()&&gameplay_script_plan.combat_armed;
 }
 std::string script_sha(const unsigned char* bytes,std::size_t size) {
     BCRYPT_ALG_HANDLE alg=nullptr;
@@ -1260,8 +1260,8 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
     using Loader=void* (__thiscall*)(void*,const void*,unsigned*);
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
     release_combo_atlas();
-    typography_plan.clear();
-    frontend_plan.clear();
+    gameplay_script_plan.clear();
+    frontend_script_plan.clear();
     guide_native_rows_hidden=false;guide_frame.reset();guide_device=nullptr;previous_guide_title=false;
     video_locked_script=0;compact_mouse_menu=false;video_page_owner=false;video_page_frame.reset();menu_title_evidence={};menu_title_context.reset();
     combat_panel_seen=false;
@@ -1275,7 +1275,7 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
         std::ostringstream line;
         line<<"script_observer=load tick_ms="<<GetTickCount64()<<" bytes="<<size
             <<" length_ok="<<length_ok<<" returned="<<(result!=nullptr);
-        bool dialog_modified=false;
+        bool menu_resource_modified=false;
         if(result&&length_ok&&size>0&&size<=2*1024*1024) {
             MEMORY_BASIC_INFORMATION region{};
             const bool region_ok=VirtualQuery(result,&region,sizeof(region))==sizeof(region);
@@ -1294,13 +1294,12 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                     if(m.count==1)line<<"@"<<m.offset;
                 }
                 const auto digest=script_sha(copy.data(),copy.size());
-                // Separate transactional path for the native-font mode.
-                // No legacy dialog/Control Options font operands or VM
-                // substitutions may be published in this experiment.
-                if(global_font_menu_enabled()&&size==frontend_typography::script_size) {
+                // Authenticate the original menu and apply the behavioral edits
+                // only. Typography remains entirely in the native font patch.
+                if(integrated_menu_enabled()&&size==frontend_typography::script_size) {
                     std::vector<unsigned char> baseline,candidate;
                     const bool recognized=video_menu_lock::global_font_menu::prepare(copy,baseline,candidate,script_sha);
-                    const bool armed=recognized&&frontend_plan.prepare(baseline.data(),baseline.size(),
+                    const bool armed=recognized&&frontend_script_plan.prepare(baseline.data(),baseline.size(),
                         reinterpret_cast<std::uintptr_t>(result),frontend_typography::script_sha,script_sha);
                     const auto address=reinterpret_cast<std::uintptr_t>(result);
                     const auto region_base=reinterpret_cast<std::uintptr_t>(region.BaseAddress);
@@ -1317,7 +1316,7 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                             if(copy==candidate)status="already_applied";
                             else {
                                 video_menu_lock::global_font_menu::copy_edits(live,true);
-                                status="applied";dialog_modified=true;
+                                status="applied";menu_resource_modified=true;
                             }
                             video_locked_script=address;
                             compact_mouse_menu=true;
@@ -1330,26 +1329,26 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                         <<" video_menu_lock="<<status<<" mouse_menu_trial="<<status
                         <<" controller_reference="<<status<<" controller_selector="<<status
                         <<" video_reveal_timing="<<status
-                        <<" modified="<<dialog_modified<<"\n";
+                        <<" modified="<<menu_resource_modified<<"\n";
                     log_line(line.str(),false,false,true);
                     return result;
                 }
                 line<<" unique_pause_functions="<<unique<<" unique_combat_functions="<<combat_unique<<" unique_contrast_functions="<<contrast_unique<<" sha256="<<digest;
-                if(geometry_plan_enabled()) {
+                if(script_geometry_enabled()) {
                     line<<" geometry_plan_mode=native_font_read_only";
-                    const bool armed=unique==script_observation::pause_count&&typography_plan.prepare(copy.data(),copy.size(),reinterpret_cast<std::uintptr_t>(result),matches);
+                    const bool armed=unique==script_observation::pause_count&&gameplay_script_plan.prepare(copy.data(),copy.size(),reinterpret_cast<std::uintptr_t>(result),matches);
                     line<<" typography_plan="<<(armed?"armed":"not_armed")
                         <<" typography_literals=0"
-                        <<" combat_plan="<<(typography_plan.combat_armed?"armed":"not_armed")
+                        <<" combat_plan="<<(gameplay_script_plan.combat_armed?"armed":"not_armed")
                         <<" combat_literals=0"
-                        <<" contrast_plan="<<(typography_plan.contrast_armed?"armed":"not_armed")
+                        <<" contrast_plan="<<(gameplay_script_plan.contrast_armed?"armed":"not_armed")
                         <<" contrast_literals=0";
-                    const bool frontend_armed=!armed&&frontend_plan.prepare(copy.data(),copy.size(),reinterpret_cast<std::uintptr_t>(result),digest,script_sha);
+                    const bool frontend_armed=!armed&&frontend_script_plan.prepare(copy.data(),copy.size(),reinterpret_cast<std::uintptr_t>(result),digest,script_sha);
                     line<<" frontend_plan="<<(frontend_armed?"armed":"not_armed")<<" frontend_literals=0";
                 }
             }
         }
-        line<<" modified="<<dialog_modified<<"\n";
+        line<<" modified="<<menu_resource_modified<<"\n";
         log_line(line.str(),false,false,true);
     }catch(...) {}
     return result;
@@ -1359,24 +1358,22 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
 extern "C" std::uint32_t __cdecl SpiderMan2k2FixPauseLiteral(const void* instruction,std::uint32_t bits) noexcept {
     // Observe the verified video-menu boundaries only. Never substitute
     // a scalar: native font scaling is the sole typography mechanism.
-    if(!geometry_plan_enabled()||!frontend_plan.armed)return bits;
-    if(frontend_plan.armed) {
-        if(video_locked_script) {
-            const auto ip=reinterpret_cast<std::uintptr_t>(instruction);
-            // Original ascreen_settings::position_buttons / show_buttons
-            // literals. Scope to the already verified locked script only;
-            // this observation never changes the VM value or dispatch.
-            if((ip==video_locked_script+57574&&bits==0x41100000u)||
-               (ip==video_locked_script+59658&&bits==0u)) {
-                if(!video_page_owner) {
-                    video_page_owner=true;video_page_frame.reset();
-                    log_line("video_information_owner=entered\n",true);
-                }
+    if(!script_geometry_enabled()||!frontend_script_plan.armed||!video_locked_script)return bits;
+    {
+        const auto ip=reinterpret_cast<std::uintptr_t>(instruction);
+        // Original ascreen_settings::position_buttons / show_buttons
+        // literals. Scope to the already verified locked script only;
+        // this observation never changes the VM value or dispatch.
+        if((ip==video_locked_script+57574&&bits==0x41100000u)||
+           (ip==video_locked_script+59658&&bits==0u)) {
+            if(!video_page_owner) {
+            video_page_owner=true;video_page_frame.reset();
+            log_line("video_information_owner=entered\n",true);
             }
-            // Native return's retained final float, or a new script load.
-            if(ip==video_locked_script+62686&&bits==0x40000000u) {
-                video_page_owner=false;video_page_frame.reset();
-            }
+        }
+        // Native return's retained final float, or a new script load.
+        if(ip==video_locked_script+62686&&bits==0x40000000u) {
+            video_page_owner=false;video_page_frame.reset();
         }
     }
     return bits;
