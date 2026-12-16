@@ -159,7 +159,7 @@ inline bool overscan_matte_outline(const Quad& q,const Bounds& b,int w,int h) {
 // Observed automatic capture anchors. These identify draw families,
 // not semantic ownership of a legal screen or dialog font.
 inline unsigned frontend_capture_anchor(const Quad& q,const Bounds& b,int w,int h) {
-    if(w<640||h<480||w>1920||h>1200||3*w<=4*h||9*w>16*h)return 0;
+    if(w<640||h<480||!graphics::standard_canvas(unsigned(w),unsigned(h))||3*w<=4*h)return 0;
     const auto close=[](float a,float b){return std::fabs(a-b)<=3.f;};
     auto depth=[&](float z,float rhw){
         for(const auto& v:q)if(std::fabs(v.z-z)>.0000001f||std::fabs(v.rhw-rhw)>100.f)return false;
@@ -197,7 +197,7 @@ inline bool combat_pause_backdrop(const Quad& q,const Bounds& b,int w,int h) {
            std::fabs(b.r-w)<2.f&&std::fabs(b.b-h)<2.f;
 }
 inline bool combat_layout_size(int w,int h) noexcept {
-    return w>=640&&h>=480&&w<=1920&&h<=1200&&3*w>=4*h&&9*w<=16*h;
+    return w>=640&&h>=480&&graphics::standard_canvas(unsigned(w),unsigned(h));
 }
 // Functional rendering and recognition must not depend on whether
 // the aspect map moves vertices. Exact 4:3 uses the unchanged quad.
