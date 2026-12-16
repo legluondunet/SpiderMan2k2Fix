@@ -364,8 +364,9 @@ int main() {
         if(!ctx.compact_submenu())return 223;
     }
     if(identity_layout(1920,1080)||identity_layout(800,800)||combat_layout_size(2560,1440))return 224;
+    if(!combat_layout_size(1366,768)||identity_layout(1366,768)||combat_layout_size(1367,768))return 233;
     // Real F7 level-end screen: require every evidence family.
-    for(const auto dims:std::array<std::array<int,2>,5>{{{{640,480}},{{1024,768}},{{1600,1200}},{{1920,1080}},{{1920,1200}}}}) {
+    for(const auto dims:std::array<std::array<int,2>,6>{{{{640,480}},{{1024,768}},{{1600,1200}},{{1366,768}},{{1920,1080}},{{1920,1200}}}}) {
         const int w=dims[0],h=dims[1];
         std::array<Quad,4> bonus{{
             make_build99_quad(-.15f*w,-.4f*h,1.15f*w,.2f*h,.000415833f,415833.f,.5f,.5f,.5f,.5f),
