@@ -53,4 +53,34 @@ inline void apply(std::vector<unsigned char>& b,bool audio_focus=false) {
     // position, so no additional base relocation is required.
     std::copy(stub.begin(),stub.end(),b.begin()+movie_fix::offset);
 }
+
+// The native movie-open routine caches the backbuffer width/height
+// at movie+0x44/+0x48, then allocates a power-of-two decoding surface.
+// Those two fields also supply the decoder height and vertical offset.
+// The scaled draw uses the actual destination GetDesc instead.
+// Restore the reference 640x480 decoding canvas for this movie only,
+// yielding a 1024x512 system-memory source regardless of output size.
+// Preserve format, original argument setup, registers and stack.
+// No new relocations; both branches are relative.
+inline constexpr std::size_t compact_at=0x40be55,compact_cave=0x40bed0;
+inline constexpr std::array<unsigned char,9> compact_original{
+    0x8b,0x55,0x48,0x89,0x45,0x4c,0x8b,0x45,0x44};
+inline constexpr std::array<unsigned char,9> compact_branch{
+    0xe9,0x76,0,0,0,0x90,0x90,0x90,0x90};
+inline constexpr std::array<unsigned char,28> compact_thunk{
+    0xc7,0x45,0x44,0x80,0x02,0,0,
+    0xc7,0x45,0x48,0xe0,0x01,0,0,
+    0x8b,0x55,0x48,0x89,0x45,0x4c,0x8b,0x45,0x44,
+    0xe9,0x72,0xff,0xff,0xff};
+inline void compact_source(std::vector<unsigned char>& b) {
+    if(b.size()!=movie_fix::image_size||
+       !std::equal(stub.begin(),stub.end(),b.begin()+movie_fix::offset)||
+       get32(b,0x1a8)!=extra_rva||
+       !std::equal(compact_original.begin(),compact_original.end(),b.begin()+compact_at)||
+       !std::all_of(b.begin()+compact_cave,b.begin()+compact_cave+compact_thunk.size(),
+                    [](unsigned char v){return v==0xcc;}))
+        throw std::runtime_error("US 1.3 compact movie source layout mismatch");
+    std::copy(compact_branch.begin(),compact_branch.end(),b.begin()+compact_at);
+    std::copy(compact_thunk.begin(),compact_thunk.end(),b.begin()+compact_cave);
+}
 }
