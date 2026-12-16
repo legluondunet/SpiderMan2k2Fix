@@ -572,6 +572,8 @@ thread_local ui_quad::FrontendCarouselContext sdl_menu_frame;
 thread_local void* sdl_pause_frame_device=nullptr;
 thread_local void* sdl_exit_frame_device=nullptr;
 thread_local unsigned sdl_exit_frame_panels=0;
+thread_local void* sdl_bonus_frame_device=nullptr;
+thread_local unsigned sdl_bonus_frame_mask=0;
 thread_local void* sdl_cinematic_frame_device=nullptr;
 thread_local unsigned sdl_cinematic_frame_bands=0;
 }
@@ -604,7 +606,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
     auto combo_action=combo_prompts::Action::none;
     auto combo_style=combo_prompts::Style::keyboard;
     bool submitted_loading_tip=false,submitted_loading_wait=false,submitted_pause_backdrop=false;
-    unsigned submitted_exit_panel=0,submitted_cinematic_band=0;
+    unsigned submitted_exit_panel=0,submitted_cinematic_band=0,submitted_bonus=0;
     unsigned submitted_guide_matte=0,submitted_guide_arrow=0;
     unsigned submitted_loading_tile=0;
     ui_quad::Quad corrected{};
@@ -826,6 +828,8 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 exit_seam_centered=ui_quad::center_exit_seam(in,corrected,bounds,int(v.width),int(v.height));
             const bool pause_confirmation_border=valid&&mapped&&combat_geometry_enabled()&&
                 !frontend_geometry_enabled()&&ui_quad::pause_confirmation_vertical(in,corrected,bounds,int(v.width),int(v.height));
+            if(valid&&enabled&&native_font_menu&&combat_geometry_enabled()&&!frontend_geometry_enabled())
+                submitted_bonus=ui_quad::bonus_evidence(in,bounds,int(v.width),int(v.height));
             if(valid&&enabled&&combat_geometry_enabled()&&!frontend_geometry_enabled()) {
                 submitted_cinematic_band=ui_quad::cinematic_band(in,bounds,int(v.width),int(v.height));
                 if(ui_quad::combat_pause_backdrop(in,bounds,int(v.width),int(v.height)))
@@ -906,7 +910,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 log_line(line.str());first=false;++samples;
             }
         }
-    }catch(...) {chosen=vertices;combo_action=combo_prompts::Action::none;submitted_loading_tip=false;submitted_loading_wait=false;submitted_loading_tile=0;submitted_pause_backdrop=false;submitted_exit_panel=0;submitted_cinematic_band=0;submitted_guide_matte=0;submitted_guide_arrow=0;}
+    }catch(...) {chosen=vertices;combo_action=combo_prompts::Action::none;submitted_loading_tip=false;submitted_loading_wait=false;submitted_loading_tile=0;submitted_pause_backdrop=false;submitted_exit_panel=0;submitted_cinematic_band=0;submitted_bonus=0;submitted_guide_matte=0;submitted_guide_arrow=0;}
     HRESULT result=E_FAIL;
     bool combo_drawn=false;
     if(combo_action!=combo_prompts::Action::none&&combo_style!=combo_prompts::Style::keyboard&&chosen!=vertices) {
@@ -925,6 +929,10 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
     if(SUCCEEDED(result)&&guide_device==d) {
         guide_frame.mattes|=submitted_guide_matte;
         guide_frame.arrows|=submitted_guide_arrow;
+    }
+    if(submitted_bonus&&SUCCEEDED(result)) {
+        if(sdl_bonus_frame_device!=d)sdl_bonus_frame_mask=0;
+        sdl_bonus_frame_device=d;sdl_bonus_frame_mask|=submitted_bonus;
     }
     if(submitted_pause_backdrop&&SUCCEEDED(result))sdl_pause_frame_device=d;
     if(submitted_cinematic_band&&SUCCEEDED(result)) {
@@ -1027,6 +1035,9 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     const bool focused=loading_window_focused(window);
     const bool sdl_frontend=result==S_OK&&(sdl_menu_frame.seen()||sdl_menu_frame.submenu());
     const bool sdl_pause=result==S_OK&&sdl_pause_frame_device==d;
+    const bool sdl_bonus=result==S_OK&&focused&&sdl_bonus_frame_device==d&&
+        ui_quad::bonus_frame_ready(sdl_bonus_frame_mask)&&combat_geometry_enabled()&&!frontend_geometry_enabled();
+    sdl_bonus_frame_device=nullptr;sdl_bonus_frame_mask=0;
     const bool sdl_exit=result==S_OK&&sdl_exit_frame_device==d&&sdl_exit_frame_panels==3&&
         frontend_geometry_enabled();
     const bool cinematic_bands=result==S_OK&&focused&&sdl_cinematic_frame_device==d&&sdl_cinematic_frame_bands==3;
@@ -1046,12 +1057,13 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
         !frontend_geometry_enabled()&&kind==Kind::none&&!state.active;
     const auto sdl_context=sdl3_runtime::movie_active()?sdl3_runtime::MenuContext::movie:
         kind!=Kind::none?sdl3_runtime::MenuContext::loading:
+        sdl_bonus?sdl3_runtime::MenuContext::bonus:
         sdl_exit?sdl3_runtime::MenuContext::exit_dialog:
         sdl_frontend?sdl3_runtime::MenuContext::frontend:
         sdl_pause?sdl3_runtime::MenuContext::pause:
         sdl_gameplay?sdl3_runtime::MenuContext::gameplay:sdl3_runtime::MenuContext::none;
     sdl3_runtime::observe(focused&&result==S_OK,sdl_context,sdl_report,
-        cinematic_bands&&kind==Kind::none&&!sdl_frontend&&!sdl_pause&&!sdl_exit&&
+        cinematic_bands&&kind==Kind::none&&!sdl_frontend&&!sdl_pause&&!sdl_exit&&!sdl_bonus&&
         sdl_context!=sdl3_runtime::MenuContext::movie);
     try{snapshot.poll(focused,now);}catch(...){}
     if(focused)transition_trace.present(now,result==S_OK,kind==Kind::tip);
