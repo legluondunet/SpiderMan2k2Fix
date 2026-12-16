@@ -61,7 +61,12 @@ int main() {
     check(standard_profile(Aspect::automatic,1920,1080)==Profile::combined_widescreen);
     check(standard_profile(Aspect::automatic,1920,1200)==Profile::combined_widescreen);
     check(standard_profile(Aspect::automatic,1280,720)==Profile::combined_widescreen);
-    check(standard_profile(Aspect::automatic,1366,768)==Profile::classic_fallback); // slightly wider than 16:9
+    check(standard_profile(Aspect::automatic,1366,768)==Profile::combined_widescreen); // rounded 16:9
+    check(standard_profile(Aspect::automatic,1365,768)==Profile::combined_widescreen);
+    check(standard_profile(Aspect::automatic,1367,768)==Profile::classic_fallback);
+    check(standard_profile(Aspect::automatic,1281,720)==Profile::classic_fallback);
+    check(standard_profile(Aspect::automatic,1366,767)==Profile::classic_fallback);
+    check(standard_profile(Aspect::classic,1366,768)==Profile::classic_requested);
     check(standard_profile(Aspect::automatic,1280,960)==Profile::classic_native);
     check(standard_profile(Aspect::automatic,2560,1440)==Profile::classic_fallback);
     check(standard_profile(Aspect::automatic,1920,1440)==Profile::classic_fallback);
