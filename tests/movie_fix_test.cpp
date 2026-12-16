@@ -38,8 +38,17 @@ int main() {
     std::copy(hd_test::width_old.begin(),hd_test::width_old.end(),hd.begin()+hd_test::width_at);
     std::copy(hd_test::height_old.begin(),hd_test::height_old.end(),hd.begin()+hd_test::height_at);
     auto baseline=hd;
-    try{hd_test::apply(hd,{3840,2160});return 8;}catch(const std::runtime_error&){}
+    try{hd_test::apply(hd,{3841,2160});return 8;}catch(const std::runtime_error&){}
     if(hd!=baseline)return 9;
+    for(const auto dims:{hd_test::Size{2560,1440},hd_test::Size{3840,2160}}) {
+        auto large=hd,expected=hd;
+        hd_test::apply(large,dims);
+        for(unsigned i=0;i<4;++i) {
+            expected[hd_test::width_at+1+i]=static_cast<unsigned char>(dims.width>>(8*i));
+            expected[hd_test::height_at+1+i]=static_cast<unsigned char>(dims.height>>(8*i));
+        }
+        if(large!=expected)return 241;
+    }
     hd_test::apply(hd,{1920,1080});
     const std::array<unsigned char,4> w{0x80,0x07,0,0},h{0x38,0x04,0,0};
     std::copy(w.begin(),w.end(),baseline.begin()+hd_test::width_at+1);
@@ -128,6 +137,9 @@ int main() {
     static_assert(fov_test::eligible(1920,1200,Aspect::automatic));
     static_assert(fov_test::eligible(1920,1080,Aspect::automatic));
     static_assert(fov_test::eligible(1366,768,Aspect::automatic));
+    static_assert(fov_test::eligible(2560,1440,Aspect::automatic));
+    static_assert(fov_test::eligible(3840,2160,Aspect::automatic));
+    static_assert(!fov_test::eligible(3440,1440,Aspect::automatic));
     static_assert(!fov_test::eligible(1367,768,Aspect::automatic));
     static_assert(!fov_test::eligible(1366,768,Aspect::classic));
     static_assert(!fov_test::eligible(1600,1200,Aspect::automatic));
@@ -318,11 +330,11 @@ int main() {
         try{nf::apply(wrong,1080);return 90;}catch(const std::runtime_error&){}
         if(wrong!=saved)return 91;
     }
-    for(unsigned h:{0u,479u,2049u}) {
+    for(unsigned h:{0u,479u,2161u}) {
         try{nf::apply(font,h);return 92;}catch(const std::runtime_error&){}
         if(font!=original_font)return 93;
     }
-    for(unsigned h:{480u,600u,1080u,1200u,1440u,2048u}) {
+    for(unsigned h:{480u,600u,1080u,1200u,1440u,2048u,2160u}) {
         auto trial=font;nf::apply(trial,h);
         auto expected=font;
         put32(expected,nf::init+6,nf::bits(float(h)/768.f));
@@ -344,8 +356,8 @@ int main() {
        nf::bits(nf::scale(1200))!=0x3fc80000u)return 99;
     // The full 4:3 canvas map is applied after native font geometry.
     // Test independent X/Y metrics, with no second glyph scale.
-    for(const auto dims:std::array<std::array<unsigned,2>,5>{{
-        {{1024,768}},{{1920,1080}},{{1920,1200}},{{1280,1024}},{{800,600}}
+    for(const auto dims:std::array<std::array<unsigned,2>,7>{{
+        {{1024,768}},{{1920,1080}},{{1920,1200}},{{1280,1024}},{{800,600}},{{2560,1440}},{{3840,2160}}
     }}) {
         const auto w=dims[0],h=dims[1];
         const auto units=(std::min)(w/4,h/3);
@@ -365,7 +377,7 @@ int main() {
             if(mapped_font!=expected)return 102;
         }
     }
-    for(unsigned w:{639u,2049u}) {
+    for(unsigned w:{639u,3841u}) {
         auto wrong=original_font;
         try{nf::apply(wrong,1080,w);return 103;}catch(const std::runtime_error&){}
         if(wrong!=original_font)return 104;

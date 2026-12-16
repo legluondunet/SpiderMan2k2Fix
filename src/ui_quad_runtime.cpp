@@ -627,7 +627,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
         Viewport v{};
         if(SUCCEEDED(method<GetShader>(d,77)(d,&fvf))&&fvf==0x144&&
            SUCCEEDED(method<GetView>(d,41)(d,&v))&&v.x==0&&v.y==0&&
-           v.width<=2048&&v.height<=2048) {
+           graphics::render_extent(v.width,v.height)) {
             widget_width=int(v.width);widget_height=int(v.height);
             if(focused&&frontend_geometry_enabled())observe_video_mode(d,now,snapshot.manual_count,v);
             ui_quad::Quad in{};

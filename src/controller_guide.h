@@ -33,7 +33,7 @@ inline constexpr std::string_view control(const Row& r,Family f) noexcept {
 // central canvas, with the original title and footer outside it.
 inline std::vector<ui_quad::Quad> page(Family f,int w,int h,const ui_quad::Vertex& original) {
     std::vector<ui_quad::Quad> out;
-    if(w<640||h<480||w>2048||h>2048)return out;
+    if(w<640||h<480||!graphics::render_extent(unsigned(w),unsigned(h)))return out;
     const auto canvas=graphics::fit_4_3(w,h);
     using namespace video_information_render;
     const float scale=menu_style::controller_body*canvas.h;
@@ -134,7 +134,7 @@ struct Evidence {
 };
 inline std::vector<ui_quad::Quad> footer_page(Family f,int w,int h,const ui_quad::Vertex& original,bool centered=false) {
     std::vector<ui_quad::Quad> out;
-    if(w<640||h<480||w>2048||h>2048)return out;
+    if(w<640||h<480||!graphics::render_extent(unsigned(w),unsigned(h)))return out;
     const auto canvas=graphics::fit_4_3(w,h);
     const auto label=footer(f);
     using namespace video_information_render;

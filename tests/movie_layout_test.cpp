@@ -37,5 +37,12 @@ int main() {
     auto classic=movie_layout::fit(1920,1200,640,277,Aspect::classic);
     if(classic.content.x!=160||classic.content.w!=1600||classic.content.h!=693)return 15;
     try{movie_layout::fit(0,1200,640,277,Aspect::automatic);return 16;}catch(const std::runtime_error&){}
+    for(const auto dims:{graphics::RenderSize{2560,1440},graphics::RenderSize{3840,2160}}) {
+        const auto w=int(dims.width),h=int(dims.height);
+        auto m=movie_layout::fit(w,h,640,480,Aspect::automatic);
+        if(m.content.w!=h*4/3||m.content.h!=h||m.content.x!=(w-m.content.w)/2||m.content.y)return 17;
+        const auto quad=movie_quad::make(m.content,640,480,1024,512);
+        if(quad[0].x!=m.content.x-.5f||quad[3].x!=m.content.x+m.content.w-.5f||quad[3].y!=h-.5f)return 18;
+    }
     return 0;
 }

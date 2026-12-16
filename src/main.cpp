@@ -2260,7 +2260,7 @@ public:
             movie_scale_patch::apply(image,audio_);
             // Preserve explicit reference launches while validating the
             // resolution-independent native video source in standard play.
-            if(options.integrated&&(hd->width>640||hd->height>480)) {
+            if((options.integrated&&(hd->width>640||hd->height>480))||hd->width>2048||hd->height>2048) {
                 movie_scale_patch::compact_source(image);
                 std::cout<<"movie_decode_canvas=640x480 source_texture_expected=1024x512\n";
             }
@@ -2542,7 +2542,7 @@ static int native_launch(launch_profiles::Profile profile,
         if(classic)std::cout<<"graphics_classic_reference="<<target->width<<"x"<<target->height
             <<"\ngraphics_classic_original_ui="<<(!options.integrated)
             <<"\ngraphics_classic_integrated="<<options.integrated<<"\n";
-        require(hd_test::supported(*target),"HD experiment requires a primary display within 640x480..2048x2048");
+        require(hd_test::supported(*target),"HD experiment requires a primary display within 640x480..3840x2160");
         std::cout<<"hd_experiment=1\nhd_backbuffer_requested="<<target->width<<"x"<<target->height<<"\nhd_backbuffer_verified=0\n";
     }
     if(options.fov_trial) {

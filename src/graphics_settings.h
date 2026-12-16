@@ -11,8 +11,8 @@ inline constexpr char default_ini[]="[Graphics]\r\nAspectRatio=auto\r\nFPSLimit=
 enum class Aspect { automatic, classic };
 struct Settings {Aspect aspect=Aspect::automatic; unsigned fps=60;};
 // Aspect selects geometry only. All standard profiles use the same
-// modernization group. Keep the bounded render envelope until larger
-// movie surfaces and projection have been validated.
+// modernization group. Experimental extension through UHD; actual GPU
+// playback and gameplay at larger dimensions still require validation.
 enum class LaunchProfile { combined_widescreen, classic_requested, classic_native, classic_fallback };
 // Allow the first integer pixel at or above the ideal 16:9 width.
 // 1366x768 is a common rounded 16:9 mode, not an ultrawide mode.
@@ -20,8 +20,12 @@ enum class LaunchProfile { combined_widescreen, classic_requested, classic_nativ
 inline constexpr bool at_most_rounded_16_9(unsigned w,unsigned h) noexcept {
     return h!=0&&std::uint64_t(w)<=(16ull*h+8)/9;
 }
+inline constexpr unsigned max_render_width=3840,max_render_height=2160;
+inline constexpr bool render_extent(unsigned w,unsigned h) noexcept {
+    return w>=640&&h>=480&&w<=max_render_width&&h<=max_render_height;
+}
 inline constexpr bool standard_canvas(unsigned w,unsigned h) noexcept {
-    return w>=640&&h>=480&&w<=1920&&h<=1200&&3*w>=4*h&&at_most_rounded_16_9(w,h);
+    return render_extent(w,h)&&3*w>=4*h&&at_most_rounded_16_9(w,h);
 }
 inline constexpr LaunchProfile standard_profile(Aspect aspect,unsigned w,unsigned h) noexcept {
     if(aspect==Aspect::classic)return LaunchProfile::classic_requested;
@@ -33,7 +37,7 @@ inline constexpr LaunchProfile standard_profile(Aspect aspect,unsigned w,unsigne
 }
 struct RenderSize {unsigned width,height;};
 inline constexpr RenderSize classic_render_size(unsigned w,unsigned h) noexcept {
-    const auto units=(std::min)((std::min)(w/4,h/3),400u);
+    const auto units=(std::min)((std::min)(w/4,h/3),max_render_height/3);
     // Retain a supported reference even on unusually small desktops.
     return units<160?RenderSize{1024,768}:RenderSize{4*units,3*units};
 }

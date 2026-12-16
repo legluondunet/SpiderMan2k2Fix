@@ -68,9 +68,14 @@ int main() {
     check(standard_profile(Aspect::automatic,1366,767)==Profile::classic_fallback);
     check(standard_profile(Aspect::classic,1366,768)==Profile::classic_requested);
     check(standard_profile(Aspect::automatic,1280,960)==Profile::classic_native);
-    check(standard_profile(Aspect::automatic,2560,1440)==Profile::classic_fallback);
-    check(standard_profile(Aspect::automatic,1920,1440)==Profile::classic_fallback);
+    check(standard_profile(Aspect::automatic,2560,1440)==Profile::combined_widescreen);
+    check(standard_profile(Aspect::automatic,1920,1440)==Profile::classic_native);
     check(standard_profile(Aspect::automatic,3440,1440)==Profile::classic_fallback);
+    check(standard_profile(Aspect::automatic,3840,2160)==Profile::combined_widescreen);
+    check(standard_profile(Aspect::automatic,2880,2160)==Profile::classic_native);
+    check(standard_profile(Aspect::automatic,3841,2160)==Profile::classic_fallback);
+    check(standard_profile(Aspect::automatic,3840,2161)==Profile::classic_fallback);
+    check(standard_profile(Aspect::automatic,5120,2880)==Profile::classic_fallback);
     check(standard_profile(Aspect::automatic,600,400)==Profile::classic_fallback);
     check(standard_profile(Aspect::classic,1920,1080)==Profile::classic_requested);
     check(standard_profile(Aspect::automatic,640,480)==Profile::classic_native);
@@ -84,7 +89,9 @@ int main() {
     classic_size(1366,768,1024,768);
     classic_size(1920,1080,1440,1080);
     classic_size(1920,1200,1600,1200);
-    classic_size(3840,2160,1600,1200);
+    classic_size(3840,2160,2880,2160);
+    classic_size(2560,1440,1920,1440);
+    classic_size(5120,2880,2880,2160);
     classic_size(600,400,1024,768);
     check(frame_offset(60,60).count()==1000000000LL);
     check(frame_offset(3600,60).count()==60000000000LL);

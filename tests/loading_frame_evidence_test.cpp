@@ -16,7 +16,7 @@ int main() {
     if(e.kind()!=Kind::illustrated)return 6;
     e.reset();
     if(e.kind()!=Kind::none)return 7;
-    for(const auto dims:std::array<std::array<int,2>,5>{{{{640,480}},{{1024,768}},{{1600,1200}},{{1920,1080}},{{1920,1200}}}}) {
+    for(const auto dims:std::array<std::array<int,2>,7>{{{{640,480}},{{1024,768}},{{1600,1200}},{{1920,1080}},{{1920,1200}},{{2560,1440}},{{3840,2160}}}}) {
         const int w=dims[0],h=dims[1];
         const float xs[]={0.f,.2f*w,.6f*w,float(w)};
         const float ys[]={0.f,(8.f/15.f)*h,(16.f/15.f)*h};

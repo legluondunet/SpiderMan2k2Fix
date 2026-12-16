@@ -86,7 +86,7 @@ int main() {
             }
         return true;
     };
-    for(auto dim:std::array<std::array<int,2>,5>{{{{640,480}},{{1024,768}},{{1280,720}},{{1920,1080}},{{1920,1200}}}}) {
+    for(auto dim:std::array<std::array<int,2>,7>{{{{640,480}},{{1024,768}},{{1280,720}},{{1920,1080}},{{1920,1200}},{{2560,1440}},{{3840,2160}}}}) {
         const int w=dim[0],h=dim[1];
         const auto c=graphics::fit_4_3(w,h);
         for(auto f:{Family::playstation,Family::xbox}) {
