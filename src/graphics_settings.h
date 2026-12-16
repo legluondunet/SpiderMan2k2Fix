@@ -14,11 +14,20 @@ struct Settings {Aspect aspect=Aspect::automatic; unsigned fps=60;};
 // modernization group. Keep the bounded render envelope until larger
 // movie surfaces and projection have been validated.
 enum class LaunchProfile { combined_widescreen, classic_requested, classic_native, classic_fallback };
+// Allow the first integer pixel at or above the ideal 16:9 width.
+// 1366x768 is a common rounded 16:9 mode, not an ultrawide mode.
+// Use the actual dimensions for projection and HUD mapping.
+inline constexpr bool at_most_rounded_16_9(unsigned w,unsigned h) noexcept {
+    return h!=0&&std::uint64_t(w)<=(16ull*h+8)/9;
+}
+inline constexpr bool standard_canvas(unsigned w,unsigned h) noexcept {
+    return w>=640&&h>=480&&w<=1920&&h<=1200&&3*w>=4*h&&at_most_rounded_16_9(w,h);
+}
 inline constexpr LaunchProfile standard_profile(Aspect aspect,unsigned w,unsigned h) noexcept {
     if(aspect==Aspect::classic)return LaunchProfile::classic_requested;
-    if(w>=640&&h>=480&&w<=1600&&h<=1200&&3*w==4*h)
+    if(standard_canvas(w,h)&&3*w==4*h)
         return LaunchProfile::classic_native;
-    if(w>=640&&h>=480&&w<=1920&&h<=1200&&3*w>4*h&&9*w<=16*h)
+    if(standard_canvas(w,h)&&3*w>4*h)
         return LaunchProfile::combined_widescreen;
     return LaunchProfile::classic_fallback;
 }
