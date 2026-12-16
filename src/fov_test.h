@@ -17,9 +17,52 @@ inline constexpr std::array<unsigned char,12> replacement{
     0xdd,0xd8,0xd9,0x44,0x24,0x14,0xd8,0x0d,0xd0,0x2e,0x80,0x00
 };
 inline constexpr std::array<unsigned char,4> reference_scale{0x50,0x77,0x56,0x3c};
+// The perspective builder at VA 0x83dab3 writes M00=cot(v/2)/aspect
+// into the current camera's projection matrix at camera+0x60. Both
+// native visibility stages originally used the unexpanded angle instead.
+// Recover the actual horizontal half-angle with atan2(1,M00); retain
+// the native height/width term, sphere radius and eight-corner tests.
+// Near/far, flags, transforms and orthographic bypass remain untouched.
+// Both thunks consume the original angle, preserve registers, ESP and
+// x87 depth, and write exactly the original cosine/sine stack slots.
+// Relative branches only; no relocation entries are added or moved.
+struct VisibilitySite {
+    std::size_t at,cave;
+    std::array<unsigned char,14> original,branch;
+    std::array<unsigned char,24> thunk;
+};
+inline constexpr std::array<VisibilitySite,2> visibility_sites{{
+    {0x40536c,0x405c00,
+     {0xd9,0xc0,0xd9,0xff,0xd9,0x5c,0x24,0x10,0xd9,0xfe,0xd9,0x5c,0x24,0x20},
+     {0xe9,0x8f,0x08,0,0,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90},
+     {0xdd,0xd8,0xd9,0xe8,0xd9,0x41,0x60,0xd9,0xf3,0xd9,0xfb,
+      0xd9,0x5c,0x24,0x10,0xd9,0x5c,0x24,0x20,0xe9,0x62,0xf7,0xff,0xff}},
+    {0x4054f5,0x405c20,
+     {0xd9,0xc0,0xd9,0xff,0xd9,0x5c,0x24,0x1c,0xd9,0xfe,0xd9,0x5c,0x24,0x18},
+     {0xe9,0x26,0x07,0,0,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0x90},
+     {0xdd,0xd8,0xd9,0xe8,0xd9,0x47,0x60,0xd9,0xf3,0xd9,0xfb,
+      0xd9,0x5c,0x24,0x1c,0xd9,0x5c,0x24,0x18,0xe9,0xcb,0xf8,0xff,0xff}}
+}};
+// Guard both sites and both caves before publishing either change.
+// Called only for a verified private image with the widened projection.
+inline void apply_visibility(std::vector<unsigned char>& b) {
+    if(b.size()!=movie_fix::image_size||
+       !std::equal(replacement.begin(),replacement.end(),b.begin()+at)||
+       !std::equal(reference_scale.begin(),reference_scale.end(),b.begin()+constant_at))
+        throw std::runtime_error("US 1.3 visibility patch requires widened projection");
+    for(const auto& site:visibility_sites)
+        if(!std::equal(site.original.begin(),site.original.end(),b.begin()+site.at)||
+           !std::all_of(b.begin()+site.cave,b.begin()+site.cave+site.thunk.size(),
+                        [](unsigned char v){return v==0xcc;}))
+            throw std::runtime_error("US 1.3 visibility patch layout mismatch");
+    for(const auto& site:visibility_sites) {
+        std::copy(site.branch.begin(),site.branch.end(),b.begin()+site.at);
+        std::copy(site.thunk.begin(),site.thunk.end(),b.begin()+site.cave);
+    }
+}
 inline constexpr bool eligible(int w,int h,graphics::Aspect aspect) {
     // Limit this first trial to ordinary widescreen and the current HD
-    // resolution range; culling has not yet been corrected.
+    // resolution range; visibility correction shares this eligibility.
     return aspect==graphics::Aspect::automatic && w>=640&&h>=480&&
            w<=2048&&h<=2048&&3*w>4*h&&9*w<=16*h;
 }
