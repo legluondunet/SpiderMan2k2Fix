@@ -364,5 +364,35 @@ int main() {
         if(!ctx.compact_submenu())return 223;
     }
     if(identity_layout(1920,1080)||identity_layout(800,800)||combat_layout_size(2560,1440))return 224;
+    // Real F7 level-end screen: require every evidence family.
+    for(const auto dims:std::array<std::array<int,2>,5>{{{{640,480}},{{1024,768}},{{1600,1200}},{{1920,1080}},{{1920,1200}}}}) {
+        const int w=dims[0],h=dims[1];
+        std::array<Quad,4> bonus{{
+            make_build99_quad(-.15f*w,-.4f*h,1.15f*w,.2f*h,.000415833f,415833.f,.5f,.5f,.5f,.5f),
+            make_build99_quad(-.15f*w,.8f*h,1.15f*w,1.4f*h,.000415833f,415833.f,.5f,.5f,.5f,.5f),
+            make_build99_quad(0,0,1.2f*w,1.2f*h,.000915833f,915833.f,.015625f,.015625f,.984375f,.984375f),
+            make_build99_quad(.08f*w,126.856f*h/1080.f,215.944f*w/1920.f,205.606f*h/1080.f,
+                .000248333f,248333.f,114.f/512,38.f/512,132.f/512,69.f/512)
+        }};
+        unsigned mask=0;
+        for(unsigned i=0;i<bonus.size();++i) {
+            for(auto& v:bonus[i])v.diffuse=i==3?0xffafafafu:0xff000000u;
+            if(!bounds(bonus[i],bb)||bonus_evidence(bonus[i],bb,w,h)!=(1u<<i))return 225;
+            mask|=1u<<i;
+            auto wrong=bonus[i];wrong[0].diffuse=0xffffffff;
+            if(bonus_evidence(wrong,bb,w,h))return 226;
+            wrong=bonus[i];wrong[0].rhw+=200.f;
+            if(bonus_evidence(wrong,bb,w,h))return 227;
+            if(bonus_frame_ready(15u^(1u<<i)))return 228;
+        }
+        if(!bonus_frame_ready(mask)||bonus_frame_ready(0))return 229;
+        if(!bounds(bonus[3],bb))return 230;
+        auto wrong=bonus[3];wrong[0].u+=1.f/512;
+        if(bonus_evidence(wrong,bb,w,h))return 231;
+        auto ordinary=make_build99_quad(-.15f*w,-.4f*h,1.15f*w,.2f*h,
+            .0003325f,332500.f,.5f,.5f,.5f,.5f);
+        for(auto& v:ordinary)v.diffuse=0xff000000u;
+        if(!bounds(ordinary,bb)||bonus_evidence(ordinary,bb,w,h))return 232;
+    }
     return 0;
 }
