@@ -204,6 +204,35 @@ inline bool combat_layout_size(int w,int h) noexcept {
 inline bool identity_layout(int w,int h) noexcept {
     return combat_layout_size(w,h)&&3*w==4*h;
 }
+// Level-end BONUS screen: exact successful F7 capture, 1920x1080.
+// Require both distinct black mattes, the overscanned backdrop and
+// the leading B glyph, all in one successfully presented frame.
+// Do not identify it from generic black rectangles or a score glyph.
+inline unsigned bonus_evidence(const Quad& q,const Bounds& b,int w,int h) noexcept {
+    if(!combat_layout_size(w,h))return 0;
+    const auto close=[](float a,float t){return std::fabs(a-t)<=3.f;};
+    const auto color=[&](std::uint32_t c){
+        for(const auto& v:q)if(v.diffuse!=c)return false;
+        return true;
+    };
+    if(color(0xff000000u)&&combat_depth(q,.000415833f,415833.f)&&
+       close(b.l,-.15f*w)&&close(b.r,1.15f*w)) {
+        for(const auto& v:q)if(v.u!=.5f||v.v!=.5f)return 0;
+        if(close(b.t,-.4f*h)&&close(b.b,.2f*h))return 1;
+        if(close(b.t,.8f*h)&&close(b.b,1.4f*h))return 2;
+    }
+    if(color(0xff000000u)&&combat_depth(q,.000915833f,915833.f)&&
+       close(b.l,0)&&close(b.t,0)&&close(b.r,1.2f*w)&&close(b.b,1.2f*h)&&
+       q[0].u==.015625f&&q[0].v==.015625f&&q[3].u==.984375f&&q[3].v==.984375f)return 4;
+    if(color(0xffafafafu)&&combat_depth(q,.000248333f,248333.f)&&
+       close(b.l,.08f*w)&&close(b.t,126.856f*h/1080.f)&&
+       close(b.r,215.944f*w/1920.f)&&close(b.b,205.606f*h/1080.f)&&
+       q[0].u==114.f/512&&q[0].v==38.f/512&&
+       q[3].u==132.f/512&&q[3].v==69.f/512)return 8;
+    return 0;
+}
+inline bool bonus_frame_ready(unsigned evidence) noexcept {return (evidence&15u)==15u;}
+
 inline bool combat_uniform_gray(const Quad& q) noexcept {
     const auto c=q[0].diffuse;
     // 0x4c/4d: original dim branch; 0x66: revised dim branch;
