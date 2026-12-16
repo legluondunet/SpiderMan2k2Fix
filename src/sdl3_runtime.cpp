@@ -302,7 +302,7 @@ bool arrow_probe_enabled() noexcept {
 bool arrow_probe_context(const Session& s) noexcept {
     return arrow_probe_enabled()&&s.focused&&s.window&&GetForegroundWindow()==s.window&&
         (s.menu_context==MenuContext::frontend||s.menu_context==MenuContext::pause||
-         s.menu_context==MenuContext::exit_dialog);
+         s.menu_context==MenuContext::exit_dialog||s.menu_context==MenuContext::bonus);
 }
 bool arrow_probe_verified() noexcept {
     for(unsigned i=0;i<arrow_logical.size();++i)
@@ -363,7 +363,7 @@ float __fastcall cinematic_key_delta(void* device,void*,int object,int key) {
        static_cast<const unsigned char*>(device)[0x40]!=3)return native;
     if(native==1.f&&object>=0&&s.focused&&s.window&&GetForegroundWindow()==s.window&&
        (s.menu_context==MenuContext::frontend||s.menu_context==MenuContext::pause||
-        s.menu_context==MenuContext::exit_dialog||s.menu_context==MenuContext::gameplay))
+        s.menu_context==MenuContext::exit_dialog||s.menu_context==MenuContext::bonus||s.menu_context==MenuContext::gameplay))
         s.prompt_source.keyboard();
     if(arrow_probe_enabled()&&arrow_probe_verified())observe_native_arrow(s,key,object,native,caller);
     if(key!=0x2e||object<0||!s.cinematic_bands||!gameplay_eligible(s)||movie_active())return native;
@@ -487,7 +487,7 @@ void __fastcall menu_update(void* self,void*) {
     const bool start_allowed=s.menu_context==MenuContext::pause||
         (s.menu_context==MenuContext::gameplay&&!s.native_arbitration);
     const bool menu_allowed=s.menu_context==MenuContext::frontend||s.menu_context==MenuContext::pause||
-        s.menu_context==MenuContext::exit_dialog;
+        s.menu_context==MenuContext::exit_dialog||s.menu_context==MenuContext::bonus;
     const int start_id=s.start.update(normalized,s.previous.owner,start_allowed);
     int id=-1;
     if(start_id>=0){
@@ -503,7 +503,7 @@ void __fastcall menu_update(void* self,void*) {
     if(id<0)return;
     const auto arbitration=s.native_arbitration;
     const auto scope=s.menu_context==MenuContext::pause?"pause":
-        s.menu_context==MenuContext::exit_dialog?"exit":"frontend";
+        s.menu_context==MenuContext::exit_dialog?"exit":s.menu_context==MenuContext::bonus?"bonus":"frontend";
     menu_dispatching=true;
     reinterpret_cast<NativeDispatch>(dispatch_original)(self,id);
     menu_dispatching=false;
@@ -520,6 +520,7 @@ const char* context_name(MenuContext c) noexcept {
         case MenuContext::pause:return "pause";
         case MenuContext::gameplay:return "gameplay";
         case MenuContext::exit_dialog:return "exit";
+        case MenuContext::bonus:return "bonus";
         case MenuContext::loading:return "loading";
         case MenuContext::movie:return "movie";
         default:return "none";
@@ -532,7 +533,7 @@ void report_menu_gate(Session& s,ULONGLONG now,Reporter report) {
     std::ostringstream line;
     line<<"sdl3_menu_gate tick_ms="<<now<<" calls="<<menu_calls.load(std::memory_order_relaxed)
         <<" foreign_calls="<<menu_foreign_calls.load(std::memory_order_relaxed)
-        <<" context="<<(s.menu_context==MenuContext::frontend||s.menu_context==MenuContext::pause||s.menu_context==MenuContext::exit_dialog)<<" context_kind="<<context_name(s.menu_context)<<" gate="<<s.gate<<" native_enable="<<s.native_enable
+        <<" context="<<(s.menu_context==MenuContext::frontend||s.menu_context==MenuContext::pause||s.menu_context==MenuContext::exit_dialog||s.menu_context==MenuContext::bonus)<<" context_kind="<<context_name(s.menu_context)<<" gate="<<s.gate<<" native_enable="<<s.native_enable
         <<" native_disable="<<s.native_disable<<" native_arbitration="<<s.native_arbitration
         <<" native_abort="<<s.native_abort<<" native_block="<<s.native_block
         <<" owner="<<s.previous.owner<<" armed="<<s.previous.ready
@@ -727,9 +728,12 @@ void observe(bool focused,MenuContext context,Reporter report,bool cinematic_ban
         }
         if(s.menu_context!=context&&menu_trial()) {
             s.menu.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();s.movie_confirm.reset();s.cinematic_confirm.reset();
-            if(context==MenuContext::none||context==MenuContext::frontend||context==MenuContext::exit_dialog)s.start.reset();
+            if(context==MenuContext::none||context==MenuContext::frontend||context==MenuContext::exit_dialog||context==MenuContext::bonus)s.start.reset();
+            // A late level-end screen needs fresh bounded native gate
+            // diagnostics even after the startup trace has reached its cap.
+            if(context==MenuContext::bonus){s.gate_reports=0;s.next_gate_report=0;s.menu_reports=0;}
             report(std::string("sdl3_menu_context=")+
-                ((context==MenuContext::frontend||context==MenuContext::pause||context==MenuContext::exit_dialog)?"active":"inactive")+
+                ((context==MenuContext::frontend||context==MenuContext::pause||context==MenuContext::exit_dialog||context==MenuContext::bonus)?"active":"inactive")+
                 " kind="+context_name(context)+"\n");
         }
         s.menu_context=context;
