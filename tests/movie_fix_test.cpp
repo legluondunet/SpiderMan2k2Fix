@@ -123,6 +123,43 @@ int main() {
     fov_test::apply(fov);
     if(fov!=expected_fov)return 31;
     try{fov_test::apply(fov);return 32;}catch(const std::runtime_error&){}
+    // Both culling stages use the active projection. Validate the
+    // complete image transaction and the two relative return targets.
+    for(const auto& site:fov_test::visibility_sites) {
+        std::copy(site.original.begin(),site.original.end(),fov.begin()+site.at);
+        std::fill_n(fov.begin()+site.cave,site.thunk.size(),0xcc);
+    }
+    const auto unpatched_visibility=fov;
+    auto visibility_expected=fov;
+    for(const auto& site:fov_test::visibility_sites) {
+        for(const auto offset:{site.at,site.cave}) {
+            auto broken=fov;broken[offset]^=1;const auto before=broken;
+            try{fov_test::apply_visibility(broken);return 220;}catch(const std::runtime_error&){}
+            if(broken!=before)return 221;
+        }
+        std::copy(site.branch.begin(),site.branch.end(),visibility_expected.begin()+site.at);
+        std::copy(site.thunk.begin(),site.thunk.end(),visibility_expected.begin()+site.cave);
+    }
+    auto classic_visibility=fov;
+    std::copy(fov_test::original.begin(),fov_test::original.end(),classic_visibility.begin()+fov_test::at);
+    const auto classic_saved=classic_visibility;
+    try{fov_test::apply_visibility(classic_visibility);return 222;}catch(const std::runtime_error&){}
+    if(classic_visibility!=classic_saved)return 223;
+    fov_test::apply_visibility(fov);
+    if(fov!=visibility_expected)return 224;
+    for(const auto& site:fov_test::visibility_sites) {
+        const auto displacement=[&](std::size_t offset) {
+            std::uint32_t raw=0;
+            for(unsigned i=0;i<4;++i)raw|=std::uint32_t(fov[offset+i])<<(i*8);
+            return static_cast<std::int32_t>(raw);
+        };
+        if(std::int64_t(site.at)+5+displacement(site.at+1)!=std::int64_t(site.cave)||
+           std::int64_t(site.cave)+24+displacement(site.cave+20)!=std::int64_t(site.at)+14)return 225;
+    }
+    try{fov_test::apply_visibility(fov);return 226;}catch(const std::runtime_error&){}
+    if(fov!=visibility_expected)return 227;
+    // Keep later independent patch fixtures at their previous baseline.
+    fov=unpatched_visibility;
     std::copy(script_observer_patch::original.begin(),script_observer_patch::original.end(),fov.begin()+script_observer_patch::call_at);
     std::fill_n(fov.begin()+script_observer_patch::cave,script_observer_patch::thunk.size(),0xcc);
     auto bad_script=fov;bad_script[script_observer_patch::call_at]^=1;
