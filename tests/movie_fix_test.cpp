@@ -75,6 +75,26 @@ int main() {
     if(!std::equal(pe.begin()+old_import,pe.begin()+old_import+240,pe.begin()+extra))return 15;
     if(!std::equal(stub.begin(),stub.end(),pe.begin()+movie_fix::offset))return 16;
     try{movie_scale_patch::apply(pe);return 17;}catch(const std::runtime_error&){}
+    // Compact movie decode is only legal with the scaled draw import.
+    // Verify exact binary changes and both branch targets.
+    auto compact=pe;
+    std::copy(compact_original.begin(),compact_original.end(),compact.begin()+compact_at);
+    std::fill_n(compact.begin()+compact_cave,compact_thunk.size(),0xcc);
+    for(const auto offset:{compact_at,compact_cave,movie_fix::offset,std::size_t(0x1a8)}) {
+        auto wrong=compact;wrong[offset]^=1;const auto saved=wrong;
+        try{compact_source(wrong);return 234;}catch(const std::runtime_error&){}
+        if(wrong!=saved)return 235;
+    }
+    auto compact_expected=compact;
+    std::copy(compact_branch.begin(),compact_branch.end(),compact_expected.begin()+compact_at);
+    std::copy(compact_thunk.begin(),compact_thunk.end(),compact_expected.begin()+compact_cave);
+    compact_source(compact);
+    if(compact!=compact_expected)return 236;
+    if(std::int64_t(compact_at)+5+static_cast<std::int32_t>(get32(compact,compact_at+1))!=std::int64_t(compact_cave)||
+       std::int64_t(compact_cave)+std::int64_t(compact_thunk.size())+static_cast<std::int32_t>(get32(compact,compact_cave+24))!=std::int64_t(compact_at)+std::int64_t(compact_original.size()))return 237;
+    if(get32(compact,compact_cave+3)!=640||get32(compact,compact_cave+10)!=480)return 238;
+    try{compact_source(compact);return 239;}catch(const std::runtime_error&){}
+    if(compact!=compact_expected)return 240;
     std::copy(ui_quad_patch::original.begin(),ui_quad_patch::original.end(),pe.begin()+ui_quad_patch::call_at);
     std::fill_n(pe.begin()+ui_quad_patch::cave,ui_quad_patch::thunk.size(),0xcc);
     std::copy(ui_quad_patch::widget_original.begin(),ui_quad_patch::widget_original.end(),pe.begin()+ui_quad_patch::widget_call);
