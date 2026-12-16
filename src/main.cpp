@@ -2273,7 +2273,8 @@ public:
             }
             if(options.fov_trial) {
                 fov_test::apply(image);
-                std::cout<<"fov_trial_applied=1\nfov_trial_scope=projection_only\nfov_culling_corrected=0\n";
+                fov_test::apply_visibility(image);
+                std::cout<<"fov_trial_applied=1\nfov_trial_scope=projection_and_visibility\nfov_culling_corrected=1\nfov_culling_source=active_projection_matrix stages=sphere_and_box\n";
             }
             if(audio_)std::cout<<"audio_focus_hd_combined=1\n";
             std::cout<<"movie_scale_import_requested=1\n";
