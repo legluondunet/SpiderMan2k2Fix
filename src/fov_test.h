@@ -64,7 +64,7 @@ inline constexpr bool eligible(int w,int h,graphics::Aspect aspect) {
     // Limit this first trial to ordinary widescreen and the current HD
     // resolution range; visibility correction shares this eligibility.
     return aspect==graphics::Aspect::automatic && w>=640&&h>=480&&
-           w<=2048&&h<=2048&&3*w>4*h&&9*w<=16*h;
+           w<=2048&&h<=2048&&3*w>4*h&&graphics::at_most_rounded_16_9(unsigned(w),unsigned(h));
 }
 inline void apply(std::vector<unsigned char>& b) {
     if(b.size()!=movie_fix::image_size||
