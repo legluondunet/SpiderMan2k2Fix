@@ -2258,6 +2258,12 @@ public:
         if(hd) {
             hd_test::apply(image,*hd);
             movie_scale_patch::apply(image,audio_);
+            // Preserve explicit reference launches while validating the
+            // resolution-independent native video source in standard play.
+            if(options.integrated&&(hd->width>640||hd->height>480)) {
+                movie_scale_patch::compact_source(image);
+                std::cout<<"movie_decode_canvas=640x480 source_texture_expected=1024x512\n";
+            }
             if(options.ui_test) {
                 ui_quad_patch::apply(image);
                 script_observer_patch::apply(image);
