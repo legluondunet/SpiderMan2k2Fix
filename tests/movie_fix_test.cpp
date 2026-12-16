@@ -107,6 +107,9 @@ int main() {
     using graphics::Aspect;
     static_assert(fov_test::eligible(1920,1200,Aspect::automatic));
     static_assert(fov_test::eligible(1920,1080,Aspect::automatic));
+    static_assert(fov_test::eligible(1366,768,Aspect::automatic));
+    static_assert(!fov_test::eligible(1367,768,Aspect::automatic));
+    static_assert(!fov_test::eligible(1366,768,Aspect::classic));
     static_assert(!fov_test::eligible(1600,1200,Aspect::automatic));
     static_assert(!fov_test::eligible(1920,1200,Aspect::classic));
     static_assert(!fov_test::eligible(2048,768,Aspect::automatic));
