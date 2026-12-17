@@ -1175,8 +1175,7 @@ extern "C" void __cdecl SpiderMan2k2FixWidgetTransform(const void* widget,const 
         if(compass_owned) {
             compass_layout::Matrix matrix{};
             std::memcpy(matrix.data(),output,sizeof(matrix));
-            const auto canvas=graphics::fit_4_3(widget_width,widget_height);
-            compass_narrowed=compass_layout::narrow_horizontal(matrix,widget_width,canvas.w);
+            compass_narrowed=compass_layout::narrow_horizontal(matrix,widget_width,widget_height);
             if(compass_narrowed)std::memcpy(output,matrix.data(),sizeof(matrix));
         }
         static bool reported=false;

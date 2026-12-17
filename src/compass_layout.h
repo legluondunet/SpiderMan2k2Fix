@@ -1,4 +1,5 @@
 #pragma once
+#include "graphics_settings.h"
 #include <array>
 #include <cmath>
 
@@ -8,10 +9,14 @@ using Matrix=std::array<float,16>;
 // keep translation, vertical/depth basis and homogeneous column intact.
 // The caller must establish compass ownership and the actual UI viewport.
 // This is a geometric trial, not a general projection correction.
-inline bool narrow_horizontal(Matrix& matrix,int viewport_width,int canvas_width) noexcept {
-    if(viewport_width<=0||canvas_width<=0||canvas_width>=viewport_width)return false;
-    const float factor=float(canvas_width)/float(viewport_width);
-    if(factor<.749f||factor>=1.f)return false;
+inline bool narrow_horizontal(Matrix& matrix,int viewport_width,int viewport_height) noexcept {
+    // Use the same supported display envelope and exact 4:3 canvas as
+    // the UI mapper, rather than a fixed minimum 16:9 scale factor.
+    if(viewport_width<640||viewport_height<480||
+       !graphics::standard_canvas(unsigned(viewport_width),unsigned(viewport_height)))return false;
+    const auto canvas=graphics::fit_4_3(viewport_width,viewport_height);
+    if(canvas.w>=viewport_width)return false;
+    const float factor=float(canvas.w)/float(viewport_width);
     for(float f:matrix)if(!std::isfinite(f))return false;
     if(std::fabs(matrix[3])>1e-5f||std::fabs(matrix[7])>1e-5f||
        std::fabs(matrix[11])>1e-5f||std::fabs(matrix[15]-1.f)>1e-5f)return false;
