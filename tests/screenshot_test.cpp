@@ -38,5 +38,11 @@ int main() {
     if(!all_black(black.data(),2,1)||all_black(pixels.data(),2,2))return 11;
     black[6]=1;
     if(all_black(black.data(),2,1))return 12;
+    const std::array<unsigned char,24> pitched{0,0,255,1,0,255,0,2,9,9,9,9,
+        255,0,0,3,255,255,255,4,8,8,8,8};
+    const auto packed=pack_bgrx(pitched.data(),12,2,2);
+    if(packed!=Bytes(pixels.begin(),pixels.end()))return 13;
+    if(encode_png(packed.data(),2,2)!=png)return 14;
+    try{pack_bgrx(pitched.data(),7,2,2);return 15;}catch(const std::invalid_argument&){}
     return 0;
 }

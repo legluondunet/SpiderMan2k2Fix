@@ -20,7 +20,7 @@ struct Options {
     bool integrated=false;
     bool font_reference=false,global_font_trial=false,standard=false;
     constexpr bool global_font_gameplay() const noexcept {
-        return global_font_trial&&fov_trial;
+        return global_font_trial&&(fov_trial||integrated);
     }
 };
 inline constexpr Options make(Profile profile,Variant variant=Variant::normal) noexcept {
@@ -58,13 +58,14 @@ inline constexpr Options make(Profile profile,Variant variant=Variant::normal) n
     }
     return o;
 }
-// Preserve the accepted standard launch exactly: the wide profile is
-// the integrated reference without the audio trace; classic is the
-// original 1024x768 comparison, whose HD target is resolved later.
+// Modernization is independent of aspect. The standard classic path
+// uses the same feature group, but no widescreen projection patch.
+// Explicit classic_reference/native_reference remain unchanged.
 inline constexpr Options resolve_standard(bool widescreen) noexcept {
-    auto o=widescreen?make(Profile::combined_reference):make(Profile::standard);
+    auto o=make(Profile::combined_reference);
     o.trace_audio=false;
     o.force_classic=!widescreen;
+    o.fov_trial=widescreen;
     o.standard=false;
     return o;
 }

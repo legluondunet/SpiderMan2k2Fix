@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <vector>
 #include "movie_fix.h"
+#include "graphics_settings.h"
 namespace hd_test {
 // Exact US 1.3 windowed-only presentation dimensions. Do not edit the
 // fullscreen mode selection or the window's native creation parameters.
@@ -13,12 +14,11 @@ inline constexpr std::array<unsigned char,7> width_old{0xb8,0x80,0x02,0,0,0xeb,0
 inline constexpr std::array<unsigned char,7> height_old{0xb8,0xe0,0x01,0,0,0xeb,0x13};
 struct Size {unsigned width,height;};
 inline bool supported(Size s) {
-    // First experiment deliberately stays within a 2048x2048 padded Bink
-    // surface, and never shrinks the reference 640x480 backbuffer.
-    return s.width>=640 && s.height>=480 && s.width<=2048 && s.height<=2048;
+    // Large destinations require the independent compact movie source.
+    return graphics::render_extent(s.width,s.height);
 }
 inline void apply(std::vector<unsigned char>& image,Size s) {
-    if(!supported(s))throw std::runtime_error("HD test dimensions outside 640x480..2048x2048");
+    if(!supported(s))throw std::runtime_error("HD test dimensions outside 640x480..5120x2160");
     if(image.size()!=movie_fix::image_size ||
        !std::equal(width_old.begin(),width_old.end(),image.begin()+width_at) ||
        !std::equal(height_old.begin(),height_old.end(),image.begin()+height_at))

@@ -10,6 +10,7 @@
 #include "native_gamepad_mapping_patch.h"
 #include "script_observation.h"
 #include "fov_test.h"
+#include "screenshot_patch.h"
 #include "native_font_patch.h"
 int main() {
     using namespace movie_fix;
@@ -38,8 +39,17 @@ int main() {
     std::copy(hd_test::width_old.begin(),hd_test::width_old.end(),hd.begin()+hd_test::width_at);
     std::copy(hd_test::height_old.begin(),hd_test::height_old.end(),hd.begin()+hd_test::height_at);
     auto baseline=hd;
-    try{hd_test::apply(hd,{3840,2160});return 8;}catch(const std::runtime_error&){}
+    try{hd_test::apply(hd,{5121,2160});return 8;}catch(const std::runtime_error&){}
     if(hd!=baseline)return 9;
+    for(const auto dims:{hd_test::Size{2560,1440},hd_test::Size{3840,2160},hd_test::Size{3440,1440},hd_test::Size{5120,2160}}) {
+        auto large=hd,expected=hd;
+        hd_test::apply(large,dims);
+        for(unsigned i=0;i<4;++i) {
+            expected[hd_test::width_at+1+i]=static_cast<unsigned char>(dims.width>>(8*i));
+            expected[hd_test::height_at+1+i]=static_cast<unsigned char>(dims.height>>(8*i));
+        }
+        if(large!=expected)return 241;
+    }
     hd_test::apply(hd,{1920,1080});
     const std::array<unsigned char,4> w{0x80,0x07,0,0},h{0x38,0x04,0,0};
     std::copy(w.begin(),w.end(),baseline.begin()+hd_test::width_at+1);
@@ -75,11 +85,39 @@ int main() {
     if(!std::equal(pe.begin()+old_import,pe.begin()+old_import+240,pe.begin()+extra))return 15;
     if(!std::equal(stub.begin(),stub.end(),pe.begin()+movie_fix::offset))return 16;
     try{movie_scale_patch::apply(pe);return 17;}catch(const std::runtime_error&){}
+    // Compact movie decode is only legal with the scaled draw import.
+    // Verify exact binary changes and both branch targets.
+    auto compact=pe;
+    std::copy(compact_original.begin(),compact_original.end(),compact.begin()+compact_at);
+    std::fill_n(compact.begin()+compact_cave,compact_thunk.size(),0xcc);
+    for(const auto offset:{compact_at,compact_cave,movie_fix::offset,std::size_t(0x1a8)}) {
+        auto wrong=compact;wrong[offset]^=1;const auto saved=wrong;
+        try{compact_source(wrong);return 234;}catch(const std::runtime_error&){}
+        if(wrong!=saved)return 235;
+    }
+    auto compact_expected=compact;
+    std::copy(compact_branch.begin(),compact_branch.end(),compact_expected.begin()+compact_at);
+    std::copy(compact_thunk.begin(),compact_thunk.end(),compact_expected.begin()+compact_cave);
+    compact_source(compact);
+    if(compact!=compact_expected)return 236;
+    if(std::int64_t(compact_at)+5+static_cast<std::int32_t>(get32(compact,compact_at+1))!=std::int64_t(compact_cave)||
+       std::int64_t(compact_cave)+std::int64_t(compact_thunk.size())+static_cast<std::int32_t>(get32(compact,compact_cave+24))!=std::int64_t(compact_at)+std::int64_t(compact_original.size()))return 237;
+    if(get32(compact,compact_cave+3)!=640||get32(compact,compact_cave+10)!=480)return 238;
+    try{compact_source(compact);return 239;}catch(const std::runtime_error&){}
+    if(compact!=compact_expected)return 240;
     std::copy(ui_quad_patch::original.begin(),ui_quad_patch::original.end(),pe.begin()+ui_quad_patch::call_at);
     std::fill_n(pe.begin()+ui_quad_patch::cave,ui_quad_patch::thunk.size(),0xcc);
     std::copy(ui_quad_patch::widget_original.begin(),ui_quad_patch::widget_original.end(),pe.begin()+ui_quad_patch::widget_call);
     std::fill_n(pe.begin()+ui_quad_patch::widget_cave,ui_quad_patch::widget_thunk.size(),0xcc);
     std::copy(ui_quad_patch::other_original.begin(),ui_quad_patch::other_original.end(),pe.begin()+ui_quad_patch::other_call);
+    std::copy(ui_quad_patch::buffered_original.begin(),ui_quad_patch::buffered_original.end(),
+              pe.begin()+ui_quad_patch::buffered_call);
+    std::fill_n(pe.begin()+ui_quad_patch::buffered_cave,ui_quad_patch::buffered_thunk.size(),0xcc);
+    for(const auto at:{ui_quad_patch::buffered_call,ui_quad_patch::buffered_cave}) {
+        auto wrong=pe;wrong[at]^=1;const auto before=wrong;
+        try{ui_quad_patch::apply(wrong);return 111;}catch(const std::runtime_error&){}
+        if(wrong!=before)return 112;
+    }
     auto invalid=pe;invalid[ui_quad_patch::call_at]^=1;
     auto saved=invalid;
     try{ui_quad_patch::apply(invalid);return 23;}catch(const std::runtime_error&){}
@@ -97,6 +135,10 @@ int main() {
     try{ui_quad_patch::apply(bad_other);return 26;}catch(const std::runtime_error&){}
     if(bad_other!=bad_saved)return 27;
     ui_quad_patch::apply(pe);
+    if(!std::equal(ui_quad_patch::buffered_branch.begin(),ui_quad_patch::buffered_branch.end(),
+                   pe.begin()+ui_quad_patch::buffered_call)||
+       !std::equal(ui_quad_patch::buffered_thunk.begin(),ui_quad_patch::buffered_thunk.end(),
+                   pe.begin()+ui_quad_patch::buffered_cave))return 113;
     if(!std::equal(ui_quad_patch::other_branch.begin(),ui_quad_patch::other_branch.end(),
                    pe.begin()+ui_quad_patch::other_call))return 28;
     if(get32(pe,extra+0x120)!=extra_rva+0x140||get32(pe,extra+0x124)!=extra_rva+0x180||
@@ -107,6 +149,17 @@ int main() {
     using graphics::Aspect;
     static_assert(fov_test::eligible(1920,1200,Aspect::automatic));
     static_assert(fov_test::eligible(1920,1080,Aspect::automatic));
+    static_assert(fov_test::eligible(1366,768,Aspect::automatic));
+    static_assert(fov_test::eligible(2560,1440,Aspect::automatic));
+    static_assert(fov_test::eligible(3840,2160,Aspect::automatic));
+    static_assert(fov_test::eligible(3440,1440,Aspect::automatic));
+    static_assert(fov_test::eligible(2560,1080,Aspect::automatic));
+    static_assert(fov_test::eligible(3840,1600,Aspect::automatic));
+    static_assert(fov_test::eligible(5120,2160,Aspect::automatic));
+    static_assert(!fov_test::eligible(5120,1440,Aspect::automatic));
+    static_assert(!fov_test::eligible(3841,1600,Aspect::automatic));
+    static_assert(fov_test::eligible(1367,768,Aspect::automatic));
+    static_assert(!fov_test::eligible(1366,768,Aspect::classic));
     static_assert(!fov_test::eligible(1600,1200,Aspect::automatic));
     static_assert(!fov_test::eligible(1920,1200,Aspect::classic));
     static_assert(!fov_test::eligible(2048,768,Aspect::automatic));
@@ -123,6 +176,95 @@ int main() {
     fov_test::apply(fov);
     if(fov!=expected_fov)return 31;
     try{fov_test::apply(fov);return 32;}catch(const std::runtime_error&){}
+    // Both culling stages use the active projection. Validate the
+    // complete image transaction and the two relative return targets.
+    for(const auto& site:fov_test::visibility_sites) {
+        std::copy(site.original.begin(),site.original.end(),fov.begin()+site.at);
+        std::fill_n(fov.begin()+site.cave,site.thunk.size(),0xcc);
+    }
+    const auto unpatched_visibility=fov;
+    auto visibility_expected=fov;
+    for(const auto& site:fov_test::visibility_sites) {
+        for(const auto offset:{site.at,site.cave}) {
+            auto broken=fov;broken[offset]^=1;const auto before=broken;
+            try{fov_test::apply_visibility(broken);return 220;}catch(const std::runtime_error&){}
+            if(broken!=before)return 221;
+        }
+        std::copy(site.branch.begin(),site.branch.end(),visibility_expected.begin()+site.at);
+        std::copy(site.thunk.begin(),site.thunk.end(),visibility_expected.begin()+site.cave);
+    }
+    auto classic_visibility=fov;
+    std::copy(fov_test::original.begin(),fov_test::original.end(),classic_visibility.begin()+fov_test::at);
+    const auto classic_saved=classic_visibility;
+    try{fov_test::apply_visibility(classic_visibility);return 222;}catch(const std::runtime_error&){}
+    if(classic_visibility!=classic_saved)return 223;
+    fov_test::apply_visibility(fov);
+    if(fov!=visibility_expected)return 224;
+    for(const auto& site:fov_test::visibility_sites) {
+        const auto displacement=[&](std::size_t offset) {
+            std::uint32_t raw=0;
+            for(unsigned i=0;i<4;++i)raw|=std::uint32_t(fov[offset+i])<<(i*8);
+            return static_cast<std::int32_t>(raw);
+        };
+        if(std::int64_t(site.at)+5+displacement(site.at+1)!=std::int64_t(site.cave)||
+           std::int64_t(site.cave)+24+displacement(site.cave+20)!=std::int64_t(site.at)+14)return 225;
+    }
+    try{fov_test::apply_visibility(fov);return 226;}catch(const std::runtime_error&){}
+    if(fov!=visibility_expected)return 227;
+    // Native portal traversal and entity rejection must be preserved.
+    constexpr std::size_t portal_site=0x227881;
+    constexpr std::array<unsigned char,27> portal_original{
+        0x80,0x38,0x00,0x74,0x16,0x8d,0x4c,0x24,0x5c,0x51,0x53,0x8d,
+        0x9f,0xe4,0x00,0x00,0x00,0x8b,0xcf,0x53,0xe8,0x0a,0xf3,0xdd,0xff,0xeb,0x14
+    };
+    auto entity_before=fov;
+    std::copy(portal_original.begin(),portal_original.end(),entity_before.begin()+portal_site);
+    std::copy(fov_test::entity_plane_original.begin(),fov_test::entity_plane_original.end(),
+              entity_before.begin()+fov_test::entity_plane_site);
+    // Corrected lateral plane builder retains the entity rejection branch.
+    auto angle_image=entity_before;
+    std::copy(fov_test::entity_angle_original.begin(),fov_test::entity_angle_original.end(),
+              angle_image.begin()+fov_test::entity_angle_site);
+    std::fill_n(angle_image.begin()+fov_test::entity_angle_cave,
+                fov_test::entity_angle_template.size(),0xcc);
+    const auto angle_before=angle_image;
+    for(const auto offset:{fov_test::at,fov_test::constant_at,fov_test::entity_plane_site,
+                           fov_test::entity_angle_site,fov_test::entity_angle_cave}) {
+        auto wrong=angle_before;wrong[offset]^=1;const auto saved=wrong;
+        try{fov_test::apply_entity_angle(wrong,3840,2160);return 254;}catch(const std::runtime_error&){}
+        if(wrong!=saved)return 255;
+    }
+    for(const auto dims:{hd_test::Size{1920,1080},hd_test::Size{3840,2160},
+                          hd_test::Size{3440,1440},hd_test::Size{5120,2160}}) {
+        auto corrected=angle_before;
+        const auto thunk=fov_test::entity_angle_thunk(dims.width,dims.height);
+        auto expected=angle_before;
+        std::copy(thunk.begin(),thunk.end(),expected.begin()+fov_test::entity_angle_cave);
+        std::copy(fov_test::entity_angle_branch.begin(),fov_test::entity_angle_branch.end(),
+                  expected.begin()+fov_test::entity_angle_site);
+        fov_test::apply_entity_angle(corrected,dims.width,dims.height);
+        if(corrected!=expected)return 256;
+        std::uint32_t bits=0;
+        for(unsigned i=0;i<4;++i)
+            bits|=std::uint32_t(thunk[fov_test::entity_angle_ratio_at+i])<<(i*8);
+        float ratio=0;std::memcpy(&ratio,&bits,sizeof(ratio));
+        if(ratio!=float(dims.width)/float(dims.height))return 257;
+        const auto rel=[&](std::size_t at) {
+            std::uint32_t v=0;
+            for(unsigned i=0;i<4;++i)v|=std::uint32_t(corrected[at+i])<<(8*i);
+            return static_cast<std::int32_t>(v);
+        };
+        if(std::int64_t(fov_test::entity_angle_site)+5+rel(fov_test::entity_angle_site+1)!=
+           std::int64_t(fov_test::entity_angle_cave)||
+           std::int64_t(fov_test::entity_angle_cave)+71+rel(fov_test::entity_angle_cave+67)!=
+           std::int64_t(fov_test::entity_angle_site)+12)return 258;
+        try{fov_test::apply_entity_angle(corrected,dims.width,dims.height);return 259;}catch(const std::runtime_error&){}
+        if(corrected!=expected)return 260;
+    }
+    try{fov_test::apply_entity_angle(angle_image,2880,2160);return 261;}catch(const std::runtime_error&){}
+    if(angle_image!=angle_before)return 262;
+    // Keep later independent patch fixtures at their previous baseline.
+    fov=unpatched_visibility;
     std::copy(script_observer_patch::original.begin(),script_observer_patch::original.end(),fov.begin()+script_observer_patch::call_at);
     std::fill_n(fov.begin()+script_observer_patch::cave,script_observer_patch::thunk.size(),0xcc);
     auto bad_script=fov;bad_script[script_observer_patch::call_at]^=1;
@@ -218,6 +360,25 @@ int main() {
     };
     if(target(mi::poll_at)!=mi::cave||target(mi::absolute_at)!=0x4222ff||
        target(mi::cave+0x2b)!=0x422555||target(mi::cave+0x36)!=0x4224db)return 84;
+    // The longer opt-in poll trial must fail closed on non-padding.
+    auto joy=mouse;
+    if(mi::isolate_joystick_poll(joy)||joy!=mouse)return 239;
+    std::fill(joy.begin()+mi::cave+mi::thunk.size(),joy.begin()+mi::cave+mi::joystick_thunk.size(),0xcc);
+    const auto joy_before=joy;
+    auto joy_expected=joy;
+    std::copy(mi::joystick_thunk.begin(),mi::joystick_thunk.end(),joy_expected.begin()+mi::cave);
+    if(!mi::isolate_joystick_poll(joy)||joy!=joy_expected)return 240;
+    if(mi::isolate_joystick_poll(joy)||joy!=joy_expected)return 241;
+    auto joy_target=[&](std::size_t at) {
+        return static_cast<std::uint32_t>(at+5)+movie_scale_patch::get32(joy,at+1);
+    };
+    if(joy_target(mi::cave+0x37)!=0x422555||joy_target(mi::cave+0x42)!=0x4224db||
+       joy_target(mi::cave+0x4d)!=mi::cave+0x62||joy_target(mi::cave+0x58)!=mi::cave+0x62||
+       joy_target(mi::cave+0x5d)!=0x422555)return 242;
+    for(auto at:{mi::poll_at,mi::cave,mi::cave+mi::thunk.size()}) {
+        auto wrong=joy_before;wrong[at]^=1;const auto saved=wrong;
+        if(mi::isolate_joystick_poll(wrong)||wrong!=saved)return 243;
+    }
     // Native mapping isolation: preserve mouse/keyboard selector paths
     // and fail before writing on any signature mismatch.
     namespace gm=native_gamepad_mapping_patch;
@@ -258,11 +419,11 @@ int main() {
         try{nf::apply(wrong,1080);return 90;}catch(const std::runtime_error&){}
         if(wrong!=saved)return 91;
     }
-    for(unsigned h:{0u,479u,2049u}) {
+    for(unsigned h:{0u,479u,2161u}) {
         try{nf::apply(font,h);return 92;}catch(const std::runtime_error&){}
         if(font!=original_font)return 93;
     }
-    for(unsigned h:{480u,600u,1080u,1200u,1440u,2048u}) {
+    for(unsigned h:{480u,600u,1080u,1200u,1440u,2048u,2160u}) {
         auto trial=font;nf::apply(trial,h);
         auto expected=font;
         put32(expected,nf::init+6,nf::bits(float(h)/768.f));
@@ -284,8 +445,8 @@ int main() {
        nf::bits(nf::scale(1200))!=0x3fc80000u)return 99;
     // The full 4:3 canvas map is applied after native font geometry.
     // Test independent X/Y metrics, with no second glyph scale.
-    for(const auto dims:std::array<std::array<unsigned,2>,5>{{
-        {{1024,768}},{{1920,1080}},{{1920,1200}},{{1280,1024}},{{800,600}}
+    for(const auto dims:std::array<std::array<unsigned,2>,11>{{
+        {{1024,768}},{{1920,1080}},{{1920,1200}},{{1280,1024}},{{800,600}},{{2560,1440}},{{3840,2160}},{{2560,1080}},{{3440,1440}},{{3840,1600}},{{5120,2160}}
     }}) {
         const auto w=dims[0],h=dims[1];
         const auto units=(std::min)(w/4,h/3);
@@ -305,11 +466,26 @@ int main() {
             if(mapped_font!=expected)return 102;
         }
     }
-    for(unsigned w:{639u,2049u}) {
+    for(unsigned w:{639u,5121u}) {
         auto wrong=original_font;
         try{nf::apply(wrong,1080,w);return 103;}catch(const std::runtime_error&){}
         if(wrong!=original_font)return 104;
     }
     if(nf::bits(nf::horizontal_scale(1080,1920))!=0x3ff00000u)return 105;
+    auto shot=std::vector<unsigned char>(movie_fix::image_size,0x55);
+    std::copy(screenshot_patch::original.begin(),screenshot_patch::original.end(),
+              shot.begin()+screenshot_patch::site);
+    const auto shot_before=shot;
+    for(std::size_t i=0;i<screenshot_patch::original.size();++i) {
+        auto wrong=shot_before;wrong[screenshot_patch::site+i]^=1;const auto saved=wrong;
+        try{screenshot_patch::apply(wrong);return 106;}catch(const std::runtime_error&){}
+        if(wrong!=saved)return 107;
+    }
+    auto shot_expected=shot;
+    std::fill_n(shot_expected.begin()+screenshot_patch::site+25,5,0x90);
+    screenshot_patch::apply(shot);
+    if(shot!=shot_expected)return 108;
+    try{screenshot_patch::apply(shot);return 109;}catch(const std::runtime_error&){}
+    if(shot!=shot_expected)return 110;
     return 0;
 }

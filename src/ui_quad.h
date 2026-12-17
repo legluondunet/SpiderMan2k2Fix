@@ -133,7 +133,7 @@ public:
 // Normalize the same centered canvas map used for 2D vertices.
 inline bool map_anchor(float x,float y,int w,int h,float& ox,float& oy) {
     if(!std::isfinite(x)||!std::isfinite(y)||x<0||x>1||y<0||y>1||
-       w<4||h<3||w>2048||h>2048)return false;
+       w<4||h<3||unsigned(w)>graphics::max_render_width||unsigned(h)>graphics::max_render_height)return false;
     const auto c=graphics::fit_4_3(w,h);
     if(c.w==w&&c.h==h)return false;
     ox=(c.x+x*c.w)/w;oy=(c.y+y*c.h)/h;
@@ -159,7 +159,7 @@ inline bool overscan_matte_outline(const Quad& q,const Bounds& b,int w,int h) {
 // Observed automatic capture anchors. These identify draw families,
 // not semantic ownership of a legal screen or dialog font.
 inline unsigned frontend_capture_anchor(const Quad& q,const Bounds& b,int w,int h) {
-    if(w<640||h<480||w>1920||h>1200||3*w<=4*h||9*w>16*h)return 0;
+    if(w<640||h<480||!graphics::standard_canvas(unsigned(w),unsigned(h))||3*w<=4*h)return 0;
     const auto close=[](float a,float b){return std::fabs(a-b)<=3.f;};
     auto depth=[&](float z,float rhw){
         for(const auto& v:q)if(std::fabs(v.z-z)>.0000001f||std::fabs(v.rhw-rhw)>100.f)return false;
@@ -197,8 +197,42 @@ inline bool combat_pause_backdrop(const Quad& q,const Bounds& b,int w,int h) {
            std::fabs(b.r-w)<2.f&&std::fabs(b.b-h)<2.f;
 }
 inline bool combat_layout_size(int w,int h) noexcept {
-    return w>=640&&h>=480&&w<=1920&&h<=1200&&3*w>4*h&&9*w<=16*h;
+    return w>=640&&h>=480&&graphics::standard_canvas(unsigned(w),unsigned(h));
 }
+// Functional rendering and recognition must not depend on whether
+// the aspect map moves vertices. Exact 4:3 uses the unchanged quad.
+inline bool identity_layout(int w,int h) noexcept {
+    return combat_layout_size(w,h)&&3*w==4*h;
+}
+// Level-end BONUS screen: exact successful F7 capture, 1920x1080.
+// Require both distinct black mattes, the overscanned backdrop and
+// the leading B glyph, all in one successfully presented frame.
+// Do not identify it from generic black rectangles or a score glyph.
+inline unsigned bonus_evidence(const Quad& q,const Bounds& b,int w,int h) noexcept {
+    if(!combat_layout_size(w,h))return 0;
+    const auto close=[](float a,float t){return std::fabs(a-t)<=3.f;};
+    const auto color=[&](std::uint32_t c){
+        for(const auto& v:q)if(v.diffuse!=c)return false;
+        return true;
+    };
+    if(color(0xff000000u)&&combat_depth(q,.000415833f,415833.f)&&
+       close(b.l,-.15f*w)&&close(b.r,1.15f*w)) {
+        for(const auto& v:q)if(v.u!=.5f||v.v!=.5f)return 0;
+        if(close(b.t,-.4f*h)&&close(b.b,.2f*h))return 1;
+        if(close(b.t,.8f*h)&&close(b.b,1.4f*h))return 2;
+    }
+    if(color(0xff000000u)&&combat_depth(q,.000915833f,915833.f)&&
+       close(b.l,0)&&close(b.t,0)&&close(b.r,1.2f*w)&&close(b.b,1.2f*h)&&
+       q[0].u==.015625f&&q[0].v==.015625f&&q[3].u==.984375f&&q[3].v==.984375f)return 4;
+    if(color(0xffafafafu)&&combat_depth(q,.000248333f,248333.f)&&
+       close(b.l,.08f*w)&&close(b.t,126.856f*h/1080.f)&&
+       close(b.r,215.944f*w/1920.f)&&close(b.b,205.606f*h/1080.f)&&
+       q[0].u==114.f/512&&q[0].v==38.f/512&&
+       q[3].u==132.f/512&&q[3].v==69.f/512)return 8;
+    return 0;
+}
+inline bool bonus_frame_ready(unsigned evidence) noexcept {return (evidence&15u)==15u;}
+
 inline bool combat_uniform_gray(const Quad& q) noexcept {
     const auto c=q[0].diffuse;
     // 0x4c/4d: original dim branch; 0x66: revised dim branch;
@@ -336,7 +370,7 @@ inline bool native_font_loading_candidate(const Quad& q,const Bounds& b,int w,in
 // larger than the accepted frontend Exit frame. Match only its measured
 // centered geometry and native outline layer, not arbitrary game borders.
 inline bool pause_confirmation_vertical(const Quad& in,Quad& out,const Bounds& b,int w,int h) {
-    if(!combat_layout_size(w,h)||!combat_depth(in,.000246675f,246675.f))return false;
+    if(!combat_layout_size(w,h)||3*w==4*h||!combat_depth(in,.000246675f,246675.f))return false;
     const auto close=[](float a,float target){return std::fabs(a-target)<=2.f;};
     if(!close(b.r-b.l,2.f)||!close(b.t,.5f*h-.1120667f*h)||
        !close(b.b,.5f*h+.1120667f*h))return false;
@@ -352,6 +386,24 @@ inline bool pause_confirmation_vertical(const Quad& in,Quad& out,const Bounds& b
     // The screenshot shows the left edge missing despite its draw call;
     // this is a bounded rasterization trial, not a proven depth fix.
     const float l=left?std::ceil(mapped.l)-2.f:std::floor(mapped.r);
+    for(auto& v:out)v.x=l+(v.x-mapped.l)*2.f/(mapped.r-mapped.l);
+    return true;
+}
+// High-resolution frontend border trial. The 4K F7 capture showed
+// both native two-pixel vertical outlines compressed to 1.5 pixels.
+// Restrict to the observed solid gray frontend outline layers; leave
+// horizontal edges, text, textures, gameplay and validated small modes alone.
+inline bool frontend_vertical_pixel_border(const Quad& in,Quad& out,const Bounds& b,int w,int h) {
+    if(!combat_layout_size(w,h)||3*w<=4*h||h<=1200||
+       std::fabs(b.r-b.l-2.f)>.05f||b.b-b.t<.05f*h)return false;
+    if(!combat_depth(in,.000246675f,246675.f)&&
+       !combat_depth(in,.000329175f,329175.f))return false;
+    for(const auto& v:in)
+        if(v.diffuse!=0xffb2b2b2u||(v.u!=0.f&&v.u!=1.f)||(v.v!=0.f&&v.v!=1.f))return false;
+    Bounds mapped{};
+    if(!bounds(out,mapped)||mapped.r-mapped.l>=2.f)return false;
+    // Keep the center within half a pixel of its mapped position.
+    const float l=std::round((mapped.l+mapped.r)*.5f-1.f);
     for(auto& v:out)v.x=l+(v.x-mapped.l)*2.f/(mapped.r-mapped.l);
     return true;
 }
@@ -406,7 +458,7 @@ inline unsigned cinematic_band(const Quad& q,const Bounds& b,int w,int h) {
     return 0;
 }
 inline bool center_exit_seam(const Quad& in,Quad& out,const Bounds& b,int w,int h) {
-    if(!combat_layout_size(w,h)||!combat_depth(in,.000329175f,329175.f))return false;
+    if(!combat_layout_size(w,h)||3*w==4*h||!combat_depth(in,.000329175f,329175.f))return false;
     if(std::fabs(b.l+.15f*w)>3.f||std::fabs(b.r-1.15f*w)>3.f||
        b.b-b.t>3.f||std::fabs((b.t+b.b)*.5f-.55f*h)>.018f*h)return false;
     for(const auto& v:in)if(v.diffuse!=0xffb2b2b2u)return false;
@@ -417,7 +469,7 @@ inline bool center_exit_seam(const Quad& in,Quad& out,const Bounds& b,int w,int 
 // confirmed by visual A/B testing. Preserve full-frame effects and
 // edge-attached horizontal cinematic bands.
 inline bool map(const Quad& in,Quad& out,int w,int h) {
-    if(w<4||h<3||w>2048||h>2048)return false;
+    if(w<4||h<3||unsigned(w)>graphics::max_render_width||unsigned(h)>graphics::max_render_height)return false;
     const auto canvas=graphics::fit_4_3(w,h);
     if(canvas.w==w&&canvas.h==h)return false;
     Bounds b{};

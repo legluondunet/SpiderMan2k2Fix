@@ -137,7 +137,7 @@ void note(const char* operation,HRESULT hr,const Desc& src,const Desc& dst,int w
 movie_scene::Ownership draw_scaled(void* d,void* src,void* dst,const Desc& s,const Desc& b,int w,int h,int y) {
     // Only the format already observed in Wine is enabled for this first
     // game test. Other formats retain the previously validated bounded copy.
-    if(s.format!=22||b.format!=22||s.pool!=2||b.width>2048||b.height>2048||
+    if(s.format!=22||b.format!=22||s.pool!=2||!graphics::render_extent(b.width,b.height)||
        w<=0||h<=0||w>640||h>480||y<0||unsigned(w)>s.width||
        unsigned(y)>s.height||unsigned(h)>s.height-unsigned(y))
         throw Failure{"unsupported_movie_format_or_dimensions",E_INVALIDARG};

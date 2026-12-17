@@ -1,5 +1,6 @@
 #pragma once
 #include "movie_scale_patch.h"
+#include "graphics_settings.h"
 #include <array>
 #include <cstring>
 
@@ -36,7 +37,7 @@ inline constexpr std::array<Product,3> render_products{{
 inline constexpr std::array<Product,3> metric_products{{
     {0x3aeb8b,x_global},{0x3aec10,y_global},{0x3aec90,x_global}}};
 inline float scale(unsigned height) {
-    if(height<480||height>2048)throw std::runtime_error("Unsupported native font reference height");
+    if(height<480||height>graphics::max_render_height)throw std::runtime_error("Unsupported native font reference height");
     return static_cast<float>(height)/768.f;
 }
 // The centered 4:3 quad map multiplies X by canvas_width/viewport_width
@@ -47,7 +48,7 @@ inline float scale(unsigned height) {
 inline float horizontal_scale(unsigned height,unsigned mapped_viewport_width=0) {
     const auto y=scale(height);
     if(!mapped_viewport_width)return y;
-    if(mapped_viewport_width<640||mapped_viewport_width>2048)
+    if(mapped_viewport_width<640||mapped_viewport_width>graphics::max_render_width)
         throw std::runtime_error("Unsupported native font mapped viewport width");
     return static_cast<float>(mapped_viewport_width)/1024.f;
 }

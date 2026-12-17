@@ -54,6 +54,7 @@
 #include "menu_resources.h"
 #include "script_index.h"
 #include "screenshot.h"
+#include "screenshot_patch.h"
 #include "native_loading_trace.h"
 #include <thread>
 #include <exception>
@@ -2098,7 +2099,8 @@ static void capture_game_png(HWND hwnd,DWORD pid,const fs::path& root) noexcept 
     }catch(const std::exception& e){std::cout<<"screenshot=failed reason="<<e.what()<<"\n"<<std::flush;}
     catch(...){std::cout<<"screenshot=failed reason=unknown\n"<<std::flush;}
 }
-static DWORD observe_game_lifetime(HANDLE process,DWORD pid,bool trace_audio=false,graphics::Aspect aspect=graphics::Aspect::automatic) {
+static DWORD observe_game_lifetime(HANDLE process,DWORD pid,bool trace_audio=false,graphics::Aspect aspect=graphics::Aspect::automatic,
+                                   bool runtime_screenshot=false) {
     std::optional<GameAudioProbe> audio;
     if(trace_audio)audio.emplace(pid);
     graphics::WindowObservations observations;
@@ -2115,7 +2117,7 @@ static DWORD observe_game_lifetime(HANDLE process,DWORD pid,bool trace_audio=fal
     while((wait=WaitForSingleObject(process,20))==WAIT_TIMEOUT) {
         HWND foreground=GetForegroundWindow();
         DWORD foreground_owner=0;GetWindowThreadProcessId(foreground,&foreground_owner);
-        if(screenshot_key.sample(foreground_owner==pid,(GetAsyncKeyState(VK_F9)&0x8000)!=0)) {
+        if(!runtime_screenshot&&screenshot_key.sample(foreground_owner==pid,(GetAsyncKeyState(VK_F9)&0x8000)!=0)) {
             const auto game_window=unique_game_window(pid);
             if(game_window==foreground)capture_game_png(game_window,pid,screenshot_root);
         }
@@ -2258,12 +2260,20 @@ public:
         if(hd) {
             hd_test::apply(image,*hd);
             movie_scale_patch::apply(image,audio_);
+            // Preserve explicit reference launches while validating the
+            // resolution-independent native video source in standard play.
+            if((options.integrated&&(hd->width>640||hd->height>480))||hd->width>2048||hd->height>2048) {
+                movie_scale_patch::compact_source(image);
+                std::cout<<"movie_decode_canvas=640x480 source_texture_expected=1024x512\n";
+            }
             if(options.ui_test) {
                 ui_quad_patch::apply(image);
                 script_observer_patch::apply(image);
                 if(options.global_font_trial&&options.integrated) {
                     pause_typography_patch::apply(image);
                     loading_screen_patch::apply(image);
+                    screenshot_patch::apply(image);
+                    std::cout<<"screenshot_policy=runtime_backbuffer_png native_bmp_call=disabled\n";
                     std::cout<<"loading_read_trial=1 mode=last_presented_frame\n";
                     std::cout<<"pause_typography_trial=0\npause_typography_scope=observer_only\n";
                 }
@@ -2273,7 +2283,19 @@ public:
             }
             if(options.fov_trial) {
                 fov_test::apply(image);
-                std::cout<<"fov_trial_applied=1\nfov_trial_scope=projection_only\nfov_culling_corrected=0\n";
+                // Use the verified lateral visibility corrections whenever
+                // the widened projection is active. Native rejection and
+                // portal traversal remain enabled; no diagnostic bypasses.
+                fov_test::apply_visibility(image);
+                fov_test::apply_entity_angle(image,hd->width,hd->height);
+                std::cout<<"portal_culling_trial=native scope=world_sector_selection mesh_visibility=unchanged\n";
+                std::cout<<"entity_culling_trial=lateral_planes_corrected"
+                    <<" scope=world_entity_render_list distance_fading=unchanged mesh_visibility=unchanged\n";
+                std::cout<<"entity_culling_aspect="<<hd->width<<":"<<hd->height
+                    <<" rejection=preserved vertical_planes=unchanged special_projection=native\n";
+                std::cout<<"fov_trial_applied=1\nfov_trial_scope=projection_and_visibility"
+                    <<"\nfov_culling_corrected=1\nfov_culling_mode=corrected"
+                    <<"\nfov_culling_source=active_projection_matrix stages=sphere_and_box\n";
             }
             if(audio_)std::cout<<"audio_focus_hd_combined=1\n";
             std::cout<<"movie_scale_import_requested=1\n";
@@ -2291,9 +2313,19 @@ public:
             std::cout<<"mouse_input_trial=applied directinput_state=neutral absolute_axis=native_state cursor_visibility=game_client_only_requested\n";
 
             native_gamepad_mapping_patch::apply(image);
+            wchar_t poll_value[16]{};
+            const DWORD poll_length=GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_JOYSTICK_POLL",poll_value,16);
+            require(poll_length<16,"Invalid SPIDERMAN2K2FIX_JOYSTICK_POLL value");
+            const std::wstring poll_mode=poll_length?poll_value:L"isolated";
+            require(poll_mode==L"isolated"||poll_mode==L"native",
+                "SPIDERMAN2K2FIX_JOYSTICK_POLL must be isolated or native");
+            const bool joystick_isolated=poll_mode==L"isolated"&&mouse_input_patch::isolate_joystick_poll(image);
+            std::cout<<"joystick_poll_trial="<<(joystick_isolated?"applied":(poll_mode==L"native"?"disabled":"blocked_padding"))
+                <<" buffer_size=272 native_conversion=preserved\n";
             keyboard_defaults_patch::apply(image);
             std::cout<<"keyboard_defaults=modern scope=derived_executable existing_saved_bindings_preserved=1\n";
-            std::cout<<"native_gamepad_mapping_trial=applied scope=joystick_logical_object_lookup native_poll=unchanged keyboard=unchanged\n";
+            std::cout<<"native_gamepad_mapping_trial=applied scope=joystick_logical_object_lookup native_poll="
+                <<(joystick_isolated?"joystick_bypassed":"unchanged")<<" keyboard=unchanged\n";
         }
         if(options.global_font_trial) {
             require(hd&&options.ui_test,"Global native font trial requires isolated typography");
@@ -2469,9 +2501,9 @@ static int native_launch(launch_profiles::Profile profile,
                          launch_profiles::Variant variant=launch_profiles::Variant::normal) {
     auto options=launch_profiles::make(profile,variant);
     const auto root=executable_dir(), game=root/L"game";
-    bool global_font_gameplay=options.global_font_trial&&options.fov_trial;
+    bool global_font_gameplay=options.global_font_gameplay();
     require(!options.global_font_trial||options.font_reference,"Global font trial requires isolated reference mode");
-    require(!global_font_gameplay||(!options.original_ui&&!options.force_classic&&options.audio_fix),"Global font gameplay trial requires mapped widescreen UI and audio fix");
+    require(!global_font_gameplay||(!options.original_ui&&options.audio_fix&&(!options.force_classic||options.integrated)),"Global font gameplay trial requires mapped widescreen UI and audio fix");
     require(!options.font_reference||(options.hd&&options.ui_test&&(options.original_ui||options.global_font_trial)&&(!options.fov_trial||global_font_gameplay)&&(!options.integrated||global_font_gameplay)),"Font reference requires isolated typography or combined global menu trial");
     require(!options.integrated||global_font_gameplay,"Loading holds require the combined global font profile");
     const bool fresh=!occupied(game);
@@ -2487,7 +2519,7 @@ static int native_launch(launch_profiles::Profile profile,
     }
     if(verify_installation(root,true,true)!=0)return 1;
     auto settings=read_graphics_settings(root);
-    std::optional<hd_test::Size> desktop;
+    std::optional<hd_test::Size> desktop,modern_classic_target;
     if(options.standard) {
         DEVMODEW display{};display.dmSize=sizeof(display);
         require(EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&display)!=0,"Cannot read primary display mode");
@@ -2498,10 +2530,14 @@ static int native_launch(launch_profiles::Profile profile,
         if(selected_profile==graphics::LaunchProfile::combined_widescreen) {
             std::cout<<"standard_launch_profile=combined_widescreen\n";
         } else {
-            std::cout<<"standard_launch_profile="<<(selected_profile==graphics::LaunchProfile::classic_requested?
-                "classic_requested":"classic_fallback")<<"\n";
-            if(selected_profile==graphics::LaunchProfile::classic_fallback)
-                std::cerr<<"Desktop dimensions outside the combined widescreen profile; using the 1024x768 reference (native controls).\n";
+            const bool fallback=selected_profile==graphics::LaunchProfile::classic_fallback;
+            const auto render=fallback?graphics::RenderSize{1024,768}:
+                graphics::classic_render_size(desktop->width,desktop->height);
+            modern_classic_target=hd_test::Size{render.width,render.height};
+            std::cout<<"standard_launch_profile="<<(fallback?"classic_fallback":
+                selected_profile==graphics::LaunchProfile::classic_native?"classic_native":"classic_requested")<<"\n";
+            if(fallback)
+                std::cerr<<"Desktop dimensions outside the validated widescreen envelope; using the modernized 1024x768 4:3 profile.\n";
         }
     }
     const auto loading=options.integrated?read_loading_settings(root):loading_settings::Settings{};
@@ -2510,7 +2546,7 @@ static int native_launch(launch_profiles::Profile profile,
         (options.force_classic||(!options.font_reference&&settings.aspect==graphics::Aspect::classic));
     if(options.font_reference) {
         settings.aspect=classic?graphics::Aspect::classic:graphics::Aspect::automatic;
-        std::cout<<"font_reference=1 scope="<<(global_font_gameplay?"global_font_gameplay":"native_ui_geometry")<<" profile="<<(classic?"1024x768":"desktop")<<" typography=off\n";
+        std::cout<<"font_reference=1 scope="<<(global_font_gameplay?"global_font_gameplay":"native_ui_geometry")<<" profile="<<(classic?(modern_classic_target?"modern_classic":"1024x768"):"desktop")<<" typography=off\n";
     }
     if(classic) {
         require((!options.ui_test||options.font_reference)&&!options.fov_trial,"Classic reference mode excludes widescreen/UI typography trials; set AspectRatio=auto for those tests");
@@ -2527,14 +2563,16 @@ static int native_launch(launch_profiles::Profile profile,
             require(EnumDisplaySettingsW(nullptr,ENUM_CURRENT_SETTINGS,&display)!=0,"Cannot read primary display mode");
             desktop=hd_test::Size{display.dmPelsWidth,display.dmPelsHeight};
         }
-        target=classic?hd_test::Size{1024,768}:*desktop;
-        if(classic)std::cout<<"graphics_classic_reference=1024x768\ngraphics_classic_original_ui=1\n";
-        require(hd_test::supported(*target),"HD experiment requires a primary display within 640x480..2048x2048");
+        target=classic?modern_classic_target.value_or(hd_test::Size{1024,768}):*desktop;
+        if(classic)std::cout<<"graphics_classic_reference="<<target->width<<"x"<<target->height
+            <<"\ngraphics_classic_original_ui="<<(!options.integrated)
+            <<"\ngraphics_classic_integrated="<<options.integrated<<"\n";
+        require(hd_test::supported(*target),"HD experiment requires a primary display within 640x480..5120x2160");
         std::cout<<"hd_experiment=1\nhd_backbuffer_requested="<<target->width<<"x"<<target->height<<"\nhd_backbuffer_verified=0\n";
     }
     if(options.fov_trial) {
         require(target&&fov_test::eligible(int(target->width),int(target->height),settings.aspect),
-                "FOV trial requires auto aspect and HD widescreen above 4:3 through 16:9");
+                "FOV trial requires auto aspect and HD widescreen above 4:3 through 2.4:1");
     }
     if(!fresh)deploy_runtime(game);
     if(options.integrated)deploy_sdl3(game);
@@ -2576,7 +2614,7 @@ static int native_launch(launch_profiles::Profile profile,
     BOOL created=FALSE;
     DWORD create_error=0;
     {
-        std::optional<ChildTraceEnvironment> env,aspect_env,ui_env,loading_env,tip_duration_env,wait_duration_env,video_lock_env,sdl3_env,sdl3_menu_env,global_geometry_env;
+        std::optional<ChildTraceEnvironment> env,aspect_env,ui_env,loading_env,tip_duration_env,wait_duration_env,video_lock_env,sdl3_env,sdl3_menu_env,global_geometry_env,screenshot_env;
         if(options.hd) {
             env.emplace(L"SPIDERMAN2K2FIX_MOVIE_TRACE",trace_file.c_str());
             const bool automatic=settings.aspect==graphics::Aspect::automatic;
@@ -2592,6 +2630,7 @@ static int native_launch(launch_profiles::Profile profile,
             if(options.integrated)std::cout<<"sdl3_runtime_trial=frontend_events native_mapping=isolated\n";
             if(options.integrated)std::cout<<"video_menu_lock_trial=1 visual_redesign=0\n";
             if(options.integrated) {
+                screenshot_env.emplace(L"SPIDERMAN2K2FIX_SCREENSHOT_ROOT",root.c_str());
                 tip_duration_env.emplace(L"SPIDERMAN2K2FIX_LOADING_TIPS_MS",std::to_wstring(loading.tips_ms).c_str());
                 wait_duration_env.emplace(L"SPIDERMAN2K2FIX_LOADING_WAIT_MS",std::to_wstring(loading.wait_ms).c_str());
             }
@@ -2608,7 +2647,7 @@ static int native_launch(launch_profiles::Profile profile,
     DWORD wait=WAIT_FAILED;
     observe_or_resize_game_window(process.hProcess,process.dwProcessId,options.mode,window_aspect);
     std::cout<<std::flush;
-    wait=observe_game_lifetime(process.hProcess,process.dwProcessId,options.trace_audio,window_aspect);
+    wait=observe_game_lifetime(process.hProcess,process.dwProcessId,options.trace_audio,window_aspect,options.integrated&&options.hd&&options.ui_test&&options.global_font_trial);
     DWORD exit_code=0;
     const bool ok=wait==WAIT_OBJECT_0 && GetExitCodeProcess(process.hProcess,&exit_code);
     CloseHandle(process.hProcess);

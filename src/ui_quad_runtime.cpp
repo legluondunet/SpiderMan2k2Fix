@@ -13,6 +13,7 @@
 #include "loading_settings.h"
 #include "transition_history.h"
 #include "compass_layout.h"
+#include "screenshot.h"
 #include "video_mode_observation.h"
 #include "video_information.h"
 #include "video_menu_lock.h"
@@ -569,9 +570,12 @@ struct Snapshot {
 } snapshot;
 ui_quad::FrontendCarouselContext frontend_carousel;
 thread_local ui_quad::FrontendCarouselContext sdl_menu_frame;
+thread_local void* last_carousel_device=nullptr;
 thread_local void* sdl_pause_frame_device=nullptr;
 thread_local void* sdl_exit_frame_device=nullptr;
 thread_local unsigned sdl_exit_frame_panels=0;
+thread_local void* sdl_bonus_frame_device=nullptr;
+thread_local unsigned sdl_bonus_frame_mask=0;
 thread_local void* sdl_cinematic_frame_device=nullptr;
 thread_local unsigned sdl_cinematic_frame_bands=0;
 }
@@ -579,11 +583,54 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                                                     const void* vertices,UINT stride) {
     if(!d)return E_POINTER;
     const auto draw=method<Draw>(d,72);
-    if(primitive!=5||count!=2||stride!=sizeof(ui_quad::Vertex)||!vertices) {
-        if(stride==64)combat_panel_seen=false;
-        // The second native path is observed only while capturing.
-        // Never reinterpret or transform its vertex memory.
-        if(stride==64&&snapshot.active(GetTickCount64())) {
+    const bool buffered=stride==0x80000040u;
+    using DrawBuffered=HRESULT (WINAPI*)(void*,UINT,UINT,UINT);
+    const auto forward=[&]() {
+        return buffered?method<DrawBuffered>(d,70)(d,primitive,
+            static_cast<UINT>(reinterpret_cast<std::uintptr_t>(vertices)),count):
+            draw(d,primitive,count,vertices,stride);
+    };
+    if(buffered||primitive!=5||count!=2||stride!=sizeof(ui_quad::Vertex)||!vertices) {
+        if(stride==64||buffered)combat_panel_seen=false;
+        // Reject unrelated meshes before querying any device state.
+        const bool candidate=compass_layout::carousel_mesh_signature(buffered,vertices!=nullptr,
+            primitive,count,stride);
+        if(candidate&&ui_enabled()&&frontend_geometry_enabled()&&!combat_geometry_enabled()&&
+           (sdl_menu_frame.seen()||last_carousel_device==d)) {
+            DWORD shader=0;
+            const auto shader_hr=method<GetShader>(d,77)(d,&shader);
+            if(SUCCEEDED(shader_hr)&&shader==0x4d2) {
+                Viewport native{};
+                using SetView=HRESULT (WINAPI*)(void*,const Viewport*);
+                compass_layout::CarouselViewport corrected{};
+                if(SUCCEEDED(method<GetView>(d,41)(d,&native))&&native.x==0&&native.y==0&&
+                   native.width==unsigned(widget_width)&&native.height==unsigned(widget_height)&&
+                   compass_layout::carousel_viewport(int(native.width),int(native.height),corrected)) {
+                    auto narrowed=native;
+                    narrowed.x=DWORD(corrected.x);narrowed.width=DWORD(corrected.width);
+                    const auto set=method<SetView>(d,40);
+                    if(SUCCEEDED(set(d,&narrowed))) {
+                        const auto drawn=forward();
+                        const auto restored=set(d,&native);
+                        static unsigned reports[2]{};
+                        auto& n=reports[buffered?1:0];
+                        if(n<4||FAILED(restored)) {
+                            ++n;
+                            try{std::ostringstream line;line<<"menu_spider_render=corrected"
+                                <<" path="<<(buffered?"buffered":"up")<<" count="<<count
+                                <<" original="<<native.width<<"x"<<native.height
+                                <<" corrected_x="<<narrowed.x<<" corrected_width="<<narrowed.width
+                                <<" draw_hr=0x"<<std::hex<<static_cast<unsigned long>(drawn)
+                                <<" restore_hr=0x"<<static_cast<unsigned long>(restored)<<std::dec<<"\n";
+                                log_line(line.str(),true);}catch(...){}
+                        }
+                        return FAILED(restored)&&SUCCEEDED(drawn)?restored:drawn;
+                    }
+                }
+            }
+        }
+        // Never reinterpret the buffered start vertex as a pointer.
+        if(!buffered&&stride==64&&snapshot.active(GetTickCount64())) {
             try {
                 DWORD shader=0;
                 const auto hr=method<GetShader>(d,77)(d,&shader);
@@ -598,13 +645,13 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 }
             }catch(...) {}
         }
-        return draw(d,primitive,count,vertices,stride);
+        return forward();
     }
     const void* chosen=vertices;
     auto combo_action=combo_prompts::Action::none;
     auto combo_style=combo_prompts::Style::keyboard;
     bool submitted_loading_tip=false,submitted_loading_wait=false,submitted_pause_backdrop=false;
-    unsigned submitted_exit_panel=0,submitted_cinematic_band=0;
+    unsigned submitted_exit_panel=0,submitted_cinematic_band=0,submitted_bonus=0;
     unsigned submitted_guide_matte=0,submitted_guide_arrow=0;
     unsigned submitted_loading_tile=0;
     ui_quad::Quad corrected{};
@@ -625,7 +672,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
         Viewport v{};
         if(SUCCEEDED(method<GetShader>(d,77)(d,&fvf))&&fvf==0x144&&
            SUCCEEDED(method<GetView>(d,41)(d,&v))&&v.x==0&&v.y==0&&
-           v.width<=2048&&v.height<=2048) {
+           graphics::render_extent(v.width,v.height)) {
             widget_width=int(v.width);widget_height=int(v.height);
             if(focused&&frontend_geometry_enabled())observe_video_mode(d,now,snapshot.manual_count,v);
             ui_quad::Quad in{};
@@ -637,9 +684,14 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
              const bool mapped=enabled&&ui_quad::map(in,corrected,int(v.width),int(v.height));
             bool exit_seam_centered=false;
             const bool native_font_menu=integrated_menu_enabled();
+            // Functional UI replacement is independent of aspect mapping.
+            const bool identity=enabled&&valid&&native_font_menu&&ui_quad::identity_layout(int(v.width),int(v.height));
+            const bool functional_layout=mapped||identity;
+            if(identity)corrected=in;
+            bool combo_aligned=false;
             const auto recognition_bounds=native_font_menu&&valid?
                 ui_quad::native_font_reference_bounds(bounds,int(v.width),int(v.height)):bounds;
-            const bool loading_text=valid&&mapped&&native_font_menu&&
+            const bool loading_text=valid&&functional_layout&&native_font_menu&&
                 ui_quad::native_font_loading_candidate(in,bounds,int(v.width),int(v.height));
             // The existing loading hint glyph predicate supplies a passive
             // signal. Never delay a draw, alter loading state or assume that
@@ -704,12 +756,12 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     const auto bit=arrow(in,bounds,w,h);
                     if(bit) {
                         video_page_frame.note_arrow(bit);
-                        if(mapped&&menu_title_context.video(frontend_carousel.submenu())&&latest_video_sample.available&&
+                        if(functional_layout&&menu_title_context.video(frontend_carousel.submenu())&&latest_video_sample.available&&
                            latest_video_sample.surface.width==v.width&&latest_video_sample.surface.height==v.height)
                             return S_OK;
                     }
                     video_page_frame.note_label(label_bits(in,bounds,w,h));
-                    if(mapped&&menu_title_context.video(frontend_carousel.submenu())&&body_glyph(in,recognition_bounds,w,h)) {
+                    if(functional_layout&&menu_title_context.video(frontend_carousel.submenu())&&body_glyph(in,recognition_bounds,w,h)) {
                         if(!video_page_frame.drawn) {
                             auto quads=page(latest_video_sample,w,h,in[0]);
                             if(!quads.empty()) {
@@ -819,8 +871,12 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 submitted_exit_panel=ui_quad::exit_dialog_panel(in,bounds,int(v.width),int(v.height));
             if(valid&&mapped&&frontend_geometry_enabled())
                 exit_seam_centered=ui_quad::center_exit_seam(in,corrected,bounds,int(v.width),int(v.height));
+            const bool frontend_pixel_border=valid&&mapped&&frontend_geometry_enabled()&&
+                ui_quad::frontend_vertical_pixel_border(in,corrected,bounds,int(v.width),int(v.height));
             const bool pause_confirmation_border=valid&&mapped&&combat_geometry_enabled()&&
                 !frontend_geometry_enabled()&&ui_quad::pause_confirmation_vertical(in,corrected,bounds,int(v.width),int(v.height));
+            if(valid&&enabled&&native_font_menu&&combat_geometry_enabled()&&!frontend_geometry_enabled())
+                submitted_bonus=ui_quad::bonus_evidence(in,bounds,int(v.width),int(v.height));
             if(valid&&enabled&&combat_geometry_enabled()&&!frontend_geometry_enabled()) {
                 submitted_cinematic_band=ui_quad::cinematic_band(in,bounds,int(v.width),int(v.height));
                 if(ui_quad::combat_pause_backdrop(in,bounds,int(v.width),int(v.height)))
@@ -831,13 +887,13 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     combat_panel_seen=false;
                 if(ui_quad::combat_panel(in,bounds,int(v.width),int(v.height)))
                     combat_panel_seen=true;
-                if(mapped&&combat_panel_seen&&native_font_menu&&!frontend_geometry_enabled()) {
+                if(functional_layout&&combat_panel_seen&&native_font_menu&&!frontend_geometry_enabled()) {
                     combo_action=combo_prompts::recognize(in,bounds,int(v.width),int(v.height));
-                    combo_prompts::align_sequence(in,corrected,bounds,int(v.width),int(v.height));
+                    combo_aligned=combo_prompts::align_sequence(in,corrected,bounds,int(v.width),int(v.height));
                     if(combo_action!=combo_prompts::Action::none)combo_style=sdl3_runtime::prompt_style();
                 }
             }else combat_panel_seen=false;
-            if(mapped)chosen=corrected.data();
+            if(mapped||combo_aligned||(identity&&combo_action!=combo_prompts::Action::none))chosen=corrected.data();
             if(snapshot.active(now)&&valid) {
                 const auto family=ui_quad::capture_family(in,bounds,int(v.width),int(v.height));
                 const int texture=snapshot.texture_token(d);
@@ -878,6 +934,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     <<" aspect_out="<<((output.b>output.t)?(output.r-output.l)/(output.b-output.t):0.f)
                     <<" diffuse=0x"<<std::hex<<in[0].diffuse<<std::dec
                     <<" frontend_width=none frontend_menu_text=none pause_confirmation_buttons=0 pause_confirmation_text=0"
+                    <<" frontend_pixel_border="<<frontend_pixel_border
                     <<" pause_confirmation_border="<<pause_confirmation_border
                     <<" loading_text="<<loading_text
                     <<" frontend_detail=none gameplay_objective_text=0 startup_notice_text=0"
@@ -901,7 +958,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 log_line(line.str());first=false;++samples;
             }
         }
-    }catch(...) {chosen=vertices;combo_action=combo_prompts::Action::none;submitted_loading_tip=false;submitted_loading_wait=false;submitted_loading_tile=0;submitted_pause_backdrop=false;submitted_exit_panel=0;submitted_cinematic_band=0;submitted_guide_matte=0;submitted_guide_arrow=0;}
+    }catch(...) {chosen=vertices;combo_action=combo_prompts::Action::none;submitted_loading_tip=false;submitted_loading_wait=false;submitted_loading_tile=0;submitted_pause_backdrop=false;submitted_exit_panel=0;submitted_cinematic_band=0;submitted_bonus=0;submitted_guide_matte=0;submitted_guide_arrow=0;}
     HRESULT result=E_FAIL;
     bool combo_drawn=false;
     if(combo_action!=combo_prompts::Action::none&&combo_style!=combo_prompts::Style::keyboard&&chosen!=vertices) {
@@ -920,6 +977,10 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
     if(SUCCEEDED(result)&&guide_device==d) {
         guide_frame.mattes|=submitted_guide_matte;
         guide_frame.arrows|=submitted_guide_arrow;
+    }
+    if(submitted_bonus&&SUCCEEDED(result)) {
+        if(sdl_bonus_frame_device!=d)sdl_bonus_frame_mask=0;
+        sdl_bonus_frame_device=d;sdl_bonus_frame_mask|=submitted_bonus;
     }
     if(submitted_pause_backdrop&&SUCCEEDED(result))sdl_pause_frame_device=d;
     if(submitted_cinematic_band&&SUCCEEDED(result)) {
@@ -989,6 +1050,82 @@ void observe_presented_menu_title(bool presented) noexcept {
 namespace {
 using LoadingPresent=HRESULT (WINAPI*)(void*,const RECT*,const RECT*,HWND,const RGNDATA*);
 using LoadingCooperative=HRESULT (WINAPI*)(void*);
+// F9 capture on the rendering thread before native Present discards
+// its backbuffer. Read only a private system-memory image surface.
+void capture_backbuffer_png(void* d,const wchar_t* root) {
+    using GetBack=HRESULT (WINAPI*)(void*,UINT,UINT,void**);
+    using GetDesc=HRESULT (WINAPI*)(void*,video_mode_observation::Surface*);
+    using CreateImage=HRESULT (WINAPI*)(void*,UINT,UINT,DWORD,void**);
+    using CopyRects=HRESULT (WINAPI*)(void*,void*,const RECT*,UINT,void*,const POINT*);
+    using Lock=HRESULT (WINAPI*)(void*,void*,const RECT*,DWORD);
+    using Unlock=HRESULT (WINAPI*)(void*);
+    struct SurfaceRef {
+        void* p=nullptr;
+        ~SurfaceRef(){if(p)method<ReleaseTexture>(p,2)(p);}
+    } back,copy;
+    if(FAILED(method<GetBack>(d,16)(d,0,0,&back.p))||!back.p)
+        throw std::runtime_error("get_backbuffer");
+    video_mode_observation::Surface desc{};
+    if(FAILED(method<GetDesc>(back.p,8)(back.p,&desc)))throw std::runtime_error("get_desc");
+    if((desc.format!=21&&desc.format!=22)||!desc.width||!desc.height||
+       desc.width>8192||desc.height>8192||std::uint64_t(desc.width)*desc.height>16777216)
+        throw std::runtime_error("unsupported_backbuffer");
+    if(FAILED(method<CreateImage>(d,27)(d,desc.width,desc.height,desc.format,&copy.p))||!copy.p)
+        throw std::runtime_error("create_image_surface");
+    if(FAILED(method<CopyRects>(d,28)(d,back.p,nullptr,0,copy.p,nullptr)))
+        throw std::runtime_error("copy_rects");
+    struct Locked {INT pitch;void* bits;} locked{};
+    if(FAILED(method<Lock>(copy.p,9)(copy.p,&locked,nullptr,0x10)))
+        throw std::runtime_error("lock_rect");
+    screenshot::Bytes pixels;
+    try{pixels=screenshot::pack_bgrx(locked.bits,locked.pitch,desc.width,desc.height);}
+    catch(...){method<Unlock>(copy.p,10)(copy.p);throw;}
+    if(FAILED(method<Unlock>(copy.p,10)(copy.p)))throw std::runtime_error("unlock_rect");
+    if(screenshot::all_black(pixels.data(),desc.width,desc.height))
+        throw std::runtime_error("black_frame");
+    const auto png=screenshot::encode_png(pixels.data(),desc.width,desc.height);
+    const std::wstring dir=std::wstring(root)+L"\\screenshots";
+    if(!CreateDirectoryW(dir.c_str(),nullptr)&&GetLastError()!=ERROR_ALREADY_EXISTS)
+        throw std::runtime_error("create_directory");
+    const DWORD attr=GetFileAttributesW(dir.c_str());
+    if(attr==INVALID_FILE_ATTRIBUTES||!(attr&FILE_ATTRIBUTE_DIRECTORY)||(attr&FILE_ATTRIBUTE_REPARSE_POINT))
+        throw std::runtime_error("invalid_screenshots_directory");
+    SYSTEMTIME now{};GetLocalTime(&now);
+    wchar_t name[96]{};
+    for(unsigned n=0;n<100;++n) {
+        std::swprintf(name,96,L"SpiderMan2k2Fix-%04u%02u%02u-%02u%02u%02u-%03u-%02u.png",
+            unsigned(now.wYear),unsigned(now.wMonth),unsigned(now.wDay),
+            unsigned(now.wHour),unsigned(now.wMinute),unsigned(now.wSecond),
+            unsigned(now.wMilliseconds),n);
+        const auto path=dir+L"\\"+name;
+        HANDLE out=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(out==INVALID_HANDLE_VALUE){
+            if(GetLastError()==ERROR_FILE_EXISTS||GetLastError()==ERROR_ALREADY_EXISTS)continue;
+            throw std::runtime_error("create_png");
+        }
+        DWORD written=0;
+        const bool ok=WriteFile(out,png.data(),static_cast<DWORD>(png.size()),&written,nullptr)&&written==png.size();
+        CloseHandle(out);
+        if(!ok){DeleteFileW(path.c_str());throw std::runtime_error("write_png");}
+        std::string ascii;for(const wchar_t* p=name;*p;++p)ascii+=char(*p);
+        log_line("screenshot=saved file=screenshots/"+ascii+" size="+std::to_string(desc.width)+
+            "x"+std::to_string(desc.height)+" source=d3d8_backbuffer\n",true);
+        return;
+    }
+    throw std::runtime_error("filename_collision");
+}
+void poll_backbuffer_screenshot(void* d,bool focused) noexcept {
+    static thread_local screenshot::Key key;
+    try {
+        if(!integrated_menu_enabled())return;
+        if(!key.sample(focused,(GetAsyncKeyState(VK_F9)&0x8000)!=0))return;
+        wchar_t root[32768]{};
+        const DWORD n=GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SCREENSHOT_ROOT",root,32768);
+        if(!n||n>=32768)throw std::runtime_error("missing_screenshot_root");
+        capture_backbuffer_png(d,root);
+    }catch(const std::exception& e){try{log_line("screenshot=failed reason="+std::string(e.what())+" source=d3d8_backbuffer\n",true);}catch(...){}}
+    catch(...){try{log_line("screenshot=failed reason=unknown source=d3d8_backbuffer\n",true);}catch(...){}}
+}
 bool loading_window_focused(HWND window) noexcept {
     if(!window||!IsWindow(window)||IsIconic(window)||GetForegroundWindow()!=window)return false;
     DWORD pid=0;
@@ -1004,7 +1141,10 @@ void sdl3_runtime::observe_movie_draw(void* device) noexcept {
 extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* source,
     const RECT* dest,HWND override_window,const RGNDATA* dirty) {
     if(!d)return E_POINTER;
+    poll_backbuffer_screenshot(d,loading_window_focused(observed_focus_window)&&
+        (!override_window||override_window==observed_focus_window));
     const HRESULT result=method<LoadingPresent>(d,15)(d,source,dest,override_window,dirty);
+    last_carousel_device=result==S_OK&&frontend_geometry_enabled()&&sdl_menu_frame.seen()?d:nullptr;
     observe_presented_menu_title(result==S_OK);
     if(!combo_atlas_used||result!=S_OK||combo_atlas_device!=d)release_combo_atlas();
     combo_atlas_used=false;
@@ -1022,6 +1162,9 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     const bool focused=loading_window_focused(window);
     const bool sdl_frontend=result==S_OK&&(sdl_menu_frame.seen()||sdl_menu_frame.submenu());
     const bool sdl_pause=result==S_OK&&sdl_pause_frame_device==d;
+    const bool sdl_bonus=result==S_OK&&focused&&sdl_bonus_frame_device==d&&
+        ui_quad::bonus_frame_ready(sdl_bonus_frame_mask)&&combat_geometry_enabled()&&!frontend_geometry_enabled();
+    sdl_bonus_frame_device=nullptr;sdl_bonus_frame_mask=0;
     const bool sdl_exit=result==S_OK&&sdl_exit_frame_device==d&&sdl_exit_frame_panels==3&&
         frontend_geometry_enabled();
     const bool cinematic_bands=result==S_OK&&focused&&sdl_cinematic_frame_device==d&&sdl_cinematic_frame_bands==3;
@@ -1041,12 +1184,13 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
         !frontend_geometry_enabled()&&kind==Kind::none&&!state.active;
     const auto sdl_context=sdl3_runtime::movie_active()?sdl3_runtime::MenuContext::movie:
         kind!=Kind::none?sdl3_runtime::MenuContext::loading:
+        sdl_bonus?sdl3_runtime::MenuContext::bonus:
         sdl_exit?sdl3_runtime::MenuContext::exit_dialog:
         sdl_frontend?sdl3_runtime::MenuContext::frontend:
         sdl_pause?sdl3_runtime::MenuContext::pause:
         sdl_gameplay?sdl3_runtime::MenuContext::gameplay:sdl3_runtime::MenuContext::none;
     sdl3_runtime::observe(focused&&result==S_OK,sdl_context,sdl_report,
-        cinematic_bands&&kind==Kind::none&&!sdl_frontend&&!sdl_pause&&!sdl_exit&&
+        cinematic_bands&&kind==Kind::none&&!sdl_frontend&&!sdl_pause&&!sdl_exit&&!sdl_bonus&&
         sdl_context!=sdl3_runtime::MenuContext::movie);
     try{snapshot.poll(focused,now);}catch(...){}
     if(focused)transition_trace.present(now,result==S_OK,kind==Kind::tip);
@@ -1158,14 +1302,29 @@ extern "C" void __cdecl SpiderMan2k2FixWidgetTransform(const void* widget,const 
         if(compass_owned) {
             compass_layout::Matrix matrix{};
             std::memcpy(matrix.data(),output,sizeof(matrix));
-            const auto canvas=graphics::fit_4_3(widget_width,widget_height);
-            compass_narrowed=compass_layout::narrow_horizontal(matrix,widget_width,canvas.w);
+            compass_narrowed=compass_layout::narrow_horizontal(matrix,widget_width,widget_height);
             if(compass_narrowed)std::memcpy(output,matrix.data(),sizeof(matrix));
         }
         static bool reported=false;
         if(!reported&&compass_owned) {
             reported=true;
             log_line("compass_layout=identified narrowed="+std::to_string(compass_narrowed)+
+                " viewport="+std::to_string(widget_width)+"x"+std::to_string(widget_height)+"\n",true);
+        }
+    }
+    // Scoped carousel candidate: verified native entity-widget type,
+    // frontend script and disk anchor. Preserve original translation.
+    bool spider_owned=false;
+    if(mapped&&frontend_geometry_enabled()&&!combat_geometry_enabled()&&
+       std::fabs(x-.7f)<.0002f&&std::fabs(y-.5f)<.0002f) {
+        std::uint32_t type=0;SIZE_T got=0;
+        const bool type_ok=ReadProcessMemory(GetCurrentProcess(),widget,&type,sizeof(type),&got)&&
+            got==sizeof(type)&&type==image+0x4a4740u;
+        spider_owned=compass_layout::carousel_candidate(mapped,true,false,type_ok,x,y);
+        static bool reported=false;
+        if(!reported&&spider_owned) {
+            reported=true;
+            log_line(std::string("menu_spider_layout=carousel_candidate mode=viewport")+
                 " viewport="+std::to_string(widget_width)+"x"+std::to_string(widget_height)+"\n",true);
         }
     }
@@ -1189,7 +1348,8 @@ extern "C" void __cdecl SpiderMan2k2FixWidgetTransform(const void* widget,const 
                     <<" anchor="<<x<<","<<y<<" mapped_anchor="<<(mapped?ox:x)<<","<<(mapped?oy:y)
                     <<" widget_raw_words=0x"<<std::hex<<raw0<<",0x"<<raw1<<std::dec
                     <<" frontend="<<frontend_geometry_enabled()<<" gameplay="<<combat_geometry_enabled()
-                    <<" compass_owned="<<compass_owned<<" compass_narrowed="<<compass_narrowed<<"\n";
+                    <<" compass_owned="<<compass_owned<<" compass_narrowed="<<compass_narrowed
+                    <<" spider_owned="<<spider_owned<<"\n";
                 log_line(line.str(),true);
             }
         }catch(...) {}
