@@ -389,6 +389,24 @@ inline bool pause_confirmation_vertical(const Quad& in,Quad& out,const Bounds& b
     for(auto& v:out)v.x=l+(v.x-mapped.l)*2.f/(mapped.r-mapped.l);
     return true;
 }
+// High-resolution frontend border trial. The 4K F7 capture showed
+// both native two-pixel vertical outlines compressed to 1.5 pixels.
+// Restrict to the observed solid gray frontend outline layers; leave
+// horizontal edges, text, textures, gameplay and validated small modes alone.
+inline bool frontend_vertical_pixel_border(const Quad& in,Quad& out,const Bounds& b,int w,int h) {
+    if(!combat_layout_size(w,h)||3*w<=4*h||h<=1200||
+       std::fabs(b.r-b.l-2.f)>.05f||b.b-b.t<.05f*h)return false;
+    if(!combat_depth(in,.000246675f,246675.f)&&
+       !combat_depth(in,.000329175f,329175.f))return false;
+    for(const auto& v:in)
+        if(v.diffuse!=0xffb2b2b2u||(v.u!=0.f&&v.u!=1.f)||(v.v!=0.f&&v.v!=1.f))return false;
+    Bounds mapped{};
+    if(!bounds(out,mapped)||mapped.r-mapped.l>=2.f)return false;
+    // Keep the center within half a pixel of its mapped position.
+    const float l=std::round((mapped.l+mapped.r)*.5f-1.f);
+    for(auto& v:out)v.x=l+(v.x-mapped.l)*2.f/(mapped.r-mapped.l);
+    return true;
+}
 // Build 102 dedicated modal capture: the four explanatory rows have
 // 26.88px native cells and 32.04px row advance at 1920x1200. Keep
 // their vertical centers and restore native horizontal advance.

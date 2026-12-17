@@ -826,6 +826,8 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 submitted_exit_panel=ui_quad::exit_dialog_panel(in,bounds,int(v.width),int(v.height));
             if(valid&&mapped&&frontend_geometry_enabled())
                 exit_seam_centered=ui_quad::center_exit_seam(in,corrected,bounds,int(v.width),int(v.height));
+            const bool frontend_pixel_border=valid&&mapped&&frontend_geometry_enabled()&&
+                ui_quad::frontend_vertical_pixel_border(in,corrected,bounds,int(v.width),int(v.height));
             const bool pause_confirmation_border=valid&&mapped&&combat_geometry_enabled()&&
                 !frontend_geometry_enabled()&&ui_quad::pause_confirmation_vertical(in,corrected,bounds,int(v.width),int(v.height));
             if(valid&&enabled&&native_font_menu&&combat_geometry_enabled()&&!frontend_geometry_enabled())
@@ -887,6 +889,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     <<" aspect_out="<<((output.b>output.t)?(output.r-output.l)/(output.b-output.t):0.f)
                     <<" diffuse=0x"<<std::hex<<in[0].diffuse<<std::dec
                     <<" frontend_width=none frontend_menu_text=none pause_confirmation_buttons=0 pause_confirmation_text=0"
+                    <<" frontend_pixel_border="<<frontend_pixel_border
                     <<" pause_confirmation_border="<<pause_confirmation_border
                     <<" loading_text="<<loading_text
                     <<" frontend_detail=none gameplay_objective_text=0 startup_notice_text=0"

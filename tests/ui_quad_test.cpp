@@ -366,6 +366,28 @@ int main() {
     }
     if(identity_layout(1920,1080)||identity_layout(800,800)||!combat_layout_size(2560,1440)||!combat_layout_size(3840,2160)||combat_layout_size(5121,2160)||!combat_layout_size(3440,1440)||combat_layout_size(5120,1440))return 224;
     if(!combat_layout_size(1366,768)||identity_layout(1366,768)||!combat_layout_size(1367,768))return 233;
+    // Real 4K F7 frontend outline: preserve two whole backbuffer pixels.
+    for(const auto dims:std::array<std::array<int,2>,3>{{{{1920,1080}},{{2560,1440}},{{3840,2160}}}}) {
+        const int w=dims[0],h=dims[1];
+        for(float edge:{.3638671875f*w,.6361328125f*w}) {
+            auto line=make_build99_quad(edge-1.f,.41612f*h,edge+1.f,.58388f*h,
+                .000246675f,246675.f,0.f,0.f,1.f,1.f);
+            for(auto& v:line)v.diffuse=0xffb2b2b2u;
+            if(!bounds(line,bb)||!map(line,out,w,h))return 234;
+            const auto prior=out;
+            if(frontend_vertical_pixel_border(line,out,bb,w,h)!=(h>1200))return 235;
+            if(h>1200) {
+                if(!bounds(out,after)||std::fabs(after.r-after.l-2.f)>.01f||
+                   std::fabs(after.l-std::round(after.l))>.01f)return 236;
+                for(std::size_t i=0;i<out.size();++i)
+                    if(out[i].y!=prior[i].y||out[i].z!=prior[i].z||out[i].rhw!=prior[i].rhw||
+                       out[i].diffuse!=prior[i].diffuse||out[i].u!=prior[i].u||out[i].v!=prior[i].v)return 237;
+                auto wrong=line;wrong[0].diffuse=0xffffffff;
+                out=prior;
+                if(frontend_vertical_pixel_border(wrong,out,bb,w,h))return 238;
+            }
+        }
+    }
     // Real F7 level-end screen: require every evidence family.
     for(const auto dims:std::array<std::array<int,2>,11>{{{{640,480}},{{1024,768}},{{1600,1200}},{{1366,768}},{{1920,1080}},{{1920,1200}},{{2560,1440}},{{3840,2160}},{{2560,1080}},{{3440,1440}},{{5120,2160}}}}) {
         const int w=dims[0],h=dims[1];
