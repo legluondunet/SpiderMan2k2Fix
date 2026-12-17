@@ -46,6 +46,7 @@ int main() {
     if(map_anchor(.7f,.5f,1600,1200,x,y)||map_anchor(-1,.5f,1920,1200,x,y))return 14;
     if(!map_anchor(.7f,.5f,1920,1080,x,y)||std::fabs(x-.65f)>.00001f)return 15;
     if(!map_anchor(.7f,.5f,3440,1440,x,y)||std::fabs(x-(760.f+.7f*1920.f)/3440.f)>.00001f||y!=.5f)return 242;
+    if(!map_anchor(.7f,.5f,5120,1440,x,y)||std::fabs(x-(1600.f+.7f*1920.f)/5120.f)>.00001f||y!=.5f)return 243;
     CaptureSet<2> set;
     CaptureKey a{1,2,3,4,0,1,0},b{1,2,3,4,0,0,0},c{2,2,3,4,0,1,0};
     if(!set.insert(a)||set.insert(a)||!set.insert(b)||set.insert(c)||set.size()!=2)return 16;
@@ -244,7 +245,7 @@ int main() {
     if(setup.submenu())return 195;
     // Native font loading recognition: no vertex modification, and
     // both text families preserve their original atlas aspect.
-    for(const auto dims:std::array<std::array<int,2>,11>{{{{640,480}},{{1024,768}},{{1600,1200}},{{1280,720}},{{1920,1080}},{{1920,1200}},{{2560,1440}},{{3840,2160}},{{2560,1080}},{{3440,1440}},{{5120,2160}}}}) {
+    for(const auto dims:std::array<std::array<int,2>,13>{{{{640,480}},{{1024,768}},{{1600,1200}},{{1280,720}},{{1920,1080}},{{1920,1200}},{{2560,1440}},{{3840,2160}},{{2560,1080}},{{3440,1440}},{{5120,2160}},{{3840,1080}},{{5120,1440}}}}) {
         const int w=dims[0],h=dims[1];
         const float sx=w/1024.f,sy=h/768.f;
         for(bool is_tip:{false,true}) {
@@ -268,7 +269,7 @@ int main() {
     // preserved quad geometry, tint, and rejection of other UI cells.
     using combo_prompts::Action;
     constexpr std::array<float,5> combo_u{.15234375f,.224609375f,.296875f,.369140625f,.44140625f};
-    for(auto dim:std::array<std::array<int,2>,11>{{{{640,480}},{{1024,768}},{{1600,1200}},{{1280,720}},{{1920,1080}},{{1920,1200}},{{2560,1440}},{{3840,2160}},{{2560,1080}},{{3440,1440}},{{5120,2160}}}}) {
+    for(auto dim:std::array<std::array<int,2>,13>{{{{640,480}},{{1024,768}},{{1600,1200}},{{1280,720}},{{1920,1080}},{{1920,1200}},{{2560,1440}},{{3840,2160}},{{2560,1080}},{{3440,1440}},{{5120,2160}},{{3840,1080}},{{5120,1440}}}}) {
         const int w=dim[0],h=dim[1];
         for(unsigned i=0;i<combo_u.size();++i) {
             for(unsigned tint:{0xff4c4c4cu,0xffafafafu}) {
@@ -310,7 +311,7 @@ int main() {
     }
     // Same sequence alignment in all input styles: exact native source
     // positions at 1080p, scaled proportionately in other viewports.
-    for(const auto dim:std::array<std::array<int,2>,11>{{{{640,480}},{{1024,768}},{{1600,1200}},{{1280,720}},{{1920,1080}},{{1920,1200}},{{2560,1440}},{{3840,2160}},{{2560,1080}},{{3440,1440}},{{5120,2160}}}}) {
+    for(const auto dim:std::array<std::array<int,2>,13>{{{{640,480}},{{1024,768}},{{1600,1200}},{{1280,720}},{{1920,1080}},{{1920,1200}},{{2560,1440}},{{3840,2160}},{{2560,1080}},{{3440,1440}},{{5120,2160}},{{3840,1080}},{{5120,1440}}}}) {
         const int w=dim[0],h=dim[1];
         for(unsigned row:{0u,6u,13u}) {
             for(unsigned type=0;type<8;++type) {
@@ -364,10 +365,10 @@ int main() {
         }
         if(!ctx.compact_submenu())return 223;
     }
-    if(identity_layout(1920,1080)||identity_layout(800,800)||!combat_layout_size(2560,1440)||!combat_layout_size(3840,2160)||combat_layout_size(5121,2160)||!combat_layout_size(3440,1440)||combat_layout_size(5120,1440))return 224;
+    if(identity_layout(1920,1080)||identity_layout(800,800)||!combat_layout_size(2560,1440)||!combat_layout_size(3840,2160)||combat_layout_size(5121,2160)||!combat_layout_size(3440,1440)||!combat_layout_size(5120,1440)||combat_layout_size(5120,1439))return 224;
     if(!combat_layout_size(1366,768)||identity_layout(1366,768)||!combat_layout_size(1367,768))return 233;
     // Real F7 level-end screen: require every evidence family.
-    for(const auto dims:std::array<std::array<int,2>,11>{{{{640,480}},{{1024,768}},{{1600,1200}},{{1366,768}},{{1920,1080}},{{1920,1200}},{{2560,1440}},{{3840,2160}},{{2560,1080}},{{3440,1440}},{{5120,2160}}}}) {
+    for(const auto dims:std::array<std::array<int,2>,13>{{{{640,480}},{{1024,768}},{{1600,1200}},{{1366,768}},{{1920,1080}},{{1920,1200}},{{2560,1440}},{{3840,2160}},{{2560,1080}},{{3440,1440}},{{5120,2160}},{{3840,1080}},{{5120,1440}}}}) {
         const int w=dims[0],h=dims[1];
         std::array<Quad,4> bonus{{
             make_build99_quad(-.15f*w,-.4f*h,1.15f*w,.2f*h,.000415833f,415833.f,.5f,.5f,.5f,.5f),

@@ -3,7 +3,7 @@
 int main() {
     using namespace compass_layout;
     const Matrix original{.6f,.8f,0,0,-.8f,.6f,0,0,0,0,1,0,12,34,56,1};
-    for(const auto dims:std::array<std::array<int,2>,11>{{{{1920,1200}},{{1920,1080}},{{1280,800}},{{1280,720}},{{1366,768}},{{2560,1440}},{{3840,2160}},{{2560,1080}},{{3440,1440}},{{3840,1600}},{{5120,2160}}}}) {
+    for(const auto dims:std::array<std::array<int,2>,13>{{{{1920,1200}},{{1920,1080}},{{1280,800}},{{1280,720}},{{1366,768}},{{2560,1440}},{{3840,2160}},{{2560,1080}},{{3440,1440}},{{3840,1600}},{{5120,2160}},{{3840,1080}},{{5120,1440}}}}) {
         const int width=dims[0],height=dims[1];
         const int canvas=graphics::fit_4_3(width,height).w;
         auto matrix=original;
@@ -15,9 +15,9 @@ int main() {
     }
     auto matrix=original;
     if(narrow_horizontal(matrix,1600,1200)||matrix!=original)return 3;
-    if(narrow_horizontal(matrix,5120,1440)||matrix!=original)return 4;
+    if(narrow_horizontal(matrix,5120,1439)||matrix!=original)return 4;
     if(narrow_horizontal(matrix,0,0)||matrix!=original)return 5;
-    if(narrow_horizontal(matrix,3841,1600)||matrix!=original)return 8;
+    if(narrow_horizontal(matrix,3841,1080)||matrix!=original)return 8;
     if(narrow_horizontal(matrix,5121,2160)||matrix!=original)return 9;
     if(narrow_horizontal(matrix,640,481)||matrix!=original)return 10;
     matrix[3]=.1f;

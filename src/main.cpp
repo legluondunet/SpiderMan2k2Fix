@@ -2547,7 +2547,7 @@ static int native_launch(launch_profiles::Profile profile,
     }
     if(options.fov_trial) {
         require(target&&fov_test::eligible(int(target->width),int(target->height),settings.aspect),
-                "FOV trial requires auto aspect and HD widescreen above 4:3 through 2.4:1");
+                "FOV trial requires auto aspect and HD widescreen above 4:3 through 32:9");
     }
     if(!fresh)deploy_runtime(game);
     if(options.integrated)deploy_sdl3(game);
