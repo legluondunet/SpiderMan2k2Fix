@@ -18,7 +18,7 @@ inline bool supported(Size s) {
     return graphics::render_extent(s.width,s.height);
 }
 inline void apply(std::vector<unsigned char>& image,Size s) {
-    if(!supported(s))throw std::runtime_error("HD test dimensions outside 640x480..7680x2160");
+    if(!supported(s))throw std::runtime_error("HD test dimensions outside 640x480..5120x2160");
     if(image.size()!=movie_fix::image_size ||
        !std::equal(width_old.begin(),width_old.end(),image.begin()+width_at) ||
        !std::equal(height_old.begin(),height_old.end(),image.begin()+height_at))

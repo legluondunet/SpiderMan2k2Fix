@@ -59,8 +59,6 @@ int main() {
     eq(fit_4_3(3840,1080),1200,0,1440,1080);
     eq(fit_4_3(5120,1440),1600,0,1920,1440);
     eq(scene(5120,1440,Aspect::automatic),0,0,5120,1440);
-    eq(fit_4_3(7680,2160),2400,0,2880,2160);
-    eq(scene(7680,2160,Aspect::automatic),0,0,7680,2160);
     eq(scene(1280,960,Aspect::classic),0,0,1280,960);
     eq(scene(1080,1920,Aspect::classic),0,555,1080,810);
     eq(scene(1366,768,Aspect::classic),171,0,1024,768);
@@ -87,16 +85,13 @@ int main() {
     check(standard_profile(Aspect::automatic,2560,1080)==Profile::combined_widescreen);
     check(standard_profile(Aspect::automatic,3840,1600)==Profile::combined_widescreen);
     check(standard_profile(Aspect::automatic,5120,2160)==Profile::combined_widescreen);
-    check(standard_profile(Aspect::automatic,7681,2160)==Profile::classic_fallback);
+    check(standard_profile(Aspect::automatic,5121,2160)==Profile::classic_fallback);
     check(standard_profile(Aspect::automatic,3841,1600)==Profile::combined_widescreen);
     check(standard_profile(Aspect::automatic,3840,1080)==Profile::combined_widescreen);
     check(standard_profile(Aspect::automatic,5120,1440)==Profile::combined_widescreen);
     check(standard_profile(Aspect::automatic,5120,1439)==Profile::classic_fallback);
     check(standard_profile(Aspect::automatic,3841,1080)==Profile::classic_fallback);
-    check(standard_profile(Aspect::automatic,7680,2160)==Profile::combined_widescreen);
-    check(standard_profile(Aspect::automatic,7680,2159)==Profile::classic_fallback);
-    check(standard_profile(Aspect::automatic,7680,2161)==Profile::classic_fallback);
-    check(standard_profile(Aspect::automatic,7680,4320)==Profile::classic_fallback);
+    check(standard_profile(Aspect::automatic,7680,2160)==Profile::classic_fallback);
     check(standard_profile(Aspect::automatic,3840,2161)==Profile::classic_fallback);
     check(standard_profile(Aspect::automatic,5120,2880)==Profile::classic_fallback);
     check(standard_profile(Aspect::automatic,600,400)==Profile::classic_fallback);
@@ -126,7 +121,6 @@ int main() {
     check(horizontal_projection_multiplier(1440,1080)==1.0);
     check(horizontal_projection_multiplier(1920,1080)==0.75);
     check(horizontal_projection_multiplier(5120,1440)==0.375);
-    check(horizontal_projection_multiplier(7680,2160)==0.375);
     using namespace std::chrono;
     FrameCap cap(60);
     check(cap.ready(nanoseconds(0)));cap.start(nanoseconds(0));

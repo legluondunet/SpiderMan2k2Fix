@@ -12,8 +12,9 @@ enum class Aspect { automatic, classic };
 struct Settings {Aspect aspect=Aspect::automatic; unsigned fps=60;};
 // Aspect selects geometry only. All standard profiles use the same
 // modernization group. QHD/UHD validated under Wine/Gamescope;
-// 3440x1440 and 5120x1440 validated for initial gameplay and compass
-// geometry under Wine/Gamescope; Dual UHD remains experimental.
+// 3440x1440 and 5120x1440 validated under Wine/Gamescope.
+// Keep the build 266 dimensional ceiling: Dual UHD rendering quality
+// was rejected by the maintainer despite successful initialization.
 enum class LaunchProfile { combined_widescreen, classic_requested, classic_native, classic_fallback };
 // Allow the first integer pixel at or above the ideal 16:9 width.
 // 1366x768 is a common rounded 16:9 mode, not an ultrawide mode.
@@ -23,11 +24,11 @@ inline constexpr bool at_most_rounded_16_9(unsigned w,unsigned h) noexcept {
 }
 // Commercial 21:9 modes and 32:9 (3840x1080, 5120x1440)
 // share the same horizontal projection and centered 4:3 UI.
-// Keep ratios above 32:9 and widths above 7680 out.
+// Keep ratios above 32:9 and widths above 5120 out.
 inline constexpr bool at_most_ultrawide(unsigned w,unsigned h) noexcept {
     return h!=0&&9ull*w<=32ull*h;
 }
-inline constexpr unsigned max_render_width=7680,max_render_height=2160;
+inline constexpr unsigned max_render_width=5120,max_render_height=2160;
 inline constexpr bool render_extent(unsigned w,unsigned h) noexcept {
     return w>=640&&h>=480&&w<=max_render_width&&h<=max_render_height;
 }

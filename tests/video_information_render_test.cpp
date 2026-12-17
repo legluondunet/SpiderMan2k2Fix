@@ -110,7 +110,7 @@ int main() {
        control_family_guard("AUDIO?OPTIONS",true,true,false)||
        control_family_guard("CONTROLLER?SETUP",true,true,true)||
        control_family_guard("",false,false,false))return 38;
-    for(const auto dims:std::array<std::array<int,2>,11>{{{{640,480}},{{1024,768}},{{1600,1200}},{{2560,1440}},{{3840,2160}},{{2560,1080}},{{3440,1440}},{{5120,2160}},{{3840,1080}},{{5120,1440}},{{7680,2160}}}}) {
+    for(const auto dims:std::array<std::array<int,2>,10>{{{{640,480}},{{1024,768}},{{1600,1200}},{{2560,1440}},{{3840,2160}},{{2560,1080}},{{3440,1440}},{{5120,2160}},{{3840,1080}},{{5120,1440}}}}) {
         const int w=dims[0],h=dims[1];
         s.surface.width=w;s.surface.height=h;
         auto quads=page(s,w,h,v);
