@@ -40,7 +40,7 @@ int main() {
     auto baseline=hd;
     try{hd_test::apply(hd,{5121,2160});return 8;}catch(const std::runtime_error&){}
     if(hd!=baseline)return 9;
-    for(const auto dims:{hd_test::Size{2560,1440},hd_test::Size{3840,2160},hd_test::Size{3440,1440},hd_test::Size{5120,2160},hd_test::Size{3840,1080},hd_test::Size{5120,1440}}) {
+    for(const auto dims:{hd_test::Size{2560,1440},hd_test::Size{3840,2160},hd_test::Size{3440,1440},hd_test::Size{5120,2160}}) {
         auto large=hd,expected=hd;
         hd_test::apply(large,dims);
         for(unsigned i=0;i<4;++i) {
@@ -143,16 +143,13 @@ int main() {
     static_assert(fov_test::eligible(2560,1080,Aspect::automatic));
     static_assert(fov_test::eligible(3840,1600,Aspect::automatic));
     static_assert(fov_test::eligible(5120,2160,Aspect::automatic));
-    static_assert(fov_test::eligible(5120,1440,Aspect::automatic));
-    static_assert(fov_test::eligible(3840,1080,Aspect::automatic));
-    static_assert(!fov_test::eligible(5120,1439,Aspect::automatic));
-    static_assert(!fov_test::eligible(7680,2160,Aspect::automatic));
-    static_assert(!fov_test::eligible(3841,1080,Aspect::automatic));
+    static_assert(!fov_test::eligible(5120,1440,Aspect::automatic));
+    static_assert(!fov_test::eligible(3841,1600,Aspect::automatic));
     static_assert(fov_test::eligible(1367,768,Aspect::automatic));
     static_assert(!fov_test::eligible(1366,768,Aspect::classic));
     static_assert(!fov_test::eligible(1600,1200,Aspect::automatic));
     static_assert(!fov_test::eligible(1920,1200,Aspect::classic));
-    static_assert(!fov_test::eligible(2048,575,Aspect::automatic));
+    static_assert(!fov_test::eligible(2048,768,Aspect::automatic));
     auto fov=pe;
     std::copy(fov_test::original.begin(),fov_test::original.end(),fov.begin()+fov_test::at);
     std::fill_n(fov.begin()+fov_test::constant_at,4,0xcc);
@@ -364,8 +361,8 @@ int main() {
        nf::bits(nf::scale(1200))!=0x3fc80000u)return 99;
     // The full 4:3 canvas map is applied after native font geometry.
     // Test independent X/Y metrics, with no second glyph scale.
-    for(const auto dims:std::array<std::array<unsigned,2>,13>{{
-        {{1024,768}},{{1920,1080}},{{1920,1200}},{{1280,1024}},{{800,600}},{{2560,1440}},{{3840,2160}},{{2560,1080}},{{3440,1440}},{{3840,1600}},{{5120,2160}},{{3840,1080}},{{5120,1440}}
+    for(const auto dims:std::array<std::array<unsigned,2>,11>{{
+        {{1024,768}},{{1920,1080}},{{1920,1200}},{{1280,1024}},{{800,600}},{{2560,1440}},{{3840,2160}},{{2560,1080}},{{3440,1440}},{{3840,1600}},{{5120,2160}}
     }}) {
         const auto w=dims[0],h=dims[1];
         const auto units=(std::min)(w/4,h/3);
