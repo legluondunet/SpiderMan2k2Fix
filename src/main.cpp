@@ -2542,12 +2542,12 @@ static int native_launch(launch_profiles::Profile profile,
         if(classic)std::cout<<"graphics_classic_reference="<<target->width<<"x"<<target->height
             <<"\ngraphics_classic_original_ui="<<(!options.integrated)
             <<"\ngraphics_classic_integrated="<<options.integrated<<"\n";
-        require(hd_test::supported(*target),"HD experiment requires a primary display within 640x480..3840x2160");
+        require(hd_test::supported(*target),"HD experiment requires a primary display within 640x480..5120x2160");
         std::cout<<"hd_experiment=1\nhd_backbuffer_requested="<<target->width<<"x"<<target->height<<"\nhd_backbuffer_verified=0\n";
     }
     if(options.fov_trial) {
         require(target&&fov_test::eligible(int(target->width),int(target->height),settings.aspect),
-                "FOV trial requires auto aspect and HD widescreen above 4:3 through rounded 16:9");
+                "FOV trial requires auto aspect and HD widescreen above 4:3 through 2.4:1");
     }
     if(!fresh)deploy_runtime(game);
     if(options.integrated)deploy_sdl3(game);

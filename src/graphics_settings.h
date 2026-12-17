@@ -11,8 +11,8 @@ inline constexpr char default_ini[]="[Graphics]\r\nAspectRatio=auto\r\nFPSLimit=
 enum class Aspect { automatic, classic };
 struct Settings {Aspect aspect=Aspect::automatic; unsigned fps=60;};
 // Aspect selects geometry only. All standard profiles use the same
-// modernization group. Experimental extension through UHD; actual GPU
-// playback and gameplay at larger dimensions still require validation.
+// modernization group. QHD/UHD validated under Wine/Gamescope;
+// ultrawide through 2.4:1 remains experimental.
 enum class LaunchProfile { combined_widescreen, classic_requested, classic_native, classic_fallback };
 // Allow the first integer pixel at or above the ideal 16:9 width.
 // 1366x768 is a common rounded 16:9 mode, not an ultrawide mode.
@@ -20,12 +20,18 @@ enum class LaunchProfile { combined_widescreen, classic_requested, classic_nativ
 inline constexpr bool at_most_rounded_16_9(unsigned w,unsigned h) noexcept {
     return h!=0&&std::uint64_t(w)<=(16ull*h+8)/9;
 }
-inline constexpr unsigned max_render_width=3840,max_render_height=2160;
+// Commercial 21:9 modes are not all exactly 7:3: 2560x1080,
+// 3440x1440, 3840x1600 and 5120x2160 all fit this envelope.
+// Keep 32:9 and wider formats out until independently validated.
+inline constexpr bool at_most_ultrawide(unsigned w,unsigned h) noexcept {
+    return h!=0&&5ull*w<=12ull*h;
+}
+inline constexpr unsigned max_render_width=5120,max_render_height=2160;
 inline constexpr bool render_extent(unsigned w,unsigned h) noexcept {
     return w>=640&&h>=480&&w<=max_render_width&&h<=max_render_height;
 }
 inline constexpr bool standard_canvas(unsigned w,unsigned h) noexcept {
-    return render_extent(w,h)&&3*w>=4*h&&at_most_rounded_16_9(w,h);
+    return render_extent(w,h)&&3*w>=4*h&&at_most_ultrawide(w,h);
 }
 inline constexpr LaunchProfile standard_profile(Aspect aspect,unsigned w,unsigned h) noexcept {
     if(aspect==Aspect::classic)return LaunchProfile::classic_requested;
