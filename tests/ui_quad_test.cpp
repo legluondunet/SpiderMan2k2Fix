@@ -312,7 +312,7 @@ int main() {
     if(!bounds(tinted,bb)||!map(tinted,out,1920,1080)||
        enlarge_frontend_menu_text(tinted,out,bb,1920,1080)!=FrontendMenuText::none)return 84;
     // Actual build 94 Windows 1920x1200 carousel and animated START
-    // sample. Keep its original mapped geometry, without a second scale.
+    // sample. Test a separate guarded label scale, not generic menu sizing.
     Quad carousel{{{960,280,.000749167f,749167.f,0xffffffff,.001953125f,.001953125f},
                    {1728,280,.000749167f,749167.f,0xffffffff,.998046875f,.001953125f},
                    {960,920,.000749167f,749167.f,0xffffffff,.001953125f,.998046875f},
@@ -327,12 +327,46 @@ int main() {
                 {1298.23f,605.362f,.000331667f,331667.f,0xffffffff,.765625f,.263671875f}}};
     if(!bounds(start,bb)||!map(start,out,1920,1200))return 87;
     const auto start_mapped=out;
-    if(enlarge_frontend_menu_text(start,out,bb,1920,1200,context.seen())!=FrontendMenuText::none||
-       enlarge_frontend_menu_text(start,out,bb,1920,1200)!=FrontendMenuText::none)return 88;
+    constexpr float carousel_scale=1.8f;
+    if(enlarge_frontend_menu_text(start,out,bb,1920,1200,context.seen())!=FrontendMenuText::entry||
+       !bounds(out,after)||std::fabs(after.b-after.t-(bb.b-bb.t)*carousel_scale)>.02f||
+       std::fabs(after.t-(576.f+(bb.t-576.f)*carousel_scale))>.02f)return 88;
+    const auto start_scaled=out;
+    if(std::fabs(after.l-(1280.f+(bb.l-1344.f)*carousel_scale))>.02f||
+       std::fabs(after.r-after.l-(bb.r-bb.l)*carousel_scale)>.02f)return 89;
+    auto next_start=start;for(auto& v:next_start)v.x+=25.f;
+    if(!bounds(next_start,bb)||!map(next_start,out,1920,1200)||
+       enlarge_frontend_menu_text(next_start,out,bb,1920,1200,context.seen())!=FrontendMenuText::entry||
+       std::fabs(out[0].x-start_scaled[0].x-25.f*carousel_scale)>.02f)return 189;
+    if(!bounds(start,bb)||!map(start,out,1920,1200)||
+       enlarge_frontend_menu_text(start,out,bb,1920,1200)!=FrontendMenuText::none)return 190;
     for(std::size_t i=0;i<out.size();++i)
-        if(out[i].x!=start_mapped[i].x||out[i].y!=start_mapped[i].y)return 89;
-    // Even a smaller width-fitted carousel glyph must not be changed
-    // during the recognized carousel pass.
+        if(out[i].x!=start_mapped[i].x||out[i].y!=start_mapped[i].y)return 191;
+    // Synthetic smaller translucent trail uses the historically observed
+    // second depth and the same atlas. Its offset and relative size
+    // must use exactly the same transform as the foreground.
+    auto small_start=start;
+    for(auto& v:small_start){
+        v.x=1344.f+(v.x-1344.f)*.6f+4.f;
+        v.y=580.f+(v.y-580.f)*.6f-6.f;
+        v.z=.000248333f;v.rhw=248333.f;v.diffuse=0x80ffffffu;
+    }
+    if(!bounds(small_start,bb)||!map(small_start,out,1920,1200)||
+       enlarge_frontend_menu_text(small_start,out,bb,1920,1200,true)!=FrontendMenuText::entry||
+       !bounds(out,after)||std::fabs((after.b-after.t)-carousel_scale*(bb.b-bb.t))>.02f)return 192;
+    for(std::size_t i=0;i<out.size();++i) {
+        if(std::fabs((out[i].x-start_scaled[i].x)-(small_start[i].x-start[i].x)*carousel_scale)>.02f||
+           std::fabs((out[i].y-start_scaled[i].y)-(small_start[i].y-start[i].y)*carousel_scale)>.02f||
+           out[i].diffuse!=small_start[i].diffuse||out[i].z!=small_start[i].z||
+           out[i].u!=small_start[i].u||out[i].v!=small_start[i].v)return 193;
+    }
+    if(!bounds(carousel,bb)||!map(carousel,out,1920,1200)||
+       enlarge_frontend_menu_text(carousel,out,bb,1920,1200,true)!=FrontendMenuText::none)return 194;
+    auto wrong_carousel_atlas=small_start;
+    for(auto& v:wrong_carousel_atlas)if(v.v>.2f)v.v+=.01f;
+    if(!bounds(wrong_carousel_atlas,bb)||!map(wrong_carousel_atlas,out,1920,1200)||
+       enlarge_frontend_menu_text(wrong_carousel_atlas,out,bb,1920,1200,true)!=FrontendMenuText::none)return 195;
+    // A central submenu glyph must not be changed during the carousel pass.
     auto submenu=menu_next;
     for(auto& v:submenu)v.y+=54.f;
     if(!bounds(submenu,bb)||!map(submenu,out,1920,1200)||
