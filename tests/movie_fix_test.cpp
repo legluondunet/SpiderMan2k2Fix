@@ -295,6 +295,25 @@ int main() {
     };
     if(target(mi::poll_at)!=mi::cave||target(mi::absolute_at)!=0x4222ff||
        target(mi::cave+0x2b)!=0x422555||target(mi::cave+0x36)!=0x4224db)return 84;
+    // The longer opt-in poll trial must fail closed on non-padding.
+    auto joy=mouse;
+    if(mi::isolate_joystick_poll(joy)||joy!=mouse)return 239;
+    std::fill(joy.begin()+mi::cave+mi::thunk.size(),joy.begin()+mi::cave+mi::joystick_thunk.size(),0xcc);
+    const auto joy_before=joy;
+    auto joy_expected=joy;
+    std::copy(mi::joystick_thunk.begin(),mi::joystick_thunk.end(),joy_expected.begin()+mi::cave);
+    if(!mi::isolate_joystick_poll(joy)||joy!=joy_expected)return 240;
+    if(mi::isolate_joystick_poll(joy)||joy!=joy_expected)return 241;
+    auto joy_target=[&](std::size_t at) {
+        return static_cast<std::uint32_t>(at+5)+movie_scale_patch::get32(joy,at+1);
+    };
+    if(joy_target(mi::cave+0x37)!=0x422555||joy_target(mi::cave+0x42)!=0x4224db||
+       joy_target(mi::cave+0x4d)!=mi::cave+0x62||joy_target(mi::cave+0x58)!=mi::cave+0x62||
+       joy_target(mi::cave+0x5d)!=0x422555)return 242;
+    for(auto at:{mi::poll_at,mi::cave,mi::cave+mi::thunk.size()}) {
+        auto wrong=joy_before;wrong[at]^=1;const auto saved=wrong;
+        if(mi::isolate_joystick_poll(wrong)||wrong!=saved)return 243;
+    }
     // Native mapping isolation: preserve mouse/keyboard selector paths
     // and fail before writing on any signature mismatch.
     namespace gm=native_gamepad_mapping_patch;

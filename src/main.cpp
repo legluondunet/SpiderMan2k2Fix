@@ -2313,9 +2313,19 @@ public:
             std::cout<<"mouse_input_trial=applied directinput_state=neutral absolute_axis=native_state cursor_visibility=game_client_only_requested\n";
 
             native_gamepad_mapping_patch::apply(image);
+            wchar_t poll_value[16]{};
+            const DWORD poll_length=GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_JOYSTICK_POLL",poll_value,16);
+            require(poll_length<16,"Invalid SPIDERMAN2K2FIX_JOYSTICK_POLL value");
+            const std::wstring poll_mode=poll_length?poll_value:L"isolated";
+            require(poll_mode==L"isolated"||poll_mode==L"native",
+                "SPIDERMAN2K2FIX_JOYSTICK_POLL must be isolated or native");
+            const bool joystick_isolated=poll_mode==L"isolated"&&mouse_input_patch::isolate_joystick_poll(image);
+            std::cout<<"joystick_poll_trial="<<(joystick_isolated?"applied":(poll_mode==L"native"?"disabled":"blocked_padding"))
+                <<" buffer_size=272 native_conversion=preserved\n";
             keyboard_defaults_patch::apply(image);
             std::cout<<"keyboard_defaults=modern scope=derived_executable existing_saved_bindings_preserved=1\n";
-            std::cout<<"native_gamepad_mapping_trial=applied scope=joystick_logical_object_lookup native_poll=unchanged keyboard=unchanged\n";
+            std::cout<<"native_gamepad_mapping_trial=applied scope=joystick_logical_object_lookup native_poll="
+                <<(joystick_isolated?"joystick_bypassed":"unchanged")<<" keyboard=unchanged\n";
         }
         if(options.global_font_trial) {
             require(hd&&options.ui_test,"Global native font trial requires isolated typography");
