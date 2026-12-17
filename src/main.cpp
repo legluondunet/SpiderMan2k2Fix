@@ -2279,8 +2279,23 @@ public:
             }
             if(options.fov_trial) {
                 fov_test::apply(image);
-                fov_test::apply_visibility(image);
-                std::cout<<"fov_trial_applied=1\nfov_trial_scope=projection_and_visibility\nfov_culling_corrected=1\nfov_culling_source=active_projection_matrix stages=sphere_and_box\n";
+                // Session-local A/B diagnostic; preserve the widened projection
+                // and all other integrated features in every mode.
+                wchar_t culling_value[16]{};
+                const DWORD culling_length=GetEnvironmentVariableW(
+                    L"SPIDERMAN2K2FIX_CULLING",culling_value,16);
+                require(culling_length<16,"Invalid SPIDERMAN2K2FIX_CULLING value");
+                const std::wstring culling=culling_length?culling_value:L"corrected";
+                require(culling==L"native"||culling==L"corrected"||culling==L"relaxed",
+                        "SPIDERMAN2K2FIX_CULLING must be native, corrected or relaxed");
+                const bool native=culling==L"native",relaxed=culling==L"relaxed";
+                if(!native)fov_test::apply_visibility(image,relaxed);
+                std::cout<<"fov_trial_applied=1\nfov_trial_scope="
+                    <<(native?"projection_only":"projection_and_visibility")
+                    <<"\nfov_culling_corrected="<<(!native)
+                    <<"\nfov_culling_mode="<<(native?"native":relaxed?"relaxed":"corrected")
+                    <<"\nfov_culling_source="<<(native?"native_angle":relaxed?"expanded_projection_angle":"active_projection_matrix")
+                    <<" stages=sphere_and_box\n";
             }
             if(audio_)std::cout<<"audio_focus_hd_combined=1\n";
             std::cout<<"movie_scale_import_requested=1\n";

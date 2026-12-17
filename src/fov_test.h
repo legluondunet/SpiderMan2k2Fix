@@ -43,21 +43,44 @@ inline constexpr std::array<VisibilitySite,2> visibility_sites{{
      {0xdd,0xd8,0xd9,0xe8,0xd9,0x47,0x60,0xd9,0xf3,0xd9,0xfb,
       0xd9,0x5c,0x24,0x1c,0xd9,0x5c,0x24,0x18,0xe9,0xcb,0xf8,0xff,0xff}}
 }};
+// Diagnostic only: double the numerator of atan2(1,M00), producing
+// atan2(2,M00). This expands the visibility angle without touching the
+// projection, adding x87 stack depth, or disabling near/far tests.
+// FXCH ST(1); FADD ST(0),ST(0); FXCH ST(1) immediately before FPATAN.
+inline constexpr std::array<unsigned char,30> relaxed_visibility_thunk(const VisibilitySite& site) {
+    std::array<unsigned char,30> out{};
+    for(std::size_t i=0;i<7;++i)out[i]=site.thunk[i];
+    constexpr std::array<unsigned char,6> expand{0xd9,0xc9,0xd8,0xc0,0xd9,0xc9};
+    for(std::size_t i=0;i<expand.size();++i)out[7+i]=expand[i];
+    for(std::size_t i=7;i<20;++i)out[i+6]=site.thunk[i];
+    const auto relative=static_cast<std::uint32_t>(
+        static_cast<std::int64_t>(site.at+site.original.size())-
+        static_cast<std::int64_t>(site.cave+out.size()));
+    for(unsigned i=0;i<4;++i)out[26+i]=static_cast<unsigned char>(relative>>(8*i));
+    return out;
+}
+static_assert(relaxed_visibility_thunk(visibility_sites[0])[25]==0xe9);
+static_assert(relaxed_visibility_thunk(visibility_sites[0])[26]==0x5c);
+static_assert(relaxed_visibility_thunk(visibility_sites[1])[26]==0xc5);
+static_assert(visibility_sites[0].cave+30<=visibility_sites[1].cave);
 // Guard both sites and both caves before publishing either change.
 // Called only for a verified private image with the widened projection.
-inline void apply_visibility(std::vector<unsigned char>& b) {
+inline void apply_visibility(std::vector<unsigned char>& b,bool relaxed=false) {
     if(b.size()!=movie_fix::image_size||
        !std::equal(replacement.begin(),replacement.end(),b.begin()+at)||
        !std::equal(reference_scale.begin(),reference_scale.end(),b.begin()+constant_at))
         throw std::runtime_error("US 1.3 visibility patch requires widened projection");
     for(const auto& site:visibility_sites)
         if(!std::equal(site.original.begin(),site.original.end(),b.begin()+site.at)||
-           !std::all_of(b.begin()+site.cave,b.begin()+site.cave+site.thunk.size(),
+           !std::all_of(b.begin()+site.cave,b.begin()+site.cave+(relaxed?30:site.thunk.size()),
                         [](unsigned char v){return v==0xcc;}))
             throw std::runtime_error("US 1.3 visibility patch layout mismatch");
     for(const auto& site:visibility_sites) {
         std::copy(site.branch.begin(),site.branch.end(),b.begin()+site.at);
-        std::copy(site.thunk.begin(),site.thunk.end(),b.begin()+site.cave);
+        if(relaxed) {
+            const auto thunk=relaxed_visibility_thunk(site);
+            std::copy(thunk.begin(),thunk.end(),b.begin()+site.cave);
+        } else std::copy(site.thunk.begin(),site.thunk.end(),b.begin()+site.cave);
     }
 }
 inline constexpr bool eligible(int w,int h,graphics::Aspect aspect) {
