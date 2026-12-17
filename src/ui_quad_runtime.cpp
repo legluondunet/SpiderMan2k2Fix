@@ -51,6 +51,17 @@ bool ui_enabled() noexcept {
     return enabled;
 }
 int widget_width=0,widget_height=0;
+enum class SpiderTrial {original,matrix,viewport};
+SpiderTrial spider_trial() noexcept {
+    static const auto mode=[] {
+        wchar_t value[16]{};
+        GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_MENU_SPIDER",value,16);
+        if(std::wcscmp(value,L"viewport")==0)return SpiderTrial::viewport;
+        if(std::wcscmp(value,L"matrix")==0)return SpiderTrial::matrix;
+        return SpiderTrial::original;
+    }();
+    return mode;
+}
 bool combat_geometry_enabled() noexcept;
 bool frontend_geometry_enabled() noexcept;
 bool script_geometry_enabled() noexcept;
@@ -570,6 +581,7 @@ struct Snapshot {
 } snapshot;
 ui_quad::FrontendCarouselContext frontend_carousel;
 thread_local ui_quad::FrontendCarouselContext sdl_menu_frame;
+thread_local void* last_carousel_device=nullptr;
 thread_local void* sdl_pause_frame_device=nullptr;
 thread_local void* sdl_exit_frame_device=nullptr;
 thread_local unsigned sdl_exit_frame_panels=0;
@@ -584,8 +596,42 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
     const auto draw=method<Draw>(d,72);
     if(primitive!=5||count!=2||stride!=sizeof(ui_quad::Vertex)||!vertices) {
         if(stride==64)combat_panel_seen=false;
-        // The second native path is observed only while capturing.
-        // Never reinterpret or transform its vertex memory.
+        // A/B trial at the measured fixed-function carousel mesh draw.
+        // Do not touch vertices, projection matrices, or other draws.
+        if(vertices&&spider_trial()==SpiderTrial::viewport&&ui_enabled()&&
+           frontend_geometry_enabled()&&!combat_geometry_enabled()&&
+           (sdl_menu_frame.seen()||last_carousel_device==d)&&
+           primitive==5&&count==1056&&stride==64) {
+            DWORD shader=0;Viewport native{};
+            using SetView=HRESULT (WINAPI*)(void*,const Viewport*);
+            compass_layout::CarouselViewport corrected{};
+            if(SUCCEEDED(method<GetShader>(d,77)(d,&shader))&&
+               compass_layout::carousel_draw(true,false,true,primitive,count,stride,shader)&&
+               SUCCEEDED(method<GetView>(d,41)(d,&native))&&native.x==0&&native.y==0&&
+               native.width==unsigned(widget_width)&&native.height==unsigned(widget_height)&&
+               compass_layout::carousel_viewport(int(native.width),int(native.height),corrected)) {
+                auto narrowed=native;
+                narrowed.x=DWORD(corrected.x);narrowed.width=DWORD(corrected.width);
+                const auto set=method<SetView>(d,40);
+                const auto hr=set(d,&narrowed);
+                if(SUCCEEDED(hr)) {
+                    const auto drawn=draw(d,primitive,count,vertices,stride);
+                    const auto restored=set(d,&native);
+                    static unsigned reports=0;
+                    if(reports<4||FAILED(restored)) {
+                        ++reports;
+                        try{std::ostringstream line;line<<"menu_spider_render=viewport_trial"
+                            <<" original="<<native.width<<"x"<<native.height
+                            <<" corrected_x="<<narrowed.x<<" corrected_width="<<narrowed.width
+                            <<" draw_hr=0x"<<std::hex<<static_cast<unsigned long>(drawn)
+                            <<" restore_hr=0x"<<static_cast<unsigned long>(restored)<<std::dec<<"\n";
+                            log_line(line.str(),true);}catch(...){}
+                    }
+                    return FAILED(restored)&&SUCCEEDED(drawn)?restored:drawn;
+                }
+            }
+        }
+        // Other native 3D draws remain unchanged; observe only on F7.
         if(stride==64&&snapshot.active(GetTickCount64())) {
             try {
                 DWORD shader=0;
@@ -1100,6 +1146,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     poll_backbuffer_screenshot(d,loading_window_focused(observed_focus_window)&&
         (!override_window||override_window==observed_focus_window));
     const HRESULT result=method<LoadingPresent>(d,15)(d,source,dest,override_window,dirty);
+    last_carousel_device=result==S_OK&&frontend_geometry_enabled()&&sdl_menu_frame.seen()?d:nullptr;
     observe_presented_menu_title(result==S_OK);
     if(!combo_atlas_used||result!=S_OK||combo_atlas_device!=d)release_combo_atlas();
     combo_atlas_used=false;
@@ -1276,12 +1323,7 @@ extern "C" void __cdecl SpiderMan2k2FixWidgetTransform(const void* widget,const 
         const bool type_ok=ReadProcessMemory(GetCurrentProcess(),widget,&type,sizeof(type),&got)&&
             got==sizeof(type)&&type==image+0x4a4740u;
         spider_owned=compass_layout::carousel_candidate(mapped,true,false,type_ok,x,y);
-        static const bool narrow=[]{
-            wchar_t v[16]{};
-            return !(GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_MENU_SPIDER",v,16)==8&&
-                std::wcscmp(v,L"original")==0);
-        }();
-        if(spider_owned&&narrow) {
+        if(spider_owned&&spider_trial()==SpiderTrial::matrix) {
             compass_layout::Matrix matrix{};
             std::memcpy(matrix.data(),output,sizeof(matrix));
             spider_narrowed=compass_layout::narrow_horizontal(matrix,widget_width,widget_height);
