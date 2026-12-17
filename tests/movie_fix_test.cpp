@@ -214,6 +214,23 @@ int main() {
     if(portal_image!=portal_expected)return 246;
     try{fov_test::apply_portal_trial(portal_image);return 247;}catch(const std::runtime_error&){}
     if(portal_image!=portal_expected)return 248;
+    // Entity plane diagnostic: exact six-byte conditional jump only.
+    auto entity_image=fov;
+    std::copy(fov_test::entity_plane_original.begin(),fov_test::entity_plane_original.end(),
+              entity_image.begin()+fov_test::entity_plane_site);
+    const auto entity_before=entity_image;
+    for(std::size_t i=0;i<fov_test::entity_plane_original.size();++i) {
+        auto wrong=entity_before;wrong[fov_test::entity_plane_site+i]^=1;
+        const auto saved=wrong;
+        try{fov_test::apply_entity_plane_trial(wrong);return 249;}catch(const std::runtime_error&){}
+        if(wrong!=saved)return 250;
+    }
+    auto entity_expected=entity_before;
+    std::fill_n(entity_expected.begin()+fov_test::entity_plane_site+7,6,0x90);
+    fov_test::apply_entity_plane_trial(entity_image);
+    if(entity_image!=entity_expected)return 251;
+    try{fov_test::apply_entity_plane_trial(entity_image);return 252;}catch(const std::runtime_error&){}
+    if(entity_image!=entity_expected)return 253;
     // Keep later independent patch fixtures at their previous baseline.
     fov=unpatched_visibility;
     std::copy(script_observer_patch::original.begin(),script_observer_patch::original.end(),fov.begin()+script_observer_patch::call_at);

@@ -102,6 +102,26 @@ inline void apply_portal_trial(std::vector<unsigned char>& b) {
         throw std::runtime_error("US 1.3 portal traversal trial layout mismatch");
     b[portal_site+3]=0xeb; // JE -> JMP, same short displacement
 }
+// Separate world entity list construction: VA 0x634c50, called
+// via 0x404408 from 0x62792a. After native entity flag/type checks,
+// the call at 0x634e19 goes via 0x40569b to 0x7c84a0, testing a
+// four-float sphere against a vector of 16-byte planes. Diagnostic:
+// ignore only the rejection at this specific render-list call site.
+// Keep the call, all other callers, distance fading, entity flags,
+// and downstream NGL mesh rejection unchanged.
+inline constexpr std::size_t entity_plane_site=0x234e19;
+inline constexpr std::array<unsigned char,19> entity_plane_original{
+    0xe8,0x7d,0x08,0xdd,0xff,0x84,0xc0,0x0f,0x84,0xd9,0x02,0x00,0x00,
+    0x8b,0x54,0x24,0x14,0x8b,0x8a
+};
+static_assert(entity_plane_site+13+0x2d9==0x2350ff);
+inline void apply_entity_plane_trial(std::vector<unsigned char>& b) {
+    if(b.size()!=movie_fix::image_size||
+       !std::equal(entity_plane_original.begin(),entity_plane_original.end(),
+                   b.begin()+entity_plane_site))
+        throw std::runtime_error("US 1.3 entity plane trial layout mismatch");
+    std::fill_n(b.begin()+entity_plane_site+7,6,0x90);
+}
 inline constexpr bool eligible(int w,int h,graphics::Aspect aspect) {
     // Limit this first trial to ordinary widescreen and the current HD
     // resolution range; visibility correction shares this eligibility.
