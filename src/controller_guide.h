@@ -35,24 +35,18 @@ inline std::vector<ui_quad::Quad> page(Family f,int w,int h,const ui_quad::Verte
     std::vector<ui_quad::Quad> out;
     if(w<640||h<480||w>2048||h>2048)return out;
     const auto canvas=graphics::fit_4_3(w,h);
-    const float scale=.00066f*canvas.h;
     using namespace video_information_render;
+    const float scale=menu_style::controller_body*canvas.h;
     constexpr std::array<unsigned,7> left_rows{{0,1,2,4,3,5,12}};
     constexpr std::array<unsigned,6> right_rows{{6,7,8,9,10,11}};
     const auto column=[&](const auto& indices,float l,float r) {
-        for(auto i:indices) {
-            const auto& row=rows[i];
-            if(text_width(row.action,scale)+text_width(control(row,f),scale)>.92f*(r-l))
-                return false;
-        }
+        std::vector<TextRow> entries;
+        entries.reserve(indices.size());
         for(unsigned j=0;j<indices.size();++j) {
             const auto& row=rows[indices[j]];
-            const float y=canvas.y+(.245f+.079f*j)*canvas.h;
-            text(out,row.action,l,y,scale,original);
-            const auto label=control(row,f);
-            text(out,label,r-text_width(label,scale),y,scale,original);
+            entries.push_back({row.action,control(row,f),canvas.y+(.245f+.079f*j)*canvas.h});
         }
-        return true;
+        return append_rows(out,entries,{l,r,scale,.92f},original);
     };
     out.reserve(256);
     if(!column(left_rows,canvas.x+.065f*canvas.w,canvas.x+.46f*canvas.w)||
@@ -138,17 +132,17 @@ struct Evidence {
     void reset() noexcept {*this={};}
     bool ready() const noexcept {return mattes==3&&arrows==3;}
 };
-inline std::vector<ui_quad::Quad> footer_page(Family f,int w,int h,const ui_quad::Vertex& original) {
+inline std::vector<ui_quad::Quad> footer_page(Family f,int w,int h,const ui_quad::Vertex& original,bool centered=false) {
     std::vector<ui_quad::Quad> out;
     if(w<640||h<480||w>2048||h>2048)return out;
     const auto canvas=graphics::fit_4_3(w,h);
     const auto label=footer(f);
-    const float scale=.00052f*h;
     using namespace video_information_render;
+    const float scale=centered?menu_style::controller_footer*canvas.h:menu_style::legacy_footer*h;
     // Native arrows are asymmetric, centered around x=.35 of original
     // screen space before the existing 4:3 map.
-    const float center=canvas.x+.35f*canvas.w;
-    text(out,label,center-text_width(label,scale)*.5f,.87f*h,scale,original);
+    const float center=canvas.x+(centered?.5f:.35f)*canvas.w;
+    centered_text(out,label,center,.87f*h,scale,original);
     return out;
 }
 }

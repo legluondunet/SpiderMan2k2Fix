@@ -89,5 +89,27 @@ int main() {
     g[2]={};multi.update(g);
     g[2].buttons=1;
     if(multi.update(g).owner!=2)return 31;
+    // Prompt ownership does not follow an idle connected pad, and
+    // switching to keyboard does not change the actual gameplay owner.
+    PromptSource prompts;Result ready{1,true,false};Sample input{};
+    prompts.update(ready,input);
+    if(prompts.owner())return 32;
+    input.buttons=1;prompts.update(ready,input);
+    if(prompts.owner()!=1)return 33;
+    prompts.keyboard();prompts.update(ready,input);
+    if(prompts.owner())return 34; // held button does not reclaim
+    input={};prompts.update(ready,input);
+    input.buttons=1u<<6;prompts.update(ready,input);
+    if(prompts.owner()!=1)return 35; // actual Start switches prompts
+    input={};prompts.update(ready,input);
+    input.axes[0]=20000;prompts.update({2,true,true},input);
+    if(prompts.owner())return 36; // ambiguous claim not accepted
+    prompts.update({2,true,false},{});
+    prompts.update({2,true,false},input);
+    if(prompts.owner()!=2)return 37;
+    prompts.update({2,false,false},{});
+    if(prompts.owner())return 38;
+    prompts.update({2,true,false},{});
+    if(prompts.owner())return 39;
     return 0;
 }
