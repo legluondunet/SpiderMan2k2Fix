@@ -51,11 +51,12 @@ bool ui_enabled() noexcept {
     return enabled;
 }
 int widget_width=0,widget_height=0;
-enum class SpiderTrial {original,matrix,viewport};
+enum class SpiderTrial {original,matrix,viewport,viewport_all};
 SpiderTrial spider_trial() noexcept {
     static const auto mode=[] {
         wchar_t value[16]{};
         GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_MENU_SPIDER",value,16);
+        if(std::wcscmp(value,L"viewport_all")==0)return SpiderTrial::viewport_all;
         if(std::wcscmp(value,L"viewport")==0)return SpiderTrial::viewport;
         if(std::wcscmp(value,L"matrix")==0)return SpiderTrial::matrix;
         return SpiderTrial::original;
@@ -594,45 +595,67 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                                                     const void* vertices,UINT stride) {
     if(!d)return E_POINTER;
     const auto draw=method<Draw>(d,72);
-    if(primitive!=5||count!=2||stride!=sizeof(ui_quad::Vertex)||!vertices) {
-        if(stride==64)combat_panel_seen=false;
-        // A/B trial at the measured fixed-function carousel mesh draw.
-        // Do not touch vertices, projection matrices, or other draws.
-        if(vertices&&spider_trial()==SpiderTrial::viewport&&ui_enabled()&&
-           frontend_geometry_enabled()&&!combat_geometry_enabled()&&
-           (sdl_menu_frame.seen()||last_carousel_device==d)&&
-           primitive==5&&count==1056&&stride==64) {
-            DWORD shader=0;Viewport native{};
-            using SetView=HRESULT (WINAPI*)(void*,const Viewport*);
-            compass_layout::CarouselViewport corrected{};
-            if(SUCCEEDED(method<GetShader>(d,77)(d,&shader))&&
-               compass_layout::carousel_draw(true,false,true,primitive,count,stride,shader)&&
-               SUCCEEDED(method<GetView>(d,41)(d,&native))&&native.x==0&&native.y==0&&
-               native.width==unsigned(widget_width)&&native.height==unsigned(widget_height)&&
-               compass_layout::carousel_viewport(int(native.width),int(native.height),corrected)) {
-                auto narrowed=native;
-                narrowed.x=DWORD(corrected.x);narrowed.width=DWORD(corrected.width);
-                const auto set=method<SetView>(d,40);
-                const auto hr=set(d,&narrowed);
-                if(SUCCEEDED(hr)) {
-                    const auto drawn=draw(d,primitive,count,vertices,stride);
-                    const auto restored=set(d,&native);
-                    static unsigned reports=0;
-                    if(reports<4||FAILED(restored)) {
-                        ++reports;
-                        try{std::ostringstream line;line<<"menu_spider_render=viewport_trial"
-                            <<" original="<<native.width<<"x"<<native.height
-                            <<" corrected_x="<<narrowed.x<<" corrected_width="<<narrowed.width
-                            <<" draw_hr=0x"<<std::hex<<static_cast<unsigned long>(drawn)
-                            <<" restore_hr=0x"<<static_cast<unsigned long>(restored)<<std::dec<<"\n";
-                            log_line(line.str(),true);}catch(...){}
+    const bool buffered=stride==0x80000040u;
+    using DrawBuffered=HRESULT (WINAPI*)(void*,UINT,UINT,UINT);
+    const auto forward=[&]() {
+        return buffered?method<DrawBuffered>(d,70)(d,primitive,
+            static_cast<UINT>(reinterpret_cast<std::uintptr_t>(vertices)),count):
+            draw(d,primitive,count,vertices,stride);
+    };
+    if(buffered||primitive!=5||count!=2||stride!=sizeof(ui_quad::Vertex)||!vertices) {
+        if(stride==64||buffered)combat_panel_seen=false;
+        const auto trial=spider_trial();
+        const bool carousel=ui_enabled()&&frontend_geometry_enabled()&&!combat_geometry_enabled()&&
+            (sdl_menu_frame.seen()||last_carousel_device==d);
+        if((buffered||stride==64)&&carousel) {
+            DWORD shader=0;
+            const auto shader_hr=method<GetShader>(d,77)(d,&shader);
+            try {
+                static ui_quad::CaptureSet<32> signatures;
+                ui_quad::CaptureKey key{int(primitive),buffered?1:0,int(count>65535?65535:count),
+                    int(shader&0xffffu),int(shader>>16),FAILED(shader_hr)?1:0,0};
+                if(signatures.insert(key)) {
+                    std::ostringstream line;line<<"menu_spider_mesh=observed path="<<(buffered?"buffered":"up")
+                        <<" primitive="<<primitive<<" count="<<count<<" fvf=0x"<<std::hex<<shader
+                        <<" query_hr=0x"<<static_cast<unsigned long>(shader_hr)<<std::dec<<"\n";
+                    log_line(line.str(),true);
+                }
+            }catch(...){}
+            const bool exact=!buffered&&vertices&&primitive==5&&count==1056&&shader==0x4d2;
+            const bool all=(buffered||vertices)&&primitive==5&&count>0&&count<=65535&&shader==0x4d2;
+            if(SUCCEEDED(shader_hr)&&((trial==SpiderTrial::viewport&&exact)||
+                                      (trial==SpiderTrial::viewport_all&&all))) {
+                Viewport native{};
+                using SetView=HRESULT (WINAPI*)(void*,const Viewport*);
+                compass_layout::CarouselViewport corrected{};
+                if(SUCCEEDED(method<GetView>(d,41)(d,&native))&&native.x==0&&native.y==0&&
+                   native.width==unsigned(widget_width)&&native.height==unsigned(widget_height)&&
+                   compass_layout::carousel_viewport(int(native.width),int(native.height),corrected)) {
+                    auto narrowed=native;
+                    narrowed.x=DWORD(corrected.x);narrowed.width=DWORD(corrected.width);
+                    const auto set=method<SetView>(d,40);
+                    if(SUCCEEDED(set(d,&narrowed))) {
+                        const auto drawn=forward();
+                        const auto restored=set(d,&native);
+                        static unsigned reports[2]{};
+                        auto& n=reports[buffered?1:0];
+                        if(n<4||FAILED(restored)) {
+                            ++n;
+                            try{std::ostringstream line;line<<"menu_spider_render=viewport_trial"
+                                <<" path="<<(buffered?"buffered":"up")<<" count="<<count
+                                <<" original="<<native.width<<"x"<<native.height
+                                <<" corrected_x="<<narrowed.x<<" corrected_width="<<narrowed.width
+                                <<" draw_hr=0x"<<std::hex<<static_cast<unsigned long>(drawn)
+                                <<" restore_hr=0x"<<static_cast<unsigned long>(restored)<<std::dec<<"\n";
+                                log_line(line.str(),true);}catch(...){}
+                        }
+                        return FAILED(restored)&&SUCCEEDED(drawn)?restored:drawn;
                     }
-                    return FAILED(restored)&&SUCCEEDED(drawn)?restored:drawn;
                 }
             }
         }
-        // Other native 3D draws remain unchanged; observe only on F7.
-        if(stride==64&&snapshot.active(GetTickCount64())) {
+        // Never reinterpret the buffered start vertex as a pointer.
+        if(!buffered&&stride==64&&snapshot.active(GetTickCount64())) {
             try {
                 DWORD shader=0;
                 const auto hr=method<GetShader>(d,77)(d,&shader);
@@ -647,7 +670,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 }
             }catch(...) {}
         }
-        return draw(d,primitive,count,vertices,stride);
+        return forward();
     }
     const void* chosen=vertices;
     auto combo_action=combo_prompts::Action::none;

@@ -110,6 +110,14 @@ int main() {
     std::copy(ui_quad_patch::widget_original.begin(),ui_quad_patch::widget_original.end(),pe.begin()+ui_quad_patch::widget_call);
     std::fill_n(pe.begin()+ui_quad_patch::widget_cave,ui_quad_patch::widget_thunk.size(),0xcc);
     std::copy(ui_quad_patch::other_original.begin(),ui_quad_patch::other_original.end(),pe.begin()+ui_quad_patch::other_call);
+    std::copy(ui_quad_patch::buffered_original.begin(),ui_quad_patch::buffered_original.end(),
+              pe.begin()+ui_quad_patch::buffered_call);
+    std::fill_n(pe.begin()+ui_quad_patch::buffered_cave,ui_quad_patch::buffered_thunk.size(),0xcc);
+    for(const auto at:{ui_quad_patch::buffered_call,ui_quad_patch::buffered_cave}) {
+        auto wrong=pe;wrong[at]^=1;const auto before=wrong;
+        try{ui_quad_patch::apply(wrong);return 111;}catch(const std::runtime_error&){}
+        if(wrong!=before)return 112;
+    }
     auto invalid=pe;invalid[ui_quad_patch::call_at]^=1;
     auto saved=invalid;
     try{ui_quad_patch::apply(invalid);return 23;}catch(const std::runtime_error&){}
@@ -127,6 +135,10 @@ int main() {
     try{ui_quad_patch::apply(bad_other);return 26;}catch(const std::runtime_error&){}
     if(bad_other!=bad_saved)return 27;
     ui_quad_patch::apply(pe);
+    if(!std::equal(ui_quad_patch::buffered_branch.begin(),ui_quad_patch::buffered_branch.end(),
+                   pe.begin()+ui_quad_patch::buffered_call)||
+       !std::equal(ui_quad_patch::buffered_thunk.begin(),ui_quad_patch::buffered_thunk.end(),
+                   pe.begin()+ui_quad_patch::buffered_cave))return 113;
     if(!std::equal(ui_quad_patch::other_branch.begin(),ui_quad_patch::other_branch.end(),
                    pe.begin()+ui_quad_patch::other_call))return 28;
     if(get32(pe,extra+0x120)!=extra_rva+0x140||get32(pe,extra+0x124)!=extra_rva+0x180||

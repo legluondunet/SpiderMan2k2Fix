@@ -23,6 +23,21 @@ inline constexpr std::array<unsigned char,38> thunk{
 inline constexpr std::size_t other_call=0x40a041;
 inline constexpr std::array<unsigned char,6> other_original{0xff,0x92,0x20,0x01,0,0};
 inline constexpr std::array<unsigned char,6> other_branch{0xe8,0x9a,0x0a,0,0,0x90};
+// The same native mesh routine has a separate DrawPrimitive path
+// (vertex buffer). Adapt its four stdcall arguments to the existing
+// five-argument export with a private sentinel stride. The runtime
+// forwards to vtable slot 70, never treating start_vertex as memory.
+inline constexpr std::size_t buffered_call=0x409fdd,buffered_cave=0x40a060;
+inline constexpr std::array<unsigned char,6> buffered_original{0xff,0x91,0x18,0x01,0,0};
+inline constexpr std::array<unsigned char,6> buffered_branch{0xe8,0x7e,0,0,0,0x90};
+inline constexpr std::array<unsigned char,39> buffered_thunk{
+    0x68,0x40,0,0,0x80,
+    0xff,0x74,0x24,0x10,0xff,0x74,0x24,0x18,
+    0xff,0x74,0x24,0x14,0xff,0x74,0x24,0x14,
+    0xe8,0,0,0,0,0x58,0xff,0x90,0xea,0x10,0x0a,0x01,
+    0x83,0xc4,0x14,0xc2,0x10,0
+};
+static_assert(buffered_cave+26+0x010a10ea==cave+25+0x010a066b);
 // The seven original entity_widget transform callsites share this thunk.
 inline constexpr std::size_t widget_call=0x5033,widget_cave=0x3c0830;
 inline constexpr std::array<unsigned char,5> widget_original{0xe9,0xe8,0xb6,0x3b,0};
@@ -40,6 +55,9 @@ inline void apply(std::vector<unsigned char>& b) {
        !std::all_of(b.begin()+extra+0x170,b.begin()+extra+0x200,[](unsigned char v){return v==0;})||
        !std::equal(widget_original.begin(),widget_original.end(),b.begin()+widget_call)||
        !std::all_of(b.begin()+widget_cave,b.begin()+widget_cave+widget_thunk.size(),[](unsigned char v){return v==0xcc;})||
+       !std::equal(buffered_original.begin(),buffered_original.end(),b.begin()+buffered_call)||
+       !std::all_of(b.begin()+buffered_cave,b.begin()+buffered_cave+buffered_thunk.size(),
+                   [](unsigned char v){return v==0xcc;})||
        !std::equal(other_original.begin(),other_original.end(),b.begin()+other_call)||
        !std::equal(original.begin(),original.end(),b.begin()+call_at)||
        !std::all_of(b.begin()+cave,b.begin()+cave+thunk.size(),[](unsigned char v){return v==0xcc;}))
@@ -58,6 +76,8 @@ inline void apply(std::vector<unsigned char>& b) {
     put32(b,0x204,extra_rva+0x130-0x14a9734);
     std::copy(widget_branch.begin(),widget_branch.end(),b.begin()+widget_call);
     std::copy(widget_thunk.begin(),widget_thunk.end(),b.begin()+widget_cave);
+    std::copy(buffered_branch.begin(),buffered_branch.end(),b.begin()+buffered_call);
+    std::copy(buffered_thunk.begin(),buffered_thunk.end(),b.begin()+buffered_cave);
     std::copy(other_branch.begin(),other_branch.end(),b.begin()+other_call);
     std::copy(branch.begin(),branch.end(),b.begin()+call_at);
     std::copy(thunk.begin(),thunk.end(),b.begin()+cave);
