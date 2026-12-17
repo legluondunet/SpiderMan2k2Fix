@@ -231,6 +231,48 @@ int main() {
     if(entity_image!=entity_expected)return 251;
     try{fov_test::apply_entity_plane_trial(entity_image);return 252;}catch(const std::runtime_error&){}
     if(entity_image!=entity_expected)return 253;
+    // Corrected lateral plane builder retains the entity rejection branch.
+    auto angle_image=entity_before;
+    std::copy(fov_test::entity_angle_original.begin(),fov_test::entity_angle_original.end(),
+              angle_image.begin()+fov_test::entity_angle_site);
+    std::fill_n(angle_image.begin()+fov_test::entity_angle_cave,
+                fov_test::entity_angle_template.size(),0xcc);
+    const auto angle_before=angle_image;
+    for(const auto offset:{fov_test::at,fov_test::constant_at,fov_test::entity_plane_site,
+                           fov_test::entity_angle_site,fov_test::entity_angle_cave}) {
+        auto wrong=angle_before;wrong[offset]^=1;const auto saved=wrong;
+        try{fov_test::apply_entity_angle(wrong,3840,2160);return 254;}catch(const std::runtime_error&){}
+        if(wrong!=saved)return 255;
+    }
+    for(const auto dims:{hd_test::Size{1920,1080},hd_test::Size{3840,2160},
+                          hd_test::Size{3440,1440},hd_test::Size{5120,2160}}) {
+        auto corrected=angle_before;
+        const auto thunk=fov_test::entity_angle_thunk(dims.width,dims.height);
+        auto expected=angle_before;
+        std::copy(thunk.begin(),thunk.end(),expected.begin()+fov_test::entity_angle_cave);
+        std::copy(fov_test::entity_angle_branch.begin(),fov_test::entity_angle_branch.end(),
+                  expected.begin()+fov_test::entity_angle_site);
+        fov_test::apply_entity_angle(corrected,dims.width,dims.height);
+        if(corrected!=expected)return 256;
+        std::uint32_t bits=0;
+        for(unsigned i=0;i<4;++i)
+            bits|=std::uint32_t(thunk[fov_test::entity_angle_ratio_at+i])<<(i*8);
+        float ratio=0;std::memcpy(&ratio,&bits,sizeof(ratio));
+        if(ratio!=float(dims.width)/float(dims.height))return 257;
+        const auto rel=[&](std::size_t at) {
+            std::uint32_t v=0;
+            for(unsigned i=0;i<4;++i)v|=std::uint32_t(corrected[at+i])<<(8*i);
+            return static_cast<std::int32_t>(v);
+        };
+        if(std::int64_t(fov_test::entity_angle_site)+5+rel(fov_test::entity_angle_site+1)!=
+           std::int64_t(fov_test::entity_angle_cave)||
+           std::int64_t(fov_test::entity_angle_cave)+71+rel(fov_test::entity_angle_cave+67)!=
+           std::int64_t(fov_test::entity_angle_site)+12)return 258;
+        try{fov_test::apply_entity_angle(corrected,dims.width,dims.height);return 259;}catch(const std::runtime_error&){}
+        if(corrected!=expected)return 260;
+    }
+    try{fov_test::apply_entity_angle(angle_image,2880,2160);return 261;}catch(const std::runtime_error&){}
+    if(angle_image!=angle_before)return 262;
     // Keep later independent patch fixtures at their previous baseline.
     fov=unpatched_visibility;
     std::copy(script_observer_patch::original.begin(),script_observer_patch::original.end(),fov.begin()+script_observer_patch::call_at);

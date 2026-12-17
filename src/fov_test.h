@@ -2,6 +2,7 @@
 #include "movie_fix.h"
 #include "graphics_settings.h"
 #include <cstdint>
+#include <cstring>
 
 namespace fov_test {
 // Exact US 1.3 perspective preparation at VA 0x802eb8. Original:
@@ -121,6 +122,60 @@ inline void apply_entity_plane_trial(std::vector<unsigned char>& b) {
                    b.begin()+entity_plane_site))
         throw std::runtime_error("US 1.3 entity plane trial layout mismatch");
     std::fill_n(b.begin()+entity_plane_site+7,6,0x90);
+}
+// World-space entity planes are built at VA 0x593330, independently
+// of the NGL projection. At 0x59349f ST0 is native horizontal half-angle
+// (base angle * camera zoom / 2). The projection patch uses vertical
+// angle = native horizontal angle * 0.75. Recompute the lateral plane
+// half-angle as atan(tan(ST0 * 0.75) * width/height). The subsequent
+// native cos/sin and mirrored normal construction are preserved.
+// Keep the special projection path selected by [*[0x9441c8]+8] native.
+// Only relative branches and a call/pop image-relative data reference;
+// original relocation entries, x87 depth, GPRs and flags are preserved.
+inline constexpr std::size_t entity_angle_site=0x19349f,entity_angle_cave=0x405c40;
+inline constexpr std::array<unsigned char,12> entity_angle_original{
+    0xd9,0xc0,0xd9,0xff,0xc7,0x44,0x24,0x20,0,0,0,0
+};
+inline constexpr std::array<unsigned char,12> entity_angle_branch{
+    0xe9,0x9c,0x27,0x27,0,0x90,0x90,0x90,0x90,0x90,0x90,0x90
+};
+inline constexpr std::size_t entity_angle_ratio_at=37;
+inline constexpr std::array<unsigned char,71> entity_angle_template{
+    0x9c,0x50,0xe8,0,0,0,0,0x58,0x8b,0x80,0x81,0xe5,0x13,0,
+    0x80,0x78,0x08,0,0x75,0x20,
+    0x68,0,0,0x40,0x3f,0xd8,0x0c,0x24,0x8d,0x64,0x24,0x04,
+    0xd9,0xf2,0xd9,0xc9,0x68,0x39,0x8e,0xe3,0x3f,
+    0xd8,0x0c,0x24,0x8d,0x64,0x24,0x04,0xd9,0xc9,0xd9,0xf3,
+    0x58,0x9d,0xd9,0xc0,0xd9,0xff,0xc7,0x44,0x24,0x20,0,0,0,0,
+    0xe9,0x24,0xd8,0xd8,0xff
+};
+static_assert(visibility_sites[1].cave+30<=entity_angle_cave);
+inline std::array<unsigned char,71> entity_angle_thunk(unsigned w,unsigned h) {
+    if(!graphics::standard_canvas(w,h)||h==0||3ull*w<=4ull*h)
+        throw std::runtime_error("US 1.3 entity angle requires supported widescreen");
+    const float ratio=float(w)/float(h);
+    std::uint32_t bits=0;
+    static_assert(sizeof(ratio)==sizeof(bits));
+    std::memcpy(&bits,&ratio,sizeof(bits));
+    auto thunk=entity_angle_template;
+    for(unsigned i=0;i<4;++i)
+        thunk[entity_angle_ratio_at+i]=static_cast<unsigned char>(bits>>(i*8));
+    return thunk;
+}
+inline void apply_entity_angle(std::vector<unsigned char>& b,unsigned w,unsigned h) {
+    const auto thunk=entity_angle_thunk(w,h);
+    if(b.size()!=movie_fix::image_size||
+       !std::equal(replacement.begin(),replacement.end(),b.begin()+at)||
+       !std::equal(reference_scale.begin(),reference_scale.end(),b.begin()+constant_at)||
+       !std::equal(entity_angle_original.begin(),entity_angle_original.end(),
+                   b.begin()+entity_angle_site)||
+       !std::equal(entity_plane_original.begin(),entity_plane_original.end(),
+                   b.begin()+entity_plane_site)||
+       !std::all_of(b.begin()+entity_angle_cave,b.begin()+entity_angle_cave+thunk.size(),
+                   [](unsigned char v){return v==0xcc;}))
+        throw std::runtime_error("US 1.3 entity angle patch layout mismatch");
+    std::copy(thunk.begin(),thunk.end(),b.begin()+entity_angle_cave);
+    std::copy(entity_angle_branch.begin(),entity_angle_branch.end(),b.begin()+entity_angle_site);
 }
 inline constexpr bool eligible(int w,int h,graphics::Aspect aspect) {
     // Limit this first trial to ordinary widescreen and the current HD
