@@ -2290,6 +2290,16 @@ public:
                         "SPIDERMAN2K2FIX_CULLING must be native, corrected or relaxed");
                 const bool native=culling==L"native",relaxed=culling==L"relaxed";
                 if(!native)fov_test::apply_visibility(image,relaxed);
+                wchar_t portal_value[16]{};
+                const DWORD portal_length=GetEnvironmentVariableW(
+                    L"SPIDERMAN2K2FIX_PORTAL_CULLING",portal_value,16);
+                require(portal_length<16,"Invalid SPIDERMAN2K2FIX_PORTAL_CULLING value");
+                const std::wstring portal=portal_length?portal_value:L"native";
+                require(portal==L"native"||portal==L"off",
+                    "SPIDERMAN2K2FIX_PORTAL_CULLING must be native or off");
+                if(portal==L"off")fov_test::apply_portal_trial(image);
+                std::cout<<"portal_culling_trial="<<(portal==L"off"?"alternate_traversal":"native")
+                    <<" scope=world_sector_selection mesh_visibility=unchanged\n";
                 std::cout<<"fov_trial_applied=1\nfov_trial_scope="
                     <<(native?"projection_only":"projection_and_visibility")
                     <<"\nfov_culling_corrected="<<(!native)

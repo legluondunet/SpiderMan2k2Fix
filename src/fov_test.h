@@ -83,6 +83,25 @@ inline void apply_visibility(std::vector<unsigned char>& b,bool relaxed=false) {
         } else std::copy(site.thunk.begin(),site.thunk.end(),b.begin()+site.cave);
     }
 }
+// Diagnostic for the separate world portal/sector traversal, not NGL
+// mesh rejection. US 1.3: PORTAL_VIEW_CULLING is the first byte of the
+// 0x3c-byte options object (constructor VA 0x61ec90, setter VA 0x61ece0).
+// The caller at VA 0x627881 selects the native alternate traversal
+// at 0x62789c when that byte is false. Force only that branch, retaining
+// the original comparison, both native callees, all mesh tests, and the
+// original options object. Never enable by default.
+inline constexpr std::size_t portal_site=0x227881;
+inline constexpr std::array<unsigned char,27> portal_original{
+    0x80,0x38,0x00,0x74,0x16,0x8d,0x4c,0x24,0x5c,0x51,0x53,0x8d,
+    0x9f,0xe4,0x00,0x00,0x00,0x8b,0xcf,0x53,0xe8,0x0a,0xf3,0xdd,0xff,0xeb,0x14
+};
+static_assert(portal_site+5+portal_original[4]==0x22789c);
+inline void apply_portal_trial(std::vector<unsigned char>& b) {
+    if(b.size()!=movie_fix::image_size||
+       !std::equal(portal_original.begin(),portal_original.end(),b.begin()+portal_site))
+        throw std::runtime_error("US 1.3 portal traversal trial layout mismatch");
+    b[portal_site+3]=0xeb; // JE -> JMP, same short displacement
+}
 inline constexpr bool eligible(int w,int h,graphics::Aspect aspect) {
     // Limit this first trial to ordinary widescreen and the current HD
     // resolution range; visibility correction shares this eligibility.

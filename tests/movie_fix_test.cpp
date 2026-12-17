@@ -198,6 +198,22 @@ int main() {
     }
     try{fov_test::apply_visibility(fov);return 226;}catch(const std::runtime_error&){}
     if(fov!=visibility_expected)return 227;
+    // Portal A/B trial changes only the guarded short branch opcode.
+    auto portal_image=fov;
+    std::copy(fov_test::portal_original.begin(),fov_test::portal_original.end(),
+              portal_image.begin()+fov_test::portal_site);
+    const auto portal_before=portal_image;
+    for(std::size_t i=0;i<fov_test::portal_original.size();++i) {
+        auto wrong=portal_before;wrong[fov_test::portal_site+i]^=1;
+        const auto saved=wrong;
+        try{fov_test::apply_portal_trial(wrong);return 244;}catch(const std::runtime_error&){}
+        if(wrong!=saved)return 245;
+    }
+    auto portal_expected=portal_before;portal_expected[fov_test::portal_site+3]=0xeb;
+    fov_test::apply_portal_trial(portal_image);
+    if(portal_image!=portal_expected)return 246;
+    try{fov_test::apply_portal_trial(portal_image);return 247;}catch(const std::runtime_error&){}
+    if(portal_image!=portal_expected)return 248;
     // Keep later independent patch fixtures at their previous baseline.
     fov=unpatched_visibility;
     std::copy(script_observer_patch::original.begin(),script_observer_patch::original.end(),fov.begin()+script_observer_patch::call_at);
