@@ -15,6 +15,7 @@
 #include "compass_layout.h"
 #include "screenshot.h"
 #include "video_mode_observation.h"
+#include "shadow_observation.h"
 #include "video_information.h"
 #include "video_menu_lock.h"
 #include "video_information_render.h"
@@ -1126,6 +1127,57 @@ void poll_backbuffer_screenshot(void* d,bool focused) noexcept {
     }catch(const std::exception& e){try{log_line("screenshot=failed reason="+std::string(e.what())+" source=d3d8_backbuffer\n",true);}catch(...){}}
     catch(...){try{log_line("screenshot=failed reason=unknown source=d3d8_backbuffer\n",true);}catch(...){}}
 }
+// Opt-in passive observation. Never override native shadow settings,
+// device capabilities or texture allocation. Sample at most once/second.
+void observe_native_shadows(void* d,ULONGLONG now) noexcept {
+    static const bool enabled=[] {
+        wchar_t value[4]{};
+        return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SHADOW_TRACE",value,4)==1&&value[0]==L'1';
+    }();
+    if(!enabled)return;
+    const auto read=[](std::uint32_t address,void* out,std::size_t size) noexcept {
+        SIZE_T got=0;
+        return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(std::uintptr_t(address)),
+            out,size,&got)&&got==size;
+    };
+    static const auto base=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr)));
+    static const bool verified=shadow_observation::guarded(base,read);
+    static bool reported_guard=false;
+    if(!reported_guard) {
+        reported_guard=true;
+        try{log_line(std::string("shadow_trace=")+(verified?"verified_us13_read_only":"unsupported_layout")+"\n",true);}catch(...){}
+    }
+    if(!verified)return;
+    static thread_local ULONGLONG last=0;
+    static thread_local unsigned reports=0;
+    if(reports>=90||(last&&now>=last&&now-last<1000))return;
+    last=now;++reports;
+    const auto s=shadow_observation::sample(base,read);
+    void* depth=nullptr;
+    using GetDepth=HRESULT (WINAPI*)(void*,void**);
+    using GetDesc=HRESULT (WINAPI*)(void*,video_mode_observation::Surface*);
+    video_mode_observation::Surface desc{};
+    const auto hr=method<GetDepth>(d,33)(d,&depth);
+    HRESULT desc_hr=E_FAIL;
+    if(SUCCEEDED(hr)&&depth)desc_hr=method<GetDesc>(depth,8)(depth,&desc);
+    if(depth)method<ReleaseTexture>(depth,2)(depth);
+    try {
+        std::ostringstream line;
+        line<<"shadow_state tick_ms="<<now<<" frontend="<<frontend_geometry_enabled()
+            <<" gameplay="<<combat_geometry_enabled()<<" flag_known="<<s.flag_known
+            <<" hires_enabled="<<s.flag<<" mode_known="<<s.mode_known;
+        if(s.mode_known)line<<" detail="<<s.detail<<" engine_size="<<s.engine_w<<"x"<<s.engine_h
+            <<" requested_depth_format="<<s.depth_format<<" mode_index="<<s.mode_index
+            <<" mode_count="<<s.mode_count<<" windowed_texture_format="<<s.windowed_texture;
+        line<<" mode_entry_known="<<s.entry_known;
+        if(s.entry_known)line<<" mode_size="<<s.mode_w<<"x"<<s.mode_h
+            <<" mode_color_format="<<s.mode_color<<" mode_texture_format="<<s.mode_texture;
+        line<<" depth_query_hr=0x"<<std::hex<<static_cast<unsigned long>(hr)
+            <<" depth_desc_hr=0x"<<static_cast<unsigned long>(desc_hr)<<std::dec;
+        if(SUCCEEDED(desc_hr))line<<" actual_depth_format="<<desc.format<<" depth_size="<<desc.width<<"x"<<desc.height;
+        line<<"\n";log_line(line.str(),true);
+    }catch(...){}
+}
 bool loading_window_focused(HWND window) noexcept {
     if(!window||!IsWindow(window)||IsIconic(window)||GetForegroundWindow()!=window)return false;
     DWORD pid=0;
@@ -1141,6 +1193,7 @@ void sdl3_runtime::observe_movie_draw(void* device) noexcept {
 extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* source,
     const RECT* dest,HWND override_window,const RGNDATA* dirty) {
     if(!d)return E_POINTER;
+    observe_native_shadows(d,GetTickCount64());
     poll_backbuffer_screenshot(d,loading_window_focused(observed_focus_window)&&
         (!override_window||override_window==observed_focus_window));
     const HRESULT result=method<LoadingPresent>(d,15)(d,source,dest,override_window,dirty);
