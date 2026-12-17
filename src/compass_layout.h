@@ -5,6 +5,12 @@
 
 namespace compass_layout {
 using Matrix=std::array<float,16>;
+// Authenticated frontend carousel anchor, not an asset-name match.
+inline bool carousel_candidate(bool mapped,bool frontend,bool gameplay,
+                               bool entity_type,float x,float y) noexcept {
+    return mapped&&frontend&&!gameplay&&entity_type&&
+        std::fabs(x-.7f)<.0002f&&std::fabs(y-.5f)<.0002f;
+}
 // Row-vector affine widget transform. Scale its horizontal basis only;
 // keep translation, vertical/depth basis and homogeneous column intact.
 // The caller must establish compass ownership and the actual UI viewport.

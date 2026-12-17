@@ -13,6 +13,7 @@
 #include "loading_settings.h"
 #include "transition_history.h"
 #include "compass_layout.h"
+#include "screenshot.h"
 #include "video_mode_observation.h"
 #include "video_information.h"
 #include "video_menu_lock.h"
@@ -1005,6 +1006,82 @@ void observe_presented_menu_title(bool presented) noexcept {
 namespace {
 using LoadingPresent=HRESULT (WINAPI*)(void*,const RECT*,const RECT*,HWND,const RGNDATA*);
 using LoadingCooperative=HRESULT (WINAPI*)(void*);
+// F9 capture on the rendering thread before native Present discards
+// its backbuffer. Read only a private system-memory image surface.
+void capture_backbuffer_png(void* d,const wchar_t* root) {
+    using GetBack=HRESULT (WINAPI*)(void*,UINT,UINT,void**);
+    using GetDesc=HRESULT (WINAPI*)(void*,video_mode_observation::Surface*);
+    using CreateImage=HRESULT (WINAPI*)(void*,UINT,UINT,DWORD,void**);
+    using CopyRects=HRESULT (WINAPI*)(void*,void*,const RECT*,UINT,void*,const POINT*);
+    using Lock=HRESULT (WINAPI*)(void*,void*,const RECT*,DWORD);
+    using Unlock=HRESULT (WINAPI*)(void*);
+    struct SurfaceRef {
+        void* p=nullptr;
+        ~SurfaceRef(){if(p)method<ReleaseTexture>(p,2)(p);}
+    } back,copy;
+    if(FAILED(method<GetBack>(d,16)(d,0,0,&back.p))||!back.p)
+        throw std::runtime_error("get_backbuffer");
+    video_mode_observation::Surface desc{};
+    if(FAILED(method<GetDesc>(back.p,8)(back.p,&desc)))throw std::runtime_error("get_desc");
+    if((desc.format!=21&&desc.format!=22)||!desc.width||!desc.height||
+       desc.width>8192||desc.height>8192||std::uint64_t(desc.width)*desc.height>16777216)
+        throw std::runtime_error("unsupported_backbuffer");
+    if(FAILED(method<CreateImage>(d,27)(d,desc.width,desc.height,desc.format,&copy.p))||!copy.p)
+        throw std::runtime_error("create_image_surface");
+    if(FAILED(method<CopyRects>(d,28)(d,back.p,nullptr,0,copy.p,nullptr)))
+        throw std::runtime_error("copy_rects");
+    struct Locked {INT pitch;void* bits;} locked{};
+    if(FAILED(method<Lock>(copy.p,9)(copy.p,&locked,nullptr,0x10)))
+        throw std::runtime_error("lock_rect");
+    screenshot::Bytes pixels;
+    try{pixels=screenshot::pack_bgrx(locked.bits,locked.pitch,desc.width,desc.height);}
+    catch(...){method<Unlock>(copy.p,10)(copy.p);throw;}
+    if(FAILED(method<Unlock>(copy.p,10)(copy.p)))throw std::runtime_error("unlock_rect");
+    if(screenshot::all_black(pixels.data(),desc.width,desc.height))
+        throw std::runtime_error("black_frame");
+    const auto png=screenshot::encode_png(pixels.data(),desc.width,desc.height);
+    const std::wstring dir=std::wstring(root)+L"\\screenshots";
+    if(!CreateDirectoryW(dir.c_str(),nullptr)&&GetLastError()!=ERROR_ALREADY_EXISTS)
+        throw std::runtime_error("create_directory");
+    const DWORD attr=GetFileAttributesW(dir.c_str());
+    if(attr==INVALID_FILE_ATTRIBUTES||!(attr&FILE_ATTRIBUTE_DIRECTORY)||(attr&FILE_ATTRIBUTE_REPARSE_POINT))
+        throw std::runtime_error("invalid_screenshots_directory");
+    SYSTEMTIME now{};GetLocalTime(&now);
+    wchar_t name[96]{};
+    for(unsigned n=0;n<100;++n) {
+        std::swprintf(name,96,L"SpiderMan2k2Fix-%04u%02u%02u-%02u%02u%02u-%03u-%02u.png",
+            unsigned(now.wYear),unsigned(now.wMonth),unsigned(now.wDay),
+            unsigned(now.wHour),unsigned(now.wMinute),unsigned(now.wSecond),
+            unsigned(now.wMilliseconds),n);
+        const auto path=dir+L"\\"+name;
+        HANDLE out=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+        if(out==INVALID_HANDLE_VALUE){
+            if(GetLastError()==ERROR_FILE_EXISTS||GetLastError()==ERROR_ALREADY_EXISTS)continue;
+            throw std::runtime_error("create_png");
+        }
+        DWORD written=0;
+        const bool ok=WriteFile(out,png.data(),static_cast<DWORD>(png.size()),&written,nullptr)&&written==png.size();
+        CloseHandle(out);
+        if(!ok){DeleteFileW(path.c_str());throw std::runtime_error("write_png");}
+        std::string ascii;for(const wchar_t* p=name;*p;++p)ascii+=char(*p);
+        log_line("screenshot=saved file=screenshots/"+ascii+" size="+std::to_string(desc.width)+
+            "x"+std::to_string(desc.height)+" source=d3d8_backbuffer\n",true);
+        return;
+    }
+    throw std::runtime_error("filename_collision");
+}
+void poll_backbuffer_screenshot(void* d,bool focused) noexcept {
+    static thread_local screenshot::Key key;
+    try {
+        if(!integrated_menu_enabled())return;
+        if(!key.sample(focused,(GetAsyncKeyState(VK_F9)&0x8000)!=0))return;
+        wchar_t root[32768]{};
+        const DWORD n=GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SCREENSHOT_ROOT",root,32768);
+        if(!n||n>=32768)throw std::runtime_error("missing_screenshot_root");
+        capture_backbuffer_png(d,root);
+    }catch(const std::exception& e){try{log_line("screenshot=failed reason="+std::string(e.what())+" source=d3d8_backbuffer\n",true);}catch(...){}}
+    catch(...){try{log_line("screenshot=failed reason=unknown source=d3d8_backbuffer\n",true);}catch(...){}}
+}
 bool loading_window_focused(HWND window) noexcept {
     if(!window||!IsWindow(window)||IsIconic(window)||GetForegroundWindow()!=window)return false;
     DWORD pid=0;
@@ -1020,6 +1097,8 @@ void sdl3_runtime::observe_movie_draw(void* device) noexcept {
 extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* source,
     const RECT* dest,HWND override_window,const RGNDATA* dirty) {
     if(!d)return E_POINTER;
+    poll_backbuffer_screenshot(d,loading_window_focused(observed_focus_window)&&
+        (!override_window||override_window==observed_focus_window));
     const HRESULT result=method<LoadingPresent>(d,15)(d,source,dest,override_window,dirty);
     observe_presented_menu_title(result==S_OK);
     if(!combo_atlas_used||result!=S_OK||combo_atlas_device!=d)release_combo_atlas();
@@ -1188,6 +1267,33 @@ extern "C" void __cdecl SpiderMan2k2FixWidgetTransform(const void* widget,const 
                 " viewport="+std::to_string(widget_width)+"x"+std::to_string(widget_height)+"\n",true);
         }
     }
+    // Scoped carousel candidate: verified native entity-widget type,
+    // frontend script and disk anchor. Preserve original translation.
+    bool spider_owned=false,spider_narrowed=false;
+    if(mapped&&frontend_geometry_enabled()&&!combat_geometry_enabled()&&
+       std::fabs(x-.7f)<.0002f&&std::fabs(y-.5f)<.0002f) {
+        std::uint32_t type=0;SIZE_T got=0;
+        const bool type_ok=ReadProcessMemory(GetCurrentProcess(),widget,&type,sizeof(type),&got)&&
+            got==sizeof(type)&&type==image+0x4a4740u;
+        spider_owned=compass_layout::carousel_candidate(mapped,true,false,type_ok,x,y);
+        static const bool narrow=[]{
+            wchar_t v[16]{};
+            return !(GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_MENU_SPIDER",v,16)==8&&
+                std::wcscmp(v,L"original")==0);
+        }();
+        if(spider_owned&&narrow) {
+            compass_layout::Matrix matrix{};
+            std::memcpy(matrix.data(),output,sizeof(matrix));
+            spider_narrowed=compass_layout::narrow_horizontal(matrix,widget_width,widget_height);
+            if(spider_narrowed)std::memcpy(output,matrix.data(),sizeof(matrix));
+        }
+        static bool reported=false;
+        if(!reported&&spider_owned) {
+            reported=true;
+            log_line("menu_spider_layout=carousel_candidate narrowed="+std::to_string(spider_narrowed)+
+                " viewport="+std::to_string(widget_width)+"x"+std::to_string(widget_height)+"\n",true);
+        }
+    }
     // Independent F7 observations of the already verified widget inputs.
     // No new reads outside the four fields used by the existing transform,
     // no matrix-layout assumption and no change to rendering.
@@ -1208,7 +1314,8 @@ extern "C" void __cdecl SpiderMan2k2FixWidgetTransform(const void* widget,const 
                     <<" anchor="<<x<<","<<y<<" mapped_anchor="<<(mapped?ox:x)<<","<<(mapped?oy:y)
                     <<" widget_raw_words=0x"<<std::hex<<raw0<<",0x"<<raw1<<std::dec
                     <<" frontend="<<frontend_geometry_enabled()<<" gameplay="<<combat_geometry_enabled()
-                    <<" compass_owned="<<compass_owned<<" compass_narrowed="<<compass_narrowed<<"\n";
+                    <<" compass_owned="<<compass_owned<<" compass_narrowed="<<compass_narrowed
+                    <<" spider_owned="<<spider_owned<<" spider_narrowed="<<spider_narrowed<<"\n";
                 log_line(line.str(),true);
             }
         }catch(...) {}

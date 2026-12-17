@@ -54,6 +54,7 @@
 #include "menu_resources.h"
 #include "script_index.h"
 #include "screenshot.h"
+#include "screenshot_patch.h"
 #include "native_loading_trace.h"
 #include <thread>
 #include <exception>
@@ -2098,7 +2099,8 @@ static void capture_game_png(HWND hwnd,DWORD pid,const fs::path& root) noexcept 
     }catch(const std::exception& e){std::cout<<"screenshot=failed reason="<<e.what()<<"\n"<<std::flush;}
     catch(...){std::cout<<"screenshot=failed reason=unknown\n"<<std::flush;}
 }
-static DWORD observe_game_lifetime(HANDLE process,DWORD pid,bool trace_audio=false,graphics::Aspect aspect=graphics::Aspect::automatic) {
+static DWORD observe_game_lifetime(HANDLE process,DWORD pid,bool trace_audio=false,graphics::Aspect aspect=graphics::Aspect::automatic,
+                                   bool runtime_screenshot=false) {
     std::optional<GameAudioProbe> audio;
     if(trace_audio)audio.emplace(pid);
     graphics::WindowObservations observations;
@@ -2115,7 +2117,7 @@ static DWORD observe_game_lifetime(HANDLE process,DWORD pid,bool trace_audio=fal
     while((wait=WaitForSingleObject(process,20))==WAIT_TIMEOUT) {
         HWND foreground=GetForegroundWindow();
         DWORD foreground_owner=0;GetWindowThreadProcessId(foreground,&foreground_owner);
-        if(screenshot_key.sample(foreground_owner==pid,(GetAsyncKeyState(VK_F9)&0x8000)!=0)) {
+        if(!runtime_screenshot&&screenshot_key.sample(foreground_owner==pid,(GetAsyncKeyState(VK_F9)&0x8000)!=0)) {
             const auto game_window=unique_game_window(pid);
             if(game_window==foreground)capture_game_png(game_window,pid,screenshot_root);
         }
@@ -2270,6 +2272,8 @@ public:
                 if(options.global_font_trial&&options.integrated) {
                     pause_typography_patch::apply(image);
                     loading_screen_patch::apply(image);
+                    screenshot_patch::apply(image);
+                    std::cout<<"screenshot_policy=runtime_backbuffer_png native_bmp_call=disabled\n";
                     std::cout<<"loading_read_trial=1 mode=last_presented_frame\n";
                     std::cout<<"pause_typography_trial=0\npause_typography_scope=observer_only\n";
                 }
@@ -2639,7 +2643,7 @@ static int native_launch(launch_profiles::Profile profile,
     BOOL created=FALSE;
     DWORD create_error=0;
     {
-        std::optional<ChildTraceEnvironment> env,aspect_env,ui_env,loading_env,tip_duration_env,wait_duration_env,video_lock_env,sdl3_env,sdl3_menu_env,global_geometry_env;
+        std::optional<ChildTraceEnvironment> env,aspect_env,ui_env,loading_env,tip_duration_env,wait_duration_env,video_lock_env,sdl3_env,sdl3_menu_env,global_geometry_env,screenshot_env;
         if(options.hd) {
             env.emplace(L"SPIDERMAN2K2FIX_MOVIE_TRACE",trace_file.c_str());
             const bool automatic=settings.aspect==graphics::Aspect::automatic;
@@ -2655,6 +2659,7 @@ static int native_launch(launch_profiles::Profile profile,
             if(options.integrated)std::cout<<"sdl3_runtime_trial=frontend_events native_mapping=isolated\n";
             if(options.integrated)std::cout<<"video_menu_lock_trial=1 visual_redesign=0\n";
             if(options.integrated) {
+                screenshot_env.emplace(L"SPIDERMAN2K2FIX_SCREENSHOT_ROOT",root.c_str());
                 tip_duration_env.emplace(L"SPIDERMAN2K2FIX_LOADING_TIPS_MS",std::to_wstring(loading.tips_ms).c_str());
                 wait_duration_env.emplace(L"SPIDERMAN2K2FIX_LOADING_WAIT_MS",std::to_wstring(loading.wait_ms).c_str());
             }
@@ -2671,7 +2676,7 @@ static int native_launch(launch_profiles::Profile profile,
     DWORD wait=WAIT_FAILED;
     observe_or_resize_game_window(process.hProcess,process.dwProcessId,options.mode,window_aspect);
     std::cout<<std::flush;
-    wait=observe_game_lifetime(process.hProcess,process.dwProcessId,options.trace_audio,window_aspect);
+    wait=observe_game_lifetime(process.hProcess,process.dwProcessId,options.trace_audio,window_aspect,options.integrated&&options.hd&&options.ui_test&&options.global_font_trial);
     DWORD exit_code=0;
     const bool ok=wait==WAIT_OBJECT_0 && GetExitCodeProcess(process.hProcess,&exit_code);
     CloseHandle(process.hProcess);

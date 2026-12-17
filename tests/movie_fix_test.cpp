@@ -10,6 +10,7 @@
 #include "native_gamepad_mapping_patch.h"
 #include "script_observation.h"
 #include "fov_test.h"
+#include "screenshot_patch.h"
 #include "native_font_patch.h"
 int main() {
     using namespace movie_fix;
@@ -482,5 +483,20 @@ int main() {
         if(wrong!=original_font)return 104;
     }
     if(nf::bits(nf::horizontal_scale(1080,1920))!=0x3ff00000u)return 105;
+    auto shot=std::vector<unsigned char>(movie_fix::image_size,0x55);
+    std::copy(screenshot_patch::original.begin(),screenshot_patch::original.end(),
+              shot.begin()+screenshot_patch::site);
+    const auto shot_before=shot;
+    for(std::size_t i=0;i<screenshot_patch::original.size();++i) {
+        auto wrong=shot_before;wrong[screenshot_patch::site+i]^=1;const auto saved=wrong;
+        try{screenshot_patch::apply(wrong);return 106;}catch(const std::runtime_error&){}
+        if(wrong!=saved)return 107;
+    }
+    auto shot_expected=shot;
+    std::fill_n(shot_expected.begin()+screenshot_patch::site+25,5,0x90);
+    screenshot_patch::apply(shot);
+    if(shot!=shot_expected)return 108;
+    try{screenshot_patch::apply(shot);return 109;}catch(const std::runtime_error&){}
+    if(shot!=shot_expected)return 110;
     return 0;
 }

@@ -42,6 +42,18 @@ inline Bytes encode_png(const unsigned char* pixels,unsigned w,unsigned h) {
     chunk(png,"IHDR",ihdr);chunk(png,"IDAT",compressed);chunk(png,"IEND",{});
     return png;
 }
+// Top-down D3D8 X8R8G8B8/A8R8G8B8 surface, respecting pitch.
+inline Bytes pack_bgrx(const void* pixels,int pitch,unsigned w,unsigned h) {
+    if(!pixels||!w||!h||w>8192||h>8192||std::uint64_t(w)*h>16777216||
+       pitch<=0||std::uint64_t(pitch)<std::uint64_t(w)*4)
+        throw std::invalid_argument("invalid screenshot surface");
+    const auto row=std::size_t(w)*4;
+    Bytes result(row*h);
+    for(unsigned y=0;y<h;++y)
+        std::memcpy(result.data()+std::size_t(y)*row,
+            static_cast<const unsigned char*>(pixels)+std::size_t(y)*pitch,row);
+    return result;
+}
 inline bool contained(long l,long t,long r,long b,long ml,long mt,long mr,long mb) noexcept {
     return l<r&&t<b&&l>=ml&&t>=mt&&r<=mr&&b<=mb;
 }

@@ -13,6 +13,12 @@ int main() {
             if(std::fabs(matrix[i]-expected)>1e-6f)return 2;
         }
     }
+    if(!carousel_candidate(true,true,false,true,.7f,.5f)||
+       carousel_candidate(true,true,false,false,.7f,.5f)||
+       carousel_candidate(true,false,true,true,.7f,.5f)||
+       carousel_candidate(true,true,true,true,.7f,.5f)||
+       carousel_candidate(false,true,false,true,.7f,.5f)||
+       carousel_candidate(true,true,false,true,.794375f,.845f))return 11;
     auto matrix=original;
     if(narrow_horizontal(matrix,1600,1200)||matrix!=original)return 3;
     if(narrow_horizontal(matrix,5120,1440)||matrix!=original)return 4;
