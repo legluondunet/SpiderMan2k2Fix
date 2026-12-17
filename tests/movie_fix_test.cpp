@@ -211,39 +211,16 @@ int main() {
     }
     try{fov_test::apply_visibility(fov);return 226;}catch(const std::runtime_error&){}
     if(fov!=visibility_expected)return 227;
-    // Portal A/B trial changes only the guarded short branch opcode.
-    auto portal_image=fov;
-    std::copy(fov_test::portal_original.begin(),fov_test::portal_original.end(),
-              portal_image.begin()+fov_test::portal_site);
-    const auto portal_before=portal_image;
-    for(std::size_t i=0;i<fov_test::portal_original.size();++i) {
-        auto wrong=portal_before;wrong[fov_test::portal_site+i]^=1;
-        const auto saved=wrong;
-        try{fov_test::apply_portal_trial(wrong);return 244;}catch(const std::runtime_error&){}
-        if(wrong!=saved)return 245;
-    }
-    auto portal_expected=portal_before;portal_expected[fov_test::portal_site+3]=0xeb;
-    fov_test::apply_portal_trial(portal_image);
-    if(portal_image!=portal_expected)return 246;
-    try{fov_test::apply_portal_trial(portal_image);return 247;}catch(const std::runtime_error&){}
-    if(portal_image!=portal_expected)return 248;
-    // Entity plane diagnostic: exact six-byte conditional jump only.
-    auto entity_image=fov;
+    // Native portal traversal and entity rejection must be preserved.
+    constexpr std::size_t portal_site=0x227881;
+    constexpr std::array<unsigned char,27> portal_original{
+        0x80,0x38,0x00,0x74,0x16,0x8d,0x4c,0x24,0x5c,0x51,0x53,0x8d,
+        0x9f,0xe4,0x00,0x00,0x00,0x8b,0xcf,0x53,0xe8,0x0a,0xf3,0xdd,0xff,0xeb,0x14
+    };
+    auto entity_before=fov;
+    std::copy(portal_original.begin(),portal_original.end(),entity_before.begin()+portal_site);
     std::copy(fov_test::entity_plane_original.begin(),fov_test::entity_plane_original.end(),
-              entity_image.begin()+fov_test::entity_plane_site);
-    const auto entity_before=entity_image;
-    for(std::size_t i=0;i<fov_test::entity_plane_original.size();++i) {
-        auto wrong=entity_before;wrong[fov_test::entity_plane_site+i]^=1;
-        const auto saved=wrong;
-        try{fov_test::apply_entity_plane_trial(wrong);return 249;}catch(const std::runtime_error&){}
-        if(wrong!=saved)return 250;
-    }
-    auto entity_expected=entity_before;
-    std::fill_n(entity_expected.begin()+fov_test::entity_plane_site+7,6,0x90);
-    fov_test::apply_entity_plane_trial(entity_image);
-    if(entity_image!=entity_expected)return 251;
-    try{fov_test::apply_entity_plane_trial(entity_image);return 252;}catch(const std::runtime_error&){}
-    if(entity_image!=entity_expected)return 253;
+              entity_before.begin()+fov_test::entity_plane_site);
     // Corrected lateral plane builder retains the entity rejection branch.
     auto angle_image=entity_before;
     std::copy(fov_test::entity_angle_original.begin(),fov_test::entity_angle_original.end(),

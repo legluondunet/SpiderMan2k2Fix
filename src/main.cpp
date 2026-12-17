@@ -2283,48 +2283,19 @@ public:
             }
             if(options.fov_trial) {
                 fov_test::apply(image);
-                // Session-local A/B diagnostic; preserve the widened projection
-                // and all other integrated features in every mode.
-                wchar_t culling_value[16]{};
-                const DWORD culling_length=GetEnvironmentVariableW(
-                    L"SPIDERMAN2K2FIX_CULLING",culling_value,16);
-                require(culling_length<16,"Invalid SPIDERMAN2K2FIX_CULLING value");
-                const std::wstring culling=culling_length?culling_value:L"corrected";
-                require(culling==L"native"||culling==L"corrected"||culling==L"relaxed",
-                        "SPIDERMAN2K2FIX_CULLING must be native, corrected or relaxed");
-                const bool native=culling==L"native",relaxed=culling==L"relaxed";
-                if(!native)fov_test::apply_visibility(image,relaxed);
-                wchar_t portal_value[16]{};
-                const DWORD portal_length=GetEnvironmentVariableW(
-                    L"SPIDERMAN2K2FIX_PORTAL_CULLING",portal_value,16);
-                require(portal_length<16,"Invalid SPIDERMAN2K2FIX_PORTAL_CULLING value");
-                const std::wstring portal=portal_length?portal_value:L"native";
-                require(portal==L"native"||portal==L"off",
-                    "SPIDERMAN2K2FIX_PORTAL_CULLING must be native or off");
-                if(portal==L"off")fov_test::apply_portal_trial(image);
-                std::cout<<"portal_culling_trial="<<(portal==L"off"?"alternate_traversal":"native")
-                    <<" scope=world_sector_selection mesh_visibility=unchanged\n";
-                wchar_t entity_value[16]{};
-                const DWORD entity_length=GetEnvironmentVariableW(
-                    L"SPIDERMAN2K2FIX_ENTITY_CULLING",entity_value,16);
-                require(entity_length<16,"Invalid SPIDERMAN2K2FIX_ENTITY_CULLING value");
-                const std::wstring entity=entity_length?entity_value:L"native";
-                require(entity==L"native"||entity==L"off"||entity==L"corrected",
-                    "SPIDERMAN2K2FIX_ENTITY_CULLING must be native, corrected or off");
-                if(entity==L"off")fov_test::apply_entity_plane_trial(image);
-                if(entity==L"corrected")fov_test::apply_entity_angle(image,hd->width,hd->height);
-                std::cout<<"entity_culling_trial="<<(entity==L"off"?"plane_rejection_bypassed":
-                    entity==L"corrected"?"lateral_planes_corrected":"native")
+                // Use the verified lateral visibility corrections whenever
+                // the widened projection is active. Native rejection and
+                // portal traversal remain enabled; no diagnostic bypasses.
+                fov_test::apply_visibility(image);
+                fov_test::apply_entity_angle(image,hd->width,hd->height);
+                std::cout<<"portal_culling_trial=native scope=world_sector_selection mesh_visibility=unchanged\n";
+                std::cout<<"entity_culling_trial=lateral_planes_corrected"
                     <<" scope=world_entity_render_list distance_fading=unchanged mesh_visibility=unchanged\n";
-                if(entity==L"corrected")
-                    std::cout<<"entity_culling_aspect="<<hd->width<<":"<<hd->height
-                        <<" rejection=preserved vertical_planes=unchanged special_projection=native\n";
-                std::cout<<"fov_trial_applied=1\nfov_trial_scope="
-                    <<(native?"projection_only":"projection_and_visibility")
-                    <<"\nfov_culling_corrected="<<(!native)
-                    <<"\nfov_culling_mode="<<(native?"native":relaxed?"relaxed":"corrected")
-                    <<"\nfov_culling_source="<<(native?"native_angle":relaxed?"expanded_projection_angle":"active_projection_matrix")
-                    <<" stages=sphere_and_box\n";
+                std::cout<<"entity_culling_aspect="<<hd->width<<":"<<hd->height
+                    <<" rejection=preserved vertical_planes=unchanged special_projection=native\n";
+                std::cout<<"fov_trial_applied=1\nfov_trial_scope=projection_and_visibility"
+                    <<"\nfov_culling_corrected=1\nfov_culling_mode=corrected"
+                    <<"\nfov_culling_source=active_projection_matrix stages=sphere_and_box\n";
             }
             if(audio_)std::cout<<"audio_focus_hd_combined=1\n";
             std::cout<<"movie_scale_import_requested=1\n";
