@@ -19,7 +19,7 @@ int main() {
        carousel_candidate(true,true,true,true,.7f,.5f)||
        carousel_candidate(false,true,false,true,.7f,.5f)||
        carousel_candidate(true,true,false,true,.794375f,.845f))return 11;
-    for(const auto dims:std::array<std::array<int,2>,5>{{{{1920,1080}},{{2560,1080}},{{3440,1440}},{{3840,1600}},{{5120,2160}}}}) {
+    for(const auto dims:std::array<std::array<int,2>,7>{{{{1920,1080}},{{2560,1440}},{{3840,2160}},{{2560,1080}},{{3440,1440}},{{3840,1600}},{{5120,2160}}}}) {
         CarouselViewport v{};
         if(!carousel_viewport(dims[0],dims[1],v))return 12;
         const auto canvas=graphics::fit_4_3(dims[0],dims[1]);
@@ -29,12 +29,15 @@ int main() {
     CarouselViewport v{};
     if(carousel_viewport(1440,1080,v)||carousel_viewport(5120,1440,v))return 14;
     if(!carousel_viewport(2560,1080,v)||v.x!=686||v.width!=1440)return 15;
-    if(!carousel_draw(true,false,true,5,1056,64,0x4d2)||
-       carousel_draw(false,false,true,5,1056,64,0x4d2)||
-       carousel_draw(true,true,true,5,1056,64,0x4d2)||
-       carousel_draw(true,false,false,5,1056,64,0x4d2)||
-       carousel_draw(true,false,true,5,1055,64,0x4d2)||
-       carousel_draw(true,false,true,5,1056,64,0x144))return 16;
+    if(!carousel_mesh_signature(false,true,5,1056,64)||
+       !carousel_mesh_signature(true,false,5,1097,0x80000040u)||
+       !carousel_mesh_signature(true,true,5,1700,0x80000040u)||
+       carousel_mesh_signature(false,false,5,1056,64)||
+       carousel_mesh_signature(false,true,5,1097,64)||
+       carousel_mesh_signature(true,true,5,1056,0x80000040u)||
+       carousel_mesh_signature(true,true,5,1700,64)||
+       carousel_mesh_signature(false,true,4,1056,64)||
+       carousel_mesh_signature(true,true,5,1701,0x80000040u))return 16;
     auto matrix=original;
     if(narrow_horizontal(matrix,1600,1200)||matrix!=original)return 3;
     if(narrow_horizontal(matrix,5120,1440)||matrix!=original)return 4;

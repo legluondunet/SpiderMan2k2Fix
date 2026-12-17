@@ -11,7 +11,7 @@ inline bool carousel_candidate(bool mapped,bool frontend,bool gameplay,
     return mapped&&frontend&&!gameplay&&entity_type&&
         std::fabs(x-.7f)<.0002f&&std::fabs(y-.5f)<.0002f;
 }
-// Scoped render-stage trial. Map the full viewport horizontally around
+// Scoped render-stage correction. Map the full viewport horizontally around
 // the already mapped carousel anchor, not around the screen centre.
 // X' = anchor + factor*(X-anchor); leave Y, depth and rotation alone.
 struct CarouselViewport {int x=0,width=0;};
@@ -24,9 +24,13 @@ inline bool carousel_viewport(int w,int h,CarouselViewport& out) noexcept {
     if(x<0||x+canvas.w>w)return false;
     out={x,canvas.w};return true;
 }
-inline bool carousel_draw(bool frontend,bool gameplay,bool carousel,unsigned primitive,
-                          unsigned count,unsigned stride,unsigned fvf) noexcept {
-    return frontend&&!gameplay&&carousel&&primitive==5&&count==1056&&stride==64&&fvf==0x4d2;
+// Exact US 1.3 carousel mesh signatures observed in all tested modes.
+// Buffered draws carry a start vertex in the pointer slot (zero is valid).
+// Never dereference it; UP draws require a non-null vertex buffer.
+inline constexpr bool carousel_mesh_signature(bool buffered,bool vertices,unsigned primitive,
+                                               unsigned count,unsigned stride) noexcept {
+    return primitive==5&&(buffered?(stride==0x80000040u&&(count==1097||count==1700)):
+        (vertices&&stride==64&&count==1056));
 }
 // Row-vector affine widget transform. Scale its horizontal basis only;
 // keep translation, vertical/depth basis and homogeneous column intact.
