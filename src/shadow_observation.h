@@ -69,6 +69,41 @@ inline CounterStub counter_stub(std::uint32_t at,std::uint32_t counter,std::uint
     put32(out.data()+10,target-(at+static_cast<std::uint32_t>(out.size())));
     return out;
 }
+// A candidate player-model root is assigned from the same +0x134 field
+// used by the native player ground query, and used in named bone lookups.
+// This only counts pointer identity, not ownership of child mesh entities.
+inline constexpr std::uint32_t player_root_rva=0x50b480;
+inline constexpr std::array<unsigned char,18> player_assign{
+    0x8b,0x85,0x34,0x01,0,0,0x8d,0x9d,0xd4,0,0,0,0x52,0xa3,0x80,0xb4,0x90,0
+};
+inline constexpr std::array<unsigned char,16> player_lookup{
+    0x8b,0x0d,0x80,0xb4,0x90,0,0x8d,0x44,0x24,0x04,0x50,0xe8,0xa3,0x45,0xf5,0xff
+};
+inline constexpr std::array<unsigned char,14> mesh_submit{
+    0x8b,0xce,0xe8,0xf0,0x2a,0xf3,0xff,0x8d,0x4c,0x24,0x40,0x51,0x50,0x57
+};
+template<class Read> bool player_guarded(std::uint32_t base,Read read) noexcept {
+    if(base!=0x400000u||!milestones_guarded(base,read))return false;
+    std::array<unsigned char,player_assign.size()> a{};
+    std::array<unsigned char,player_lookup.size()> b{};
+    std::array<unsigned char,mesh_submit.size()> c{};
+    return read(base+0x225ca9,a.data(),a.size())&&a==player_assign&&
+        read(base+0xad565,b.data(),b.size())&&b==player_lookup&&
+        read(base+0xd6f6a,c.data(),c.size())&&c==mesh_submit;
+}
+using PlayerCounterStub=std::array<unsigned char,29>;
+inline PlayerCounterStub player_counter_stub(std::uint32_t at,std::uint32_t counter,
+    std::uint32_t match_counter,std::uint32_t player_root,bool routine,std::uint32_t target) noexcept {
+    // Preserve EFLAGS; count total; cmp ESI (mesh) or ECX (quad) against
+    // the native player root; count only equal pointers; restore and jump.
+    PlayerCounterStub out{0x9c,0xf0,0xff,0x05,0,0,0,0,
+        0x3b,static_cast<unsigned char>(routine?0x0d:0x35),0,0,0,0,
+        0x75,0x07,0xf0,0xff,0x05,0,0,0,0,0x9d,0xe9,0,0,0,0};
+    put32(out.data()+4,counter);put32(out.data()+10,player_root);
+    put32(out.data()+19,match_counter);
+    put32(out.data()+25,target-(at+static_cast<std::uint32_t>(out.size())));
+    return out;
+}
 // Optional A/B: count the void, no-stack-argument quad routine entry
 // then return to its original CALL site. Only enable after validating
 // the exact caller continuation and the routine's plain RET epilogue.

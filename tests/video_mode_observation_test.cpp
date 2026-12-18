@@ -90,6 +90,25 @@ int main() {
         const auto branch=pass_redirect(base+rva,0x70000000);
         if(branch[0]!=0xe9||base+rva+5+get32(branch.data()+1)!=0x70000000u)return 29;
     }
+    std::memcpy(image.data()+0x225ca9,player_assign.data(),player_assign.size());
+    std::memcpy(image.data()+0xad565,player_lookup.data(),player_lookup.size());
+    std::memcpy(image.data()+0xd6f6a,mesh_submit.data(),mesh_submit.size());
+    if(!player_guarded(base,read)||player_guarded(base+0x1000,read))return 30;
+    for(const auto rva:{0x225ca9u,0xad565u,0xd6f6au}) {
+        const auto count=rva==0x225ca9u?player_assign.size():
+            rva==0xad565u?player_lookup.size():mesh_submit.size();
+        for(std::size_t i=0;i<count;++i) {
+            image[rva+i]^=1;if(player_guarded(base,read))return 31;image[rva+i]^=1;
+        }
+    }
+    for(bool routine:{false,true}) {
+        const auto stub=player_counter_stub(0x70000000,0x71000000,0x71000004,
+            base+player_root_rva,routine,0x40574f);
+        if(stub[0]!=0x9c||stub[8]!=0x3b||stub[9]!=(routine?0x0d:0x35)||
+           stub[14]!=0x75||stub[15]!=7||stub[16]!=0xf0||stub[23]!=0x9d||stub[24]!=0xe9||
+           get32(stub.data()+4)!=0x71000000||get32(stub.data()+10)!=base+player_root_rva||
+           get32(stub.data()+19)!=0x71000004||0x7000001du+get32(stub.data()+25)!=0x40574f)return 32;
+    }
     put(base+flag_rva,1);put(base+mode_rva,p);
     put(p,1920);put(p+4,1080);put(p+0x24,75);put(p+0x38,0x80);
     put(p+0x43c,table);put(p+0x44c,21);put(p+0x450,0);put(p+0x454,1);

@@ -1132,7 +1132,8 @@ void poll_backbuffer_screenshot(void* d,bool focused) noexcept {
 // are in the DLL's own writable data. The optional A/B skips just the
 // native textured-quad routine; the default trace preserves all calls.
 alignas(4) volatile LONG shadow_milestones[4]{};
-bool install_shadow_milestones(std::uint32_t base,bool skip_quad) noexcept {
+alignas(4) volatile LONG shadow_player_matches[2]{};
+bool install_shadow_milestones(std::uint32_t base,bool skip_quad,bool trace_player) noexcept {
     using namespace shadow_observation;
     static_assert(sizeof(void*)==4);
     if(base!=0x400000u||frontend_geometry_enabled()||combat_geometry_enabled())return false;
@@ -1142,17 +1143,25 @@ bool install_shadow_milestones(std::uint32_t base,bool skip_quad) noexcept {
             out,n,&got)&&got==n;
     };
     if(!milestones_guarded(base,read)||(skip_quad&&!quad_skip_guarded(base,read)))return false;
-    constexpr auto bytes=milestones.size()*CounterStub{}.size();
+    constexpr auto stride=PlayerCounterStub{}.size();
+    const auto bytes=milestones.size()*stride;
     auto* code=static_cast<unsigned char*>(VirtualAlloc(nullptr,bytes,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
     if(!code)return false;
     const auto code_address=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(code));
     std::array<std::array<unsigned char,5>,milestones.size()> jumps{};
     for(std::size_t i=0;i<milestones.size();++i) {
-        const auto offset=static_cast<std::uint32_t>(i*CounterStub{}.size());
+        const auto offset=static_cast<std::uint32_t>(i*stride);
         const auto counter=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&shadow_milestones[i]));
-        const auto stub=skip_quad&&i==1?skip_quad_stub(code_address+offset,counter):
-            counter_stub(code_address+offset,counter,base+milestones[i].target_rva);
-        std::memcpy(code+offset,stub.data(),stub.size());
+        if(trace_player&&i<2) {
+            const auto match=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&shadow_player_matches[i]));
+            const auto stub=player_counter_stub(code_address+offset,counter,match,
+                base+player_root_rva,i==1,base+milestones[i].target_rva);
+            std::memcpy(code+offset,stub.data(),stub.size());
+        } else {
+            const auto stub=skip_quad&&i==1?skip_quad_stub(code_address+offset,counter):
+                counter_stub(code_address+offset,counter,base+milestones[i].target_rva);
+            std::memcpy(code+offset,stub.data(),stub.size());
+        }
         jumps[i]=redirect(milestones[i],base,code_address+offset);
     }
     DWORD old=0;
@@ -1295,7 +1304,18 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
         wchar_t value[4]{};
         return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SHADOW_QUAD",value,4)==3&&std::wcscmp(value,L"off")==0;
     }();
-    static const bool milestones_installed=install_shadow_milestones(base,skip_quad);
+    static const bool player_requested=[] {
+        wchar_t value[4]{};
+        return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SHADOW_PLAYER",value,4)==1&&value[0]==L'1';
+    }();
+    static const bool player_verified=player_requested&&!skip_quad&&shadow_observation::player_guarded(base,read);
+    static const bool milestones_installed=install_shadow_milestones(base,skip_quad,player_verified);
+    static bool reported_player=false;
+    if(player_requested&&!reported_player) {
+        reported_player=true;
+        try{log_line(std::string("shadow_player_probe=")+(player_verified&&milestones_installed?
+            "installed root_pointer_matches":"rejected signature_startup_or_quad_bypass")+"\n",true);}catch(...){}
+    }
     static bool reported_milestones=false;
     if(!reported_milestones) {
         reported_milestones=true;
@@ -1340,6 +1360,10 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
                 <<" routine_total="<<static_cast<unsigned long>(InterlockedCompareExchange(&shadow_milestones[1],0,0))
                 <<" eligible_total="<<static_cast<unsigned long>(InterlockedCompareExchange(&shadow_milestones[2],0,0))
                 <<" final_call_total="<<static_cast<unsigned long>(InterlockedCompareExchange(&shadow_milestones[3],0,0));
+        }
+        if(player_verified&&milestones_installed) {
+            line<<" player_mesh_total="<<static_cast<unsigned long>(InterlockedCompareExchange(&shadow_player_matches[0],0,0))
+                <<" player_quad_total="<<static_cast<unsigned long>(InterlockedCompareExchange(&shadow_player_matches[1],0,0));
         }
         if(passes_installed) {
             const auto count=[](volatile LONG* p) {
