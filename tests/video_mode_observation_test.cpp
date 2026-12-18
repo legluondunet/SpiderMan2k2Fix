@@ -69,6 +69,27 @@ int main() {
     const auto skip=skip_quad_stub(0x70000000,0x71000000);
     if(skip[0]!=0x9c||skip[8]!=0x9d||skip[9]!=0xc3||skip[10]!=0x90||
        get32(skip.data()+4)!=0x71000000)return 24;
+    // Validate both complete native target-switch signatures and all
+    // generated x86 relative branches/stack argument replay.
+    std::memcpy(image.data()+0x4022e5,offscreen_signature.data(),offscreen_signature.size());
+    std::memcpy(image.data()+0x4025e0,restore_signature.data(),restore_signature.size());
+    if(!passes_guarded(base,read)||passes_guarded(base+0x1000,read))return 25;
+    for(const auto rva:{0x4022e5u,0x4025e0u}) {
+        const auto count=rva==0x4022e5u?offscreen_signature.size():restore_signature.size();
+        for(std::size_t i=0;i<count;++i) {
+            image[rva+i]^=1;if(passes_guarded(base,read))return 26;image[rva+i]^=1;
+        }
+    }
+    for(const auto rva:pass_rvas) {
+        const unsigned char expected[]{0x52,0x50,0xff,0x51,0x7c};
+        if(std::memcmp(image.data()+rva,expected,sizeof(expected)))return 27;
+        const auto stub=pass_stub(0x70000000,0x71000000,base+rva+5);
+        if(stub[0]!=0x52||stub[1]!=0x50||stub[2]!=0xe8||stub[7]!=0xe9||
+           0x70000007u+get32(stub.data()+3)!=0x71000000u||
+           0x7000000cu+get32(stub.data()+8)!=base+rva+5)return 28;
+        const auto branch=pass_redirect(base+rva,0x70000000);
+        if(branch[0]!=0xe9||base+rva+5+get32(branch.data()+1)!=0x70000000u)return 29;
+    }
     put(base+flag_rva,1);put(base+mode_rva,p);
     put(p,1920);put(p+4,1080);put(p+0x24,75);put(p+0x38,0x80);
     put(p+0x43c,table);put(p+0x44c,21);put(p+0x450,0);put(p+0x454,1);

@@ -1185,6 +1185,91 @@ bool install_shadow_milestones(std::uint32_t base,bool skip_quad) noexcept {
     // The stubs remain alive for the lifetime of the game process.
     return true;
 }
+// Observe only the two verified native target switches, not the global
+// D3D8 vtable. Their depth, color surface, device and return value are
+// forwarded unchanged. GetDesc only reads a successfully submitted surface.
+alignas(4) volatile LONG shadow_pass_attempts[2]{},shadow_pass_success[2]{};
+HRESULT observe_shadow_pass(unsigned index,void* device,void* target,void* depth) noexcept {
+    using SetTarget=HRESULT (WINAPI*)(void*,void*,void*);
+    const HRESULT result=method<SetTarget>(device,31)(device,target,depth);
+    const auto count=static_cast<unsigned long>(InterlockedIncrement(&shadow_pass_attempts[index]));
+    if(SUCCEEDED(result))InterlockedIncrement(&shadow_pass_success[index]);
+    // Bound the detailed log: the ordinary per-second samples carry totals.
+    if(index==0&&(count<=8||(count<=4800&&count%120==0))) {
+        video_mode_observation::Surface color{};
+        HRESULT desc_hr=E_FAIL;
+        if(SUCCEEDED(result)&&target) {
+            using GetDesc=HRESULT (WINAPI*)(void*,video_mode_observation::Surface*);
+            desc_hr=method<GetDesc>(target,8)(target,&color);
+        }
+        try {
+            std::ostringstream line;
+            line<<"shadow_pass_target tick_ms="<<GetTickCount64()
+                <<" call="<<count<<" gameplay="<<combat_geometry_enabled()
+                <<" target_hr=0x"<<std::hex<<static_cast<unsigned long>(result)
+                <<" desc_hr=0x"<<static_cast<unsigned long>(desc_hr)<<std::dec;
+            if(SUCCEEDED(desc_hr))line<<" size="<<color.width<<"x"<<color.height
+                <<" format="<<color.format<<" usage="<<color.usage<<" pool="<<color.pool;
+            line<<"\n";log_line(line.str(),true);
+        }catch(...){}
+    }
+    return result;
+}
+HRESULT WINAPI shadow_pass_offscreen(void* device,void* target,void* depth) noexcept {
+    return observe_shadow_pass(0,device,target,depth);
+}
+HRESULT WINAPI shadow_pass_restore(void* device,void* target,void* depth) noexcept {
+    return observe_shadow_pass(1,device,target,depth);
+}
+bool install_shadow_pass_observation(std::uint32_t base) noexcept {
+    using namespace shadow_observation;
+    static_assert(sizeof(void*)==4);
+    if(frontend_geometry_enabled()||combat_geometry_enabled())return false;
+    const auto read=[](std::uint32_t a,void* out,std::size_t n) noexcept {
+        SIZE_T got=0;
+        return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(std::uintptr_t(a)),
+            out,n,&got)&&got==n;
+    };
+    if(!passes_guarded(base,read))return false;
+    constexpr auto bytes=pass_rvas.size()*PassStub{}.size();
+    auto* code=static_cast<unsigned char*>(VirtualAlloc(nullptr,bytes,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+    if(!code)return false;
+    const auto code_address=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(code));
+    const std::array<std::uint32_t,2> observers{
+        static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&shadow_pass_offscreen)),
+        static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&shadow_pass_restore))
+    };
+    std::array<std::array<unsigned char,5>,pass_rvas.size()> jumps{};
+    for(std::size_t i=0;i<pass_rvas.size();++i) {
+        const auto offset=static_cast<std::uint32_t>(i*PassStub{}.size());
+        const auto address=base+pass_rvas[i];
+        const auto stub=pass_stub(code_address+offset,observers[i],address+5);
+        std::memcpy(code+offset,stub.data(),stub.size());
+        jumps[i]=pass_redirect(address,code_address+offset);
+    }
+    DWORD old=0;
+    if(!VirtualProtect(code,bytes,PAGE_EXECUTE_READ,&old)||
+       !FlushInstructionCache(GetCurrentProcess(),code,bytes)) {
+        VirtualFree(code,0,MEM_RELEASE);return false;
+    }
+    // Both calls inhabit the same original 0x802000 code page.
+    auto* sites=reinterpret_cast<void*>(std::uintptr_t(base+pass_rvas[0]));
+    constexpr std::size_t site_bytes=pass_rvas[1]+5-pass_rvas[0];
+    DWORD page_old=0,ignored=0;
+    if(!passes_guarded(base,read)||!VirtualProtect(sites,site_bytes,PAGE_EXECUTE_READWRITE,&page_old)) {
+        VirtualFree(code,0,MEM_RELEASE);return false;
+    }
+    for(std::size_t i=0;i<pass_rvas.size();++i)
+        std::memcpy(reinterpret_cast<void*>(std::uintptr_t(base+pass_rvas[i])),
+            jumps[i].data(),jumps[i].size());
+    const bool flushed=FlushInstructionCache(GetCurrentProcess(),sites,site_bytes)!=FALSE;
+    const bool restored=VirtualProtect(sites,site_bytes,page_old,&ignored)!=FALSE;
+    if(!flushed||!restored) {
+        try{log_line("shadow_pass_probe=warning cache_or_page_restore_failed\n",true);}catch(...){}
+    }
+    // The stubs remain alive until process exit.
+    return true;
+}
 // Opt-in diagnostic observation. Never override native shadow settings,
 // device capabilities or texture allocation. Sample at most once/second.
 void observe_native_shadows(void* d,ULONGLONG now) noexcept {
@@ -1218,6 +1303,17 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
             (skip_quad?"installed quad_entry_bypassed":"installed original_calls_preserved"):"rejected signature_or_startup")+
             " quad_mode="+(skip_quad?(milestones_installed?"bypassed":"requested_but_rejected"):"native")+"\n",true);}catch(...){}
     }
+    static const bool passes_requested=[] {
+        wchar_t value[4]{};
+        return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SHADOW_PASSES",value,4)==1&&value[0]==L'1';
+    }();
+    static const bool passes_installed=passes_requested&&install_shadow_pass_observation(base);
+    static bool reported_passes=false;
+    if(passes_requested&&!reported_passes) {
+        reported_passes=true;
+        try{log_line(std::string("shadow_pass_probe=")+(passes_installed?
+            "installed native_target_switches":"rejected signature_or_startup")+"\n",true);}catch(...){}
+    }
     static thread_local ULONGLONG last=0;
     static thread_local unsigned reports=0;
     if(reports>=90||(last&&now>=last&&now-last<1000))return;
@@ -1244,6 +1340,21 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
                 <<" routine_total="<<static_cast<unsigned long>(InterlockedCompareExchange(&shadow_milestones[1],0,0))
                 <<" eligible_total="<<static_cast<unsigned long>(InterlockedCompareExchange(&shadow_milestones[2],0,0))
                 <<" final_call_total="<<static_cast<unsigned long>(InterlockedCompareExchange(&shadow_milestones[3],0,0));
+        }
+        if(passes_installed) {
+            const auto count=[](volatile LONG* p) {
+                return static_cast<unsigned long>(InterlockedCompareExchange(p,0,0));
+            };
+            line<<" offscreen_total="<<count(&shadow_pass_attempts[0])
+                <<" offscreen_ok="<<count(&shadow_pass_success[0])
+                <<" restore_total="<<count(&shadow_pass_attempts[1])
+                <<" restore_ok="<<count(&shadow_pass_success[1]);
+            // Present-time snapshot only: it cannot exclude transient stencil use.
+            using GetState=HRESULT (WINAPI*)(void*,DWORD,DWORD*);
+            DWORD stencil=0;
+            const auto state_hr=method<GetState>(d,51)(d,52,&stencil);
+            line<<" stencil_present_hr=0x"<<std::hex<<static_cast<unsigned long>(state_hr)<<std::dec;
+            if(SUCCEEDED(state_hr))line<<" stencil_present_enabled="<<(stencil!=0);
         }
         line<<" mode_entry_known="<<s.entry_known;
         if(s.entry_known)line<<" mode_size="<<s.mode_w<<"x"<<s.mode_h

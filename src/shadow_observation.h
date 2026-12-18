@@ -99,6 +99,41 @@ inline std::array<unsigned char,5> redirect(const Milestone& site,std::uint32_t 
     put32(out.data()+1,target-(base+site.rva+5));
     return out;
 }
+// D3D8 target switches at the two verified native device call sites.
+// At each location, depth is already pushed and EDX/EAX are the target/device.
+// The stub replays the two pushes, calls a stdcall observer, and resumes
+// immediately after the original indirect SetRenderTarget call.
+inline constexpr std::array<std::uint32_t,2> pass_rvas{0x402302,0x402604};
+inline constexpr std::array<unsigned char,40> offscreen_signature{
+    0x8b,0x15,0x50,0x5e,0x0a,0x01,0xa1,0x18,0x7a,0xb7,0x00,0x52,0x8b,0x15,0xec,0x31,0x8f,0x00,
+    0x8b,0x08,0x8b,0x92,0x90,0x01,0x00,0x00,0x8b,0x52,0x1c,0x52,0x50,0xff,0x51,0x7c,
+    0x8b,0x35,0xec,0x31,0x8f,0x00
+};
+inline constexpr std::array<unsigned char,47> restore_signature{
+    0x8b,0x15,0x50,0x5e,0x0a,0x01,0xa1,0x18,0x7a,0xb7,0x00,0x83,0xc4,0x04,0xc7,0x05,0xec,0x31,
+    0x8f,0x00,0xe0,0x1a,0xf9,0x00,0x8b,0x08,0x52,0x8b,0x15,0x70,0x1c,0xf9,0x00,0x8b,0x52,
+    0x1c,0x52,0x50,0xff,0x51,0x7c,0x8b,0x35,0xec,0x31,0x8f,0x00
+};
+template<class Read> bool passes_guarded(std::uint32_t base,Read read) noexcept {
+    // All absolute operands in these signatures refer to the US 1.3 image.
+    if(base!=0x400000u)return false;
+    std::array<unsigned char,offscreen_signature.size()> a{};
+    std::array<unsigned char,restore_signature.size()> b{};
+    return read(base+0x4022e5,a.data(),a.size())&&a==offscreen_signature&&
+        read(base+0x4025e0,b.data(),b.size())&&b==restore_signature;
+}
+using PassStub=std::array<unsigned char,12>;
+inline PassStub pass_stub(std::uint32_t at,std::uint32_t observer,std::uint32_t continuation) noexcept {
+    PassStub out{0x52,0x50,0xe8,0,0,0,0,0xe9,0,0,0,0};
+    put32(out.data()+3,observer-(at+7));
+    put32(out.data()+8,continuation-(at+static_cast<std::uint32_t>(out.size())));
+    return out;
+}
+inline std::array<unsigned char,5> pass_redirect(std::uint32_t at,std::uint32_t stub) noexcept {
+    std::array<unsigned char,5> out{0xe9,0,0,0,0};
+    put32(out.data()+1,stub-(at+5));
+    return out;
+}
 struct Sample {
     bool flag_known=false,mode_known=false,entry_known=false;
     unsigned flag=0,detail=0,engine_w=0,engine_h=0,depth_format=0;
