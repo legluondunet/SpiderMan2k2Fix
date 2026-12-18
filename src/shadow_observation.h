@@ -26,6 +26,55 @@ template<class Read> bool guarded(std::uint32_t base,Read read) noexcept {
     std::array<unsigned char,22> bytes{};
     return read(base+gate_rva,bytes.data(),bytes.size())&&bytes==gate;
 }
+// Count four verified native milestones without touching engine state,
+// flags, registers, stack arguments or the original call/return paths.
+struct Milestone {
+    std::uint32_t rva,target_rva;
+    std::array<unsigned char,5> original;
+};
+inline constexpr std::array<Milestone,4> milestones{{
+    {0xd6f78,0x574f,{0xe8,0xd2,0xe7,0xf2,0xff}}, // before caller gate
+    {0x411a,0xd66c0,{0xe9,0xa1,0x25,0x0d,0}},   // routine entry
+    {0xd6705,0x4093,{0xe8,0x89,0xd9,0xf2,0xff}}, // past global/entity gate
+    {0xd6aff,0xd193,{0xe8,0x8f,0x66,0xf3,0xff}}  // final native call
+}};
+template<class Read> bool milestones_guarded(std::uint32_t base,Read read) noexcept {
+    if(!guarded(base,read))return false;
+    for(const auto& site:milestones) {
+        std::array<unsigned char,5> actual{};
+        if(!read(base+site.rva,actual.data(),actual.size())||actual!=site.original)return false;
+    }
+    // Caller branch and native entity-bit gate are never modified.
+    constexpr std::array<unsigned char,21> caller{
+        0x8a,0x44,0x24,0x17,0x83,0xc4,0x0c,0x84,0xc0,0x74,0x11,
+        0x8b,0x86,0x1c,0x01,0,0,0x85,0xc0,0x74,0x07
+    };
+    constexpr std::array<unsigned char,14> entity{
+        0x8b,0x47,0x60,0xc1,0xe8,0x13,0xa8,0x01,0x0f,0x84,0x1f,0x04,0,0
+    };
+    std::array<unsigned char,caller.size()> a{};
+    std::array<unsigned char,entity.size()> b{};
+    return read(base+0xd6f7d,a.data(),a.size())&&a==caller&&
+        read(base+0xd66da,b.data(),b.size())&&b==entity;
+}
+inline void put32(unsigned char* out,std::uint32_t v) noexcept {
+    for(unsigned i=0;i<4;++i)out[i]=static_cast<unsigned char>(v>>(8*i));
+}
+using CounterStub=std::array<unsigned char,14>;
+inline CounterStub counter_stub(std::uint32_t at,std::uint32_t counter,std::uint32_t target) noexcept {
+    // pushfd; lock inc dword ptr [counter]; popfd; jmp original target.
+    // The original CALL (or JMP) instruction supplies its normal stack.
+    CounterStub out{0x9c,0xf0,0xff,0x05,0,0,0,0,0x9d,0xe9,0,0,0,0};
+    put32(out.data()+4,counter);
+    put32(out.data()+10,target-(at+static_cast<std::uint32_t>(out.size())));
+    return out;
+}
+inline std::array<unsigned char,5> redirect(const Milestone& site,std::uint32_t base,
+                                            std::uint32_t target) noexcept {
+    auto out=site.original;
+    put32(out.data()+1,target-(base+site.rva+5));
+    return out;
+}
 struct Sample {
     bool flag_known=false,mode_known=false,entry_known=false;
     unsigned flag=0,detail=0,engine_w=0,engine_h=0,depth_format=0;

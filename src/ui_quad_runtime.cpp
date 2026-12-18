@@ -1127,7 +1127,63 @@ void poll_backbuffer_screenshot(void* d,bool focused) noexcept {
     }catch(const std::exception& e){try{log_line("screenshot=failed reason="+std::string(e.what())+" source=d3d8_backbuffer\n",true);}catch(...){}}
     catch(...){try{log_line("screenshot=failed reason=unknown source=d3d8_backbuffer\n",true);}catch(...){}}
 }
-// Opt-in passive observation. Never override native shadow settings,
+// The trace is installed during startup before a gameplay script is armed.
+// All four sites are verified before any write. Stub code is RX, counters
+// are in the DLL's own writable data. No native branch or resource changes.
+alignas(4) volatile LONG shadow_milestones[4]{};
+bool install_shadow_milestones(std::uint32_t base) noexcept {
+    using namespace shadow_observation;
+    static_assert(sizeof(void*)==4);
+    if(base!=0x400000u||frontend_geometry_enabled()||combat_geometry_enabled())return false;
+    const auto read=[](std::uint32_t a,void* out,std::size_t n) noexcept {
+        SIZE_T got=0;
+        return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(std::uintptr_t(a)),
+            out,n,&got)&&got==n;
+    };
+    if(!milestones_guarded(base,read))return false;
+    constexpr auto bytes=milestones.size()*CounterStub{}.size();
+    auto* code=static_cast<unsigned char*>(VirtualAlloc(nullptr,bytes,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+    if(!code)return false;
+    const auto code_address=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(code));
+    std::array<std::array<unsigned char,5>,milestones.size()> jumps{};
+    for(std::size_t i=0;i<milestones.size();++i) {
+        const auto offset=static_cast<std::uint32_t>(i*CounterStub{}.size());
+        const auto counter=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&shadow_milestones[i]));
+        const auto stub=counter_stub(code_address+offset,counter,base+milestones[i].target_rva);
+        std::memcpy(code+offset,stub.data(),stub.size());
+        jumps[i]=redirect(milestones[i],base,code_address+offset);
+    }
+    DWORD old=0;
+    if(!VirtualProtect(code,bytes,PAGE_EXECUTE_READ,&old)||
+       !FlushInstructionCache(GetCurrentProcess(),code,bytes)) {
+        VirtualFree(code,0,MEM_RELEASE);return false;
+    }
+    // The three function sites share the 0x4d6000 code page.
+    auto* thunk=reinterpret_cast<void*>(std::uintptr_t(base+0x411a));
+    auto* body=reinterpret_cast<void*>(std::uintptr_t(base+0xd6705));
+    constexpr std::size_t body_size=0xd6f78+5-0xd6705;
+    DWORD thunk_old=0,body_old=0,ignored=0;
+    if(!VirtualProtect(thunk,5,PAGE_EXECUTE_READWRITE,&thunk_old)) {
+        VirtualFree(code,0,MEM_RELEASE);return false;
+    }
+    if(!VirtualProtect(body,body_size,PAGE_EXECUTE_READWRITE,&body_old)) {
+        VirtualProtect(thunk,5,thunk_old,&ignored);
+        VirtualFree(code,0,MEM_RELEASE);return false;
+    }
+    for(std::size_t i=0;i<milestones.size();++i)
+        std::memcpy(reinterpret_cast<void*>(std::uintptr_t(base+milestones[i].rva)),
+            jumps[i].data(),jumps[i].size());
+    const bool flushed=FlushInstructionCache(GetCurrentProcess(),thunk,5)&&
+        FlushInstructionCache(GetCurrentProcess(),body,body_size);
+    const bool restored_body=VirtualProtect(body,body_size,body_old,&ignored)!=FALSE;
+    const bool restored_thunk=VirtualProtect(thunk,5,thunk_old,&ignored)!=FALSE;
+    if(!flushed||!restored_body||!restored_thunk) {
+        try{log_line("shadow_milestones=warning cache_or_page_restore_failed\n",true);}catch(...){}
+    }
+    // The stubs remain alive for the lifetime of the game process.
+    return true;
+}
+// Opt-in diagnostic observation. Never override native shadow settings,
 // device capabilities or texture allocation. Sample at most once/second.
 void observe_native_shadows(void* d,ULONGLONG now) noexcept {
     static const bool enabled=[] {
@@ -1148,6 +1204,13 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
         try{log_line(std::string("shadow_trace=")+(verified?"verified_us13_read_only":"unsupported_layout")+"\n",true);}catch(...){}
     }
     if(!verified)return;
+    static const bool milestones_installed=install_shadow_milestones(base);
+    static bool reported_milestones=false;
+    if(!reported_milestones) {
+        reported_milestones=true;
+        try{log_line(std::string("shadow_milestones=")+(milestones_installed?
+            "installed original_calls_preserved":"rejected signature_or_startup")+"\n",true);}catch(...){}
+    }
     static thread_local ULONGLONG last=0;
     static thread_local unsigned reports=0;
     if(reports>=90||(last&&now>=last&&now-last<1000))return;
@@ -1169,6 +1232,12 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
         if(s.mode_known)line<<" detail="<<s.detail<<" engine_size="<<s.engine_w<<"x"<<s.engine_h
             <<" requested_depth_format="<<s.depth_format<<" mode_index="<<s.mode_index
             <<" mode_count="<<s.mode_count<<" windowed_texture_format="<<s.windowed_texture;
+        if(milestones_installed) {
+            line<<" caller_total="<<static_cast<unsigned long>(InterlockedCompareExchange(&shadow_milestones[0],0,0))
+                <<" routine_total="<<static_cast<unsigned long>(InterlockedCompareExchange(&shadow_milestones[1],0,0))
+                <<" eligible_total="<<static_cast<unsigned long>(InterlockedCompareExchange(&shadow_milestones[2],0,0))
+                <<" final_call_total="<<static_cast<unsigned long>(InterlockedCompareExchange(&shadow_milestones[3],0,0));
+        }
         line<<" mode_entry_known="<<s.entry_known;
         if(s.entry_known)line<<" mode_size="<<s.mode_w<<"x"<<s.mode_h
             <<" mode_color_format="<<s.mode_color<<" mode_texture_format="<<s.mode_texture;

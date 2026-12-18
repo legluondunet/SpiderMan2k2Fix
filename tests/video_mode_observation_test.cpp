@@ -37,6 +37,28 @@ int main() {
     std::memcpy(image.data()+gate_rva,gate,sizeof(gate));
     if(!guarded(base,read))return 10;
     image[routine_rva]^=1;if(guarded(base,read))return 11;image[routine_rva]^=1;
+    constexpr unsigned char caller[]{0x8a,0x44,0x24,0x17,0x83,0xc4,0x0c,0x84,0xc0,0x74,0x11,
+        0x8b,0x86,0x1c,0x01,0,0,0x85,0xc0,0x74,0x07};
+    constexpr unsigned char entity[]{0x8b,0x47,0x60,0xc1,0xe8,0x13,0xa8,0x01,0x0f,0x84,0x1f,0x04,0,0};
+    std::memcpy(image.data()+0xd6f7d,caller,sizeof(caller));
+    std::memcpy(image.data()+0xd66da,entity,sizeof(entity));
+    for(const auto& site:milestones)
+        std::memcpy(image.data()+site.rva,site.original.data(),site.original.size());
+    if(!milestones_guarded(base,read))return 15;
+    const auto get32=[](const unsigned char* b) {
+        std::uint32_t x=0;for(unsigned i=0;i<4;++i)x|=std::uint32_t(b[i])<<(8*i);return x;
+    };
+    for(const auto& site:milestones) {
+        image[site.rva]^=1;if(milestones_guarded(base,read))return 16;image[site.rva]^=1;
+        if(base+site.rva+5+get32(site.original.data()+1)!=base+site.target_rva)return 17;
+        const auto stub=counter_stub(0x70000000,0x71000000,base+site.target_rva);
+        if(stub[0]!=0x9c||stub[1]!=0xf0||stub[8]!=0x9d||stub[9]!=0xe9||
+           get32(stub.data()+4)!=0x71000000||0x70000000u+14+get32(stub.data()+10)!=base+site.target_rva)return 18;
+        const auto branch=redirect(site,base,0x70000000);
+        if(branch[0]!=site.original[0]||base+site.rva+5+get32(branch.data()+1)!=0x70000000)return 19;
+    }
+    image[0xd6f7d]^=1;if(milestones_guarded(base,read))return 20;image[0xd6f7d]^=1;
+    image[0xd66da]^=1;if(milestones_guarded(base,read))return 21;image[0xd66da]^=1;
     put(base+flag_rva,1);put(base+mode_rva,p);
     put(p,1920);put(p+4,1080);put(p+0x24,75);put(p+0x38,0x80);
     put(p+0x43c,table);put(p+0x44c,21);put(p+0x450,0);put(p+0x454,1);
