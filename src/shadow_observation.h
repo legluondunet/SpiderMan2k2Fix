@@ -69,6 +69,30 @@ inline CounterStub counter_stub(std::uint32_t at,std::uint32_t counter,std::uint
     put32(out.data()+10,target-(at+static_cast<std::uint32_t>(out.size())));
     return out;
 }
+// Optional A/B: count the void, no-stack-argument quad routine entry
+// then return to its original CALL site. Only enable after validating
+// the exact caller continuation and the routine's plain RET epilogue.
+template<class Read> bool quad_skip_guarded(std::uint32_t base,Read read) noexcept {
+    constexpr std::array<unsigned char,16> caller{
+        0x8b,0xce,0xe8,0x81,0xd1,0xf2,0xff,0x8b,0x16,0x8b,0xce,0xff,0x92,0xdc,0,0
+    };
+    constexpr std::array<unsigned char,10> epilogue{
+        0x5f,0x5e,0x5b,0x81,0xc4,0xe0,0,0,0,0xc3
+    };
+    constexpr std::array<unsigned char,10> texture{'l','t','i','s','h','a','d','o','w',0};
+    std::array<unsigned char,caller.size()> a{};
+    std::array<unsigned char,epilogue.size()> b{};
+    std::array<unsigned char,texture.size()> c{};
+    return read(base+0xd6f92,a.data(),a.size())&&a==caller&&
+        read(base+0xd6b07,b.data(),b.size())&&b==epilogue&&
+        read(base+0x4c41bc,c.data(),c.size())&&c==texture;
+}
+inline CounterStub skip_quad_stub(std::uint32_t at,std::uint32_t counter) noexcept {
+    auto out=counter_stub(at,counter,0);
+    out[9]=0xc3;
+    for(unsigned i=10;i<out.size();++i)out[i]=0x90;
+    return out;
+}
 inline std::array<unsigned char,5> redirect(const Milestone& site,std::uint32_t base,
                                             std::uint32_t target) noexcept {
     auto out=site.original;

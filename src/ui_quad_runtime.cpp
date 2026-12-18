@@ -1129,9 +1129,10 @@ void poll_backbuffer_screenshot(void* d,bool focused) noexcept {
 }
 // The trace is installed during startup before a gameplay script is armed.
 // All four sites are verified before any write. Stub code is RX, counters
-// are in the DLL's own writable data. No native branch or resource changes.
+// are in the DLL's own writable data. The optional A/B skips just the
+// native textured-quad routine; the default trace preserves all calls.
 alignas(4) volatile LONG shadow_milestones[4]{};
-bool install_shadow_milestones(std::uint32_t base) noexcept {
+bool install_shadow_milestones(std::uint32_t base,bool skip_quad) noexcept {
     using namespace shadow_observation;
     static_assert(sizeof(void*)==4);
     if(base!=0x400000u||frontend_geometry_enabled()||combat_geometry_enabled())return false;
@@ -1140,7 +1141,7 @@ bool install_shadow_milestones(std::uint32_t base) noexcept {
         return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(std::uintptr_t(a)),
             out,n,&got)&&got==n;
     };
-    if(!milestones_guarded(base,read))return false;
+    if(!milestones_guarded(base,read)||(skip_quad&&!quad_skip_guarded(base,read)))return false;
     constexpr auto bytes=milestones.size()*CounterStub{}.size();
     auto* code=static_cast<unsigned char*>(VirtualAlloc(nullptr,bytes,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
     if(!code)return false;
@@ -1149,7 +1150,8 @@ bool install_shadow_milestones(std::uint32_t base) noexcept {
     for(std::size_t i=0;i<milestones.size();++i) {
         const auto offset=static_cast<std::uint32_t>(i*CounterStub{}.size());
         const auto counter=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&shadow_milestones[i]));
-        const auto stub=counter_stub(code_address+offset,counter,base+milestones[i].target_rva);
+        const auto stub=skip_quad&&i==1?skip_quad_stub(code_address+offset,counter):
+            counter_stub(code_address+offset,counter,base+milestones[i].target_rva);
         std::memcpy(code+offset,stub.data(),stub.size());
         jumps[i]=redirect(milestones[i],base,code_address+offset);
     }
@@ -1204,12 +1206,17 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
         try{log_line(std::string("shadow_trace=")+(verified?"verified_us13_read_only":"unsupported_layout")+"\n",true);}catch(...){}
     }
     if(!verified)return;
-    static const bool milestones_installed=install_shadow_milestones(base);
+    static const bool skip_quad=[] {
+        wchar_t value[4]{};
+        return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SHADOW_QUAD",value,4)==3&&std::wcscmp(value,L"off")==0;
+    }();
+    static const bool milestones_installed=install_shadow_milestones(base,skip_quad);
     static bool reported_milestones=false;
     if(!reported_milestones) {
         reported_milestones=true;
         try{log_line(std::string("shadow_milestones=")+(milestones_installed?
-            "installed original_calls_preserved":"rejected signature_or_startup")+"\n",true);}catch(...){}
+            (skip_quad?"installed quad_entry_bypassed":"installed original_calls_preserved"):"rejected signature_or_startup")+
+            " quad_mode="+(skip_quad?(milestones_installed?"bypassed":"requested_but_rejected"):"native")+"\n",true);}catch(...){}
     }
     static thread_local ULONGLONG last=0;
     static thread_local unsigned reports=0;

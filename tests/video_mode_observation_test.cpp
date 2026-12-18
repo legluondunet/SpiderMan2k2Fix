@@ -59,6 +59,16 @@ int main() {
     }
     image[0xd6f7d]^=1;if(milestones_guarded(base,read))return 20;image[0xd6f7d]^=1;
     image[0xd66da]^=1;if(milestones_guarded(base,read))return 21;image[0xd66da]^=1;
+    constexpr unsigned char quad_caller[]{0x8b,0xce,0xe8,0x81,0xd1,0xf2,0xff,0x8b,0x16,0x8b,0xce,0xff,0x92,0xdc,0,0};
+    constexpr unsigned char quad_end[]{0x5f,0x5e,0x5b,0x81,0xc4,0xe0,0,0,0,0xc3};
+    std::memcpy(image.data()+0xd6f92,quad_caller,sizeof(quad_caller));
+    std::memcpy(image.data()+0xd6b07,quad_end,sizeof(quad_end));
+    std::memcpy(image.data()+0x4c41bc,"ltishadow",10);
+    if(!quad_skip_guarded(base,read))return 22;
+    image[0xd6f99]^=1;if(quad_skip_guarded(base,read))return 23;image[0xd6f99]^=1;
+    const auto skip=skip_quad_stub(0x70000000,0x71000000);
+    if(skip[0]!=0x9c||skip[8]!=0x9d||skip[9]!=0xc3||skip[10]!=0x90||
+       get32(skip.data()+4)!=0x71000000)return 24;
     put(base+flag_rva,1);put(base+mode_rva,p);
     put(p,1920);put(p+4,1080);put(p+0x24,75);put(p+0x38,0x80);
     put(p+0x43c,table);put(p+0x44c,21);put(p+0x450,0);put(p+0x454,1);
