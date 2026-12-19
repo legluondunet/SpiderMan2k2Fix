@@ -16,6 +16,10 @@ struct Result {
     Vec3 origin{},normal{};
     double width=0,height=0,quad_error=0;
     Vec2 uv_min{},uv_max{};
+    bool fit_valid=false;
+    Vec2 fit_min{},fit_max{};
+    unsigned fitted_outside=0,border_pixels=0;
+    Receiver fitted_receiver{};
 };
 inline Vec3 position(const std::uint32_t* words) noexcept {
     float v[3]{};
@@ -28,8 +32,10 @@ inline Vec3 position(const std::uint32_t* words) noexcept {
 // addresses or proprietary geometry after returning.
 template<class Read>
 Result observe(std::uint32_t mesh,const std::uint32_t* skin,unsigned vertices,
-    const std::uint32_t* quad,Read read) {
+    const std::uint32_t* quad,Read read,bool fit=false,
+    std::array<std::uint8_t,mask_size*mask_size>* output=nullptr) {
     Result out{};
+    if(output)output->fill(0);
     if(!skin||!quad||!vertices||vertices>max_strip_vertices)return out;
     const auto a=position(quad),b=position(quad+3),c=position(quad+6),d=position(quad+9);
     if(!finite(a)||!finite(b)||!finite(c)||!finite(d))return out;
@@ -45,7 +51,7 @@ Result observe(std::uint32_t mesh,const std::uint32_t* skin,unsigned vertices,
         out.quad_error>0.001*std::max(out.width,out.height))return out;
     out.normal=normal*(1/length);
     // Diagnostic only: a vertical direction, not a recovered scene light.
-    const auto projector=make_projector(receiver,{0,-1,0});
+    auto projector=make_projector(receiver,{0,-1,0});
     if(!projector.valid)return out;
     out.receiver_valid=true;
     std::vector<Vec3> positions(vertices);
@@ -60,6 +66,27 @@ Result observe(std::uint32_t mesh,const std::uint32_t* skin,unsigned vertices,
         }
         ++out.projected_vertices;
         if(p.x<0||p.x>1||p.y<0||p.y>1)++out.outside_vertices;
+    }
+    if(fit) {
+        // Keep the original footprint and extend only as needed. A margin
+        // of four native UV percent gives a small transparent texture rim.
+        // Never allow a bad skin/receiver pair to create a huge ground quad.
+        if(out.projected_vertices!=vertices)return out;
+        constexpr double margin=0.04,max_scale=4.0;
+        out.fit_min={std::min(0.0,out.uv_min.x-margin),std::min(0.0,out.uv_min.y-margin)};
+        out.fit_max={std::max(1.0,out.uv_max.x+margin),std::max(1.0,out.uv_max.y+margin)};
+        const auto sx=out.fit_max.x-out.fit_min.x,sy=out.fit_max.y-out.fit_min.y;
+        if(!finite(out.fit_min)||!finite(out.fit_max)||sx>max_scale||sy>max_scale)return out;
+        out.fitted_receiver={a+u*out.fit_min.x+v*out.fit_min.y,u*sx,v*sy};
+        projector=make_projector(out.fitted_receiver,{0,-1,0});
+        if(!projector.valid)return out;
+        for(const auto& vertex:positions) {
+            Vec2 uv{};
+            if(!project(projector,vertex,uv)||uv.x<0||uv.x>1||uv.y<0||uv.y>1)
+                ++out.fitted_outside;
+        }
+        out.fit_valid=out.fitted_outside==0;
+        if(!out.fit_valid)return out;
     }
     const auto checked=[&](std::uint32_t at,void* dest,std::size_t n) {
         return at>=0x10000&&std::uint64_t(at)+n<=0x100000000ull&&read(at,dest,n);
@@ -106,9 +133,16 @@ Result observe(std::uint32_t mesh,const std::uint32_t* skin,unsigned vertices,
         if(result.exhausted){out.budget_exhausted=true;break;}
     }
     out.mask_valid=out.strips>0&&!out.bad_strips&&!out.invalid&&!out.budget_exhausted&&out.projected_vertices==vertices;
-    if(out.mask_valid)for(auto p:raster) {
-        if(p)++out.pixels;
-        out.hash=(out.hash^p)*16777619u;
+    if(out.mask_valid) {
+        for(unsigned y=0;y<mask_size;++y)for(unsigned x=0;x<mask_size;++x) {
+            const auto p=raster[y*mask_size+x];
+            if(p) {
+                ++out.pixels;
+                if(x==0||y==0||x==mask_size-1||y==mask_size-1)++out.border_pixels;
+            }
+            out.hash=(out.hash^p)*16777619u;
+        }
+        if(output)*output=raster;
     }
     return out;
 }

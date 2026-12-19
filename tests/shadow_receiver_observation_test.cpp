@@ -35,6 +35,22 @@ int main() {
     if(observe(mesh,skin.data(),4,quad.data(),read).topology_known)return 4;
     put(mesh+4,4);put(mesh+0x18,0xfffffffcu);
     if(observe(mesh,skin.data(),4,quad.data(),read).topology_known)return 5;
+    put(mesh+0x18,mapping);
+    const float wide[4][3]{{-0.25f,1,0.25f},{-0.25f,2,0.75f},{1.25f,1,0.25f},{1.25f,2,0.75f}};
+    for(unsigned i=0;i<4;++i)std::memcpy(skin.data()+6*i,wide[i],12);
+    std::array<std::uint8_t,mask_size*mask_size> mask{};
+    r=observe(mesh,skin.data(),4,quad.data(),read,true,&mask);
+    if(!r.mask_valid||!r.fit_valid||r.outside_vertices!=4||r.fitted_outside||
+        r.border_pixels||r.pixels==0||r.fit_min.x>=-0.25||r.fit_max.x<=1.25||
+        r.fit_min.y!=0||r.fit_max.y!=1)return 7;
+    unsigned pixels=0;
+    for(auto x:mask)if(x)++pixels;
+    if(pixels!=r.pixels)return 8;
+    const float far=20;
+    std::memcpy(skin.data(),&far,4);
+    r=observe(mesh,skin.data(),4,quad.data(),read,true,&mask);
+    if(r.fit_valid||r.mask_valid||!r.receiver_valid)return 9;
+    for(auto x:mask)if(x)return 10;
     const float displaced=2;
     std::memcpy(quad.data()+9,&displaced,4);
     if(observe(mesh,skin.data(),4,quad.data(),read).receiver_valid)return 6;

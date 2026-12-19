@@ -1479,7 +1479,7 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
                 <<" receiver_frame="<<receiver_delta<<" skin_frame="<<skin_delta<<" receiver_pair="<<pair;
             if(pair) {
                 const auto p=shadow_receiver_observation::observe(shadow_skin_completed_mesh,
-                    shadow_skin_words.data(),shadow_skin_vertices,shadow_receiver_words.data(),read);
+                    shadow_skin_words.data(),shadow_skin_vertices,shadow_receiver_words.data(),read,true);
                 line<<" receiver_valid="<<p.receiver_valid<<" receiver_origin="<<p.origin.x<<","<<p.origin.y<<","<<p.origin.z
                     <<" receiver_size="<<p.width<<","<<p.height<<" receiver_normal="<<p.normal.x<<","<<p.normal.y<<","<<p.normal.z
                     <<" receiver_error="<<p.quad_error<<" topology_known="<<p.topology_known
@@ -1490,7 +1490,11 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
                     <<" mask_valid="<<p.mask_valid<<" mask_budget_exhausted="<<p.budget_exhausted;
                 if(p.projected_vertices)line<<" uv_min="<<p.uv_min.x<<","<<p.uv_min.y
                     <<" uv_max="<<p.uv_max.x<<","<<p.uv_max.y;
-                if(p.mask_valid)line<<" mask_pixels="<<p.pixels<<" mask_hash=0x"<<std::hex<<p.hash<<std::dec;
+                line<<" receiver_fit_valid="<<p.fit_valid<<" fitted_outside_vertices="<<p.fitted_outside;
+                if(p.fit_valid)line<<" fit_min="<<p.fit_min.x<<","<<p.fit_min.y
+                    <<" fit_max="<<p.fit_max.x<<","<<p.fit_max.y;
+                if(p.mask_valid)line<<" mask_pixels="<<p.pixels<<" mask_hash=0x"<<std::hex<<p.hash<<std::dec
+                    <<" mask_border_pixels="<<p.border_pixels;
             }
         }
         if(passes_installed) {
