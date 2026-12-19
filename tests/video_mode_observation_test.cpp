@@ -109,6 +109,39 @@ int main() {
            get32(stub.data()+4)!=0x71000000||get32(stub.data()+10)!=base+player_root_rva||
            get32(stub.data()+19)!=0x71000004||0x7000001du+get32(stub.data()+25)!=0x40574f)return 32;
     }
+    std::memcpy(image.data()+0xd6f49,skin_parameter_signature.data(),skin_parameter_signature.size());
+    std::memcpy(image.data()+0x409c86,skin_matrix_signature.data(),skin_matrix_signature.size());
+    std::memcpy(image.data()+0x409ce5,skin_vertex_signature.data(),skin_vertex_signature.size());
+    std::memcpy(image.data()+skin_rva-4,skin_completion_signature.data(),skin_completion_signature.size());
+    if(!skin_guarded(base,read)||skin_guarded(base+0x1000,read))return 33;
+    for(const auto rva:{0xd6f49u,0x409c86u,0x409ce5u,skin_rva-4}) {
+        const auto count=rva==0xd6f49u?skin_parameter_signature.size():
+            rva==0x409c86u?skin_matrix_signature.size():
+            rva==0x409ce5u?skin_vertex_signature.size():skin_completion_signature.size();
+        for(std::size_t i=0;i<count;++i) {
+            image[rva+i]^=1;if(skin_guarded(base,read))return 34;image[rva+i]^=1;
+        }
+    }
+    const auto ss=skin_submit_stub(0x70000000,0x71000000,base+player_root_rva,
+        0x71000004,0x71000008,0x7100000c,0x40574f);
+    if(ss[0]!=0x9c||ss[14]!=0x75||16+ss[15]!=47||ss[47]!=0x9d||
+        get32(ss.data()+25)!=0x71000008||get32(ss.data()+42)!=0x7100000c||
+        0x70000000u+static_cast<std::uint32_t>(ss.size())+get32(ss.data()+49)!=0x40574f)return 35;
+    const auto sc=skin_capture_stub(0x70000000,0x71000008,0x7100000c,0x71000010,
+        0x71000014,0x72000000,0x71000018,base+skin_rva+6);
+    for(const auto at:{8,18,26,33,41,51,58})if(at+2+sc[at+1]!=94)return 36;
+    if(sc[0]!=0x9c||sc[1]!=0x60||sc[94]!=0x61||sc[95]!=0x9d||
+        get32(sc.data()+4)!=0x71000008||get32(sc.data()+22)!=0x7100000c||
+        get32(sc.data()+76)!=skin_source||get32(sc.data()+81)!=0x72000000||
+        0x70000000u+static_cast<std::uint32_t>(sc.size())+get32(sc.data()+103)!=base+skin_rva+6)return 37;
+    const auto branch=skin_redirect(base+skin_rva,0x70000000);
+    if(branch[0]!=0xe9||branch[5]!=0x90||base+skin_rva+5+get32(branch.data()+1)!=0x70000000u)return 38;
+    std::array<std::uint32_t,12> points{};
+    const float a[]{1,2,-3},b[]{-1,4,0};
+    std::memcpy(points.data(),a,12);std::memcpy(points.data()+6,b,12);
+    const auto summary=summarize_skin(points.data(),2);
+    if(summary.finite!=2||summary.lo[0]!=-1||summary.lo[2]!=-3||summary.hi[1]!=4||
+        summary.hash==2166136261u||summarize_skin(points.data(),skin_max_vertices+1).finite!=0)return 39;
     put(base+flag_rva,1);put(base+mode_rva,p);
     put(p,1920);put(p+4,1080);put(p+0x24,75);put(p+0x38,0x80);
     put(p+0x43c,table);put(p+0x44c,21);put(p+0x450,0);put(p+0x454,1);

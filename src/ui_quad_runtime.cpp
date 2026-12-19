@@ -1133,7 +1133,14 @@ void poll_backbuffer_screenshot(void* d,bool focused) noexcept {
 // native textured-quad routine; the default trace preserves all calls.
 alignas(4) volatile LONG shadow_milestones[4]{};
 alignas(4) volatile LONG shadow_player_matches[2]{};
-bool install_shadow_milestones(std::uint32_t base,bool skip_quad,bool trace_player) noexcept {
+// Private diagnostic data; no original game data or rendering state is edited.
+alignas(4) std::uint32_t shadow_skin_mesh=0,shadow_skin_pose=0,shadow_skin_vertices=0,shadow_skin_bones=0;
+alignas(4) std::array<std::uint32_t,shadow_observation::skin_max_vertices*6> shadow_skin_words{};
+alignas(4) volatile LONG shadow_skin_captures=0;
+template<class T> std::uint32_t shadow_address(T* p) noexcept {
+    return static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(p));
+}
+bool install_shadow_milestones(std::uint32_t base,bool skip_quad,bool trace_player,bool trace_skin) noexcept {
     using namespace shadow_observation;
     static_assert(sizeof(void*)==4);
     if(base!=0x400000u||frontend_geometry_enabled()||combat_geometry_enabled())return false;
@@ -1143,7 +1150,7 @@ bool install_shadow_milestones(std::uint32_t base,bool skip_quad,bool trace_play
             out,n,&got)&&got==n;
     };
     if(!milestones_guarded(base,read)||(skip_quad&&!quad_skip_guarded(base,read)))return false;
-    constexpr auto stride=PlayerCounterStub{}.size();
+    constexpr auto stride=SkinSubmitStub{}.size();
     const auto bytes=milestones.size()*stride;
     auto* code=static_cast<unsigned char*>(VirtualAlloc(nullptr,bytes,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
     if(!code)return false;
@@ -1152,7 +1159,12 @@ bool install_shadow_milestones(std::uint32_t base,bool skip_quad,bool trace_play
     for(std::size_t i=0;i<milestones.size();++i) {
         const auto offset=static_cast<std::uint32_t>(i*stride);
         const auto counter=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&shadow_milestones[i]));
-        if(trace_player&&i<2) {
+        if(trace_skin&&i==0) {
+            const auto stub=skin_submit_stub(code_address+offset,counter,base+player_root_rva,
+                shadow_address(&shadow_player_matches[0]),shadow_address(&shadow_skin_mesh),
+                shadow_address(&shadow_skin_pose),base+milestones[i].target_rva);
+            std::memcpy(code+offset,stub.data(),stub.size());
+        } else if(trace_player&&i<2) {
             const auto match=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&shadow_player_matches[i]));
             const auto stub=player_counter_stub(code_address+offset,counter,match,
                 base+player_root_rva,i==1,base+milestones[i].target_rva);
@@ -1192,6 +1204,42 @@ bool install_shadow_milestones(std::uint32_t base,bool skip_quad,bool trace_play
         try{log_line("shadow_milestones=warning cache_or_page_restore_failed\n",true);}catch(...){}
     }
     // The stubs remain alive for the lifetime of the game process.
+    return true;
+}
+// Install only the six-byte, independently guarded CPU-skin completion hook.
+bool install_shadow_skin(std::uint32_t base) noexcept {
+    using namespace shadow_observation;
+    if(base!=0x400000u||frontend_geometry_enabled()||combat_geometry_enabled())return false;
+    const auto read=[](std::uint32_t a,void* out,std::size_t n) noexcept {
+        SIZE_T got=0;
+        return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(std::uintptr_t(a)),
+            out,n,&got)&&got==n;
+    };
+    if(!skin_guarded(base,read))return false;
+    constexpr auto bytes=SkinCaptureStub{}.size();
+    auto* code=static_cast<unsigned char*>(VirtualAlloc(nullptr,bytes,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+    if(!code)return false;
+    const auto address=shadow_address(code),site=base+skin_rva;
+    const auto stub=skin_capture_stub(address,shadow_address(&shadow_skin_mesh),shadow_address(&shadow_skin_pose),
+        shadow_address(&shadow_skin_vertices),shadow_address(&shadow_skin_bones),shadow_address(shadow_skin_words.data()),
+        shadow_address(&shadow_skin_captures),site+6);
+    std::memcpy(code,stub.data(),stub.size());
+    DWORD old=0;
+    if(!VirtualProtect(code,bytes,PAGE_EXECUTE_READ,&old)||!FlushInstructionCache(GetCurrentProcess(),code,bytes)) {
+        VirtualFree(code,0,MEM_RELEASE);return false;
+    }
+    auto* location=reinterpret_cast<void*>(std::uintptr_t(site));
+    const auto jump=skin_redirect(site,address);
+    if(!VirtualProtect(location,jump.size(),PAGE_EXECUTE_READWRITE,&old)) {
+        VirtualFree(code,0,MEM_RELEASE);return false;
+    }
+    std::memcpy(location,jump.data(),jump.size());
+    const bool flushed=FlushInstructionCache(GetCurrentProcess(),location,jump.size())!=FALSE;
+    DWORD ignored=0;
+    const bool restored=VirtualProtect(location,jump.size(),old,&ignored)!=FALSE;
+    if(!flushed||!restored) {
+        try{log_line("shadow_skin_probe=warning cache_or_page_restore_failed\n",true);}catch(...){}
+    }
     return true;
 }
 // Observe only the two verified native target switches, not the global
@@ -1309,7 +1357,19 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
         return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SHADOW_PLAYER",value,4)==1&&value[0]==L'1';
     }();
     static const bool player_verified=player_requested&&!skip_quad&&shadow_observation::player_guarded(base,read);
-    static const bool milestones_installed=install_shadow_milestones(base,skip_quad,player_verified);
+    static const bool skin_requested=[] {
+        wchar_t value[4]{};
+        return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SHADOW_SKIN",value,4)==1&&value[0]==L'1';
+    }();
+    static const bool skin_verified=skin_requested&&player_verified&&shadow_observation::skin_guarded(base,read);
+    static const bool milestones_installed=install_shadow_milestones(base,skip_quad,player_verified,skin_verified);
+    static const bool skin_installed=skin_verified&&milestones_installed&&install_shadow_skin(base);
+    static bool reported_skin=false;
+    if(skin_requested&&!reported_skin) {
+        reported_skin=true;
+        try{log_line(std::string("shadow_skin_probe=")+(skin_installed?
+            "installed cpu_skin_read_only":"rejected signature_startup_or_player_probe")+"\n",true);}catch(...){}
+    }
     static bool reported_player=false;
     if(player_requested&&!reported_player) {
         reported_player=true;
@@ -1364,6 +1424,20 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
         if(player_verified&&milestones_installed) {
             line<<" player_mesh_total="<<static_cast<unsigned long>(InterlockedCompareExchange(&shadow_player_matches[0],0,0))
                 <<" player_quad_total="<<static_cast<unsigned long>(InterlockedCompareExchange(&shadow_player_matches[1],0,0));
+        }
+        if(skin_installed) {
+            static LONG previous=0;
+            const auto captured=InterlockedCompareExchange(&shadow_skin_captures,0,0);
+            line<<" skin_total="<<static_cast<unsigned long>(captured);
+            if(captured!=previous) {
+                previous=captured;
+                const auto vertices=shadow_skin_vertices;
+                const auto summary=shadow_observation::summarize_skin(shadow_skin_words.data(),vertices);
+                line<<" skin_vertices="<<vertices<<" skin_bones="<<shadow_skin_bones
+                    <<" skin_finite="<<summary.finite<<" skin_hash=0x"<<std::hex<<summary.hash<<std::dec;
+                if(summary.finite)line<<" skin_min="<<summary.lo[0]<<","<<summary.lo[1]<<","<<summary.lo[2]
+                    <<" skin_max="<<summary.hi[0]<<","<<summary.hi[1]<<","<<summary.hi[2];
+            }
         }
         if(passes_installed) {
             const auto count=[](volatile LONG* p) {
