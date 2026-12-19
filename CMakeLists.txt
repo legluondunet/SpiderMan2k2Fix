@@ -173,6 +173,11 @@ target_compile_features(video_mode_observation_test PRIVATE cxx_std_17)
 target_include_directories(video_mode_observation_test PRIVATE src)
 add_test(NAME video_mode_observation COMMAND video_mode_observation_test)
 
+add_executable(shadow_projection_test tests/shadow_projection_test.cpp)
+target_compile_features(shadow_projection_test PRIVATE cxx_std_17)
+target_include_directories(shadow_projection_test PRIVATE src)
+add_test(NAME shadow_projection COMMAND shadow_projection_test)
+
 add_executable(video_information_test tests/video_information_test.cpp)
 target_compile_features(video_information_test PRIVATE cxx_std_17)
 target_include_directories(video_information_test PRIVATE src)
