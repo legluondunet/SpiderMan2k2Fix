@@ -655,6 +655,9 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
     auto combo_style=combo_prompts::Style::keyboard;
     bool submitted_loading_tip=false,submitted_loading_wait=false,submitted_pause_backdrop=false;
     unsigned submitted_exit_panel=0,submitted_cinematic_band=0,submitted_bonus=0;
+    unsigned submitted_exit_outline=0;
+    bool submitted_exit_mirror=false;
+    ui_quad::Quad exit_mirror{};
     unsigned submitted_guide_matte=0,submitted_guide_arrow=0;
     unsigned submitted_loading_tile=0;
     ui_quad::Quad corrected{};
@@ -876,6 +879,11 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 exit_seam_centered=ui_quad::center_exit_seam(in,corrected,bounds,int(v.width),int(v.height));
             const bool frontend_pixel_border=valid&&mapped&&frontend_geometry_enabled()&&
                 ui_quad::frontend_vertical_pixel_border(in,corrected,bounds,int(v.width),int(v.height));
+            if(frontend_pixel_border) {
+                submitted_exit_outline=ui_quad::frontend_exit_border_side(in,bounds,int(v.width),int(v.height));
+                submitted_exit_mirror=ui_quad::frontend_exit_mirror(corrected,submitted_exit_outline,
+                    int(v.width),exit_mirror);
+            }
             const bool pause_confirmation_border=valid&&mapped&&combat_geometry_enabled()&&
                 !frontend_geometry_enabled()&&ui_quad::pause_confirmation_vertical(in,corrected,bounds,int(v.width),int(v.height));
             if(valid&&enabled&&native_font_menu&&combat_geometry_enabled()&&!frontend_geometry_enabled())
@@ -961,7 +969,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 log_line(line.str());first=false;++samples;
             }
         }
-    }catch(...) {chosen=vertices;combo_action=combo_prompts::Action::none;submitted_loading_tip=false;submitted_loading_wait=false;submitted_loading_tile=0;submitted_pause_backdrop=false;submitted_exit_panel=0;submitted_cinematic_band=0;submitted_bonus=0;submitted_guide_matte=0;submitted_guide_arrow=0;}
+    }catch(...) {chosen=vertices;combo_action=combo_prompts::Action::none;submitted_loading_tip=false;submitted_loading_wait=false;submitted_loading_tile=0;submitted_pause_backdrop=false;submitted_exit_panel=0;submitted_exit_outline=0;submitted_exit_mirror=false;submitted_cinematic_band=0;submitted_bonus=0;submitted_guide_matte=0;submitted_guide_arrow=0;}
     HRESULT result=E_FAIL;
     bool combo_drawn=false;
     if(combo_action!=combo_prompts::Action::none&&combo_style!=combo_prompts::Style::keyboard&&chosen!=vertices) {
@@ -977,6 +985,18 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
         }
     }
     if(!combo_drawn)result=draw(d,primitive,count,chosen,stride);
+    if(submitted_exit_outline&&SUCCEEDED(result)) {
+        const HRESULT mirror_hr=submitted_exit_mirror?draw(d,primitive,count,exit_mirror.data(),stride):S_FALSE;
+        static unsigned outline_reports[2]{};
+        if(outline_reports[submitted_exit_outline-1]<8) {
+            ++outline_reports[submitted_exit_outline-1];
+            try {
+                log_line("exit_outline_native_side="+std::to_string(submitted_exit_outline)+
+                    " mirror_submitted="+std::to_string(submitted_exit_mirror)+
+                    " mirror_ok="+std::to_string(submitted_exit_mirror&&SUCCEEDED(mirror_hr))+"\n",true);
+            }catch(...){}
+        }
+    }
     if(SUCCEEDED(result)&&guide_device==d) {
         guide_frame.mattes|=submitted_guide_matte;
         guide_frame.arrows|=submitted_guide_arrow;

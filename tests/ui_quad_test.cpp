@@ -366,8 +366,8 @@ int main() {
     }
     if(identity_layout(1920,1080)||identity_layout(800,800)||!combat_layout_size(2560,1440)||!combat_layout_size(3840,2160)||combat_layout_size(5121,2160)||!combat_layout_size(3440,1440)||combat_layout_size(5120,1440))return 224;
     if(!combat_layout_size(1366,768)||identity_layout(1366,768)||!combat_layout_size(1367,768))return 233;
-    // Real 4K F7 frontend outline: preserve two whole backbuffer pixels.
-    for(const auto dims:std::array<std::array<int,2>,3>{{{{1920,1080}},{{2560,1440}},{{3840,2160}}}}) {
+    // Real 4K F7 frontend outline and 1920x1200 regression: preserve two whole pixels.
+    for(const auto dims:std::array<std::array<int,2>,4>{{{{1920,1080}},{{1920,1200}},{{2560,1440}},{{3840,2160}}}}) {
         const int w=dims[0],h=dims[1];
         for(float edge:{.3638671875f*w,.6361328125f*w}) {
             auto line=make_build99_quad(edge-1.f,.41612f*h,edge+1.f,.58388f*h,
@@ -375,8 +375,19 @@ int main() {
             for(auto& v:line)v.diffuse=0xffb2b2b2u;
             if(!bounds(line,bb)||!map(line,out,w,h))return 234;
             const auto prior=out;
-            if(frontend_vertical_pixel_border(line,out,bb,w,h)!=(h>1200))return 235;
-            if(h>1200) {
+            if(!frontend_vertical_pixel_border(line,out,bb,w,h))return 235;
+            {
+                const unsigned side=frontend_exit_border_side(line,bb,w,h);
+                if(side!=(edge<.5f*w?1u:2u))return 239;
+                Quad mirror{};
+                if(frontend_exit_mirror(out,side,w,mirror)!=(side==1))return 240;
+                if(side==1) {
+                    Bounds lb{},rb{};
+                    if(!bounds(out,lb)||!bounds(mirror,rb)||std::fabs(lb.l+rb.r-w)>.02f||
+                       std::fabs(lb.r+rb.l-w)>.02f||lb.t!=rb.t||lb.b!=rb.b)return 241;
+                    for(unsigned i=0;i<4;++i)
+                        if(std::memcmp(&out[i].y,&mirror[i].y,24)!=0)return 242;
+                }
                 if(!bounds(out,after)||std::fabs(after.r-after.l-2.f)>.01f||
                    std::fabs(after.l-std::round(after.l))>.01f)return 236;
                 for(std::size_t i=0;i<out.size();++i)

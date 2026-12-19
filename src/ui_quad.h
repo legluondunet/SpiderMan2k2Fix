@@ -389,12 +389,41 @@ inline bool pause_confirmation_vertical(const Quad& in,Quad& out,const Bounds& b
     for(auto& v:out)v.x=l+(v.x-mapped.l)*2.f/(mapped.r-mapped.l);
     return true;
 }
+// Identify the centered solid-outline Exit panel, not its oversized
+// backdrop or horizontal seam. The original 4K capture gives the
+// normalized side positions; the 1920x1200 screenshot has the same panel.
+inline unsigned frontend_exit_border_side(const Quad& in,const Bounds& b,int w,int h) {
+    if(!combat_layout_size(w,h)||3*w<=4*h||
+       !combat_depth(in,.000246675f,246675.f))return 0;
+    const auto close=[](float a,float target){return std::fabs(a-target)<=2.f;};
+    if(std::fabs(b.r-b.l-2.f)>.05f||
+       !close(b.t,.41612f*h)||!close(b.b,.58388f*h))return 0;
+    for(const auto& v:in)
+        if(v.diffuse!=0xffb2b2b2u||(v.u!=0.f&&v.u!=1.f)||(v.v!=0.f&&v.v!=1.f))return 0;
+    const float cx=(b.l+b.r)*.5f;
+    if(close(cx,.3638671875f*w))return 1;
+    if(close(cx,.6361328125f*w))return 2;
+    return 0;
+}
+// Duplicate only the already submitted, aligned LEFT native edge onto
+// its symmetric right position. Translate (don't reverse) the vertices
+// so the winding, UVs and render state stay identical to the native draw.
+inline bool frontend_exit_mirror(const Quad& aligned,unsigned side,int w,Quad& mirror) {
+    Bounds b{};
+    if(side!=1||w<640||!bounds(aligned,b)||std::fabs(b.r-b.l-2.f)>.05f||
+       b.l<0||b.r>=.5f*w)return false;
+    const float dx=w-b.r-b.l;
+    mirror=aligned;
+    for(auto& v:mirror)v.x+=dx;
+    return true;
+}
 // High-resolution frontend border trial. The 4K F7 capture showed
 // both native two-pixel vertical outlines compressed to 1.5 pixels.
 // Restrict to the observed solid gray frontend outline layers; leave
-// horizontal edges, text, textures, gameplay and validated small modes alone.
+// horizontal edges, text, textures, gameplay and unrelated small modes alone.
 inline bool frontend_vertical_pixel_border(const Quad& in,Quad& out,const Bounds& b,int w,int h) {
-    if(!combat_layout_size(w,h)||3*w<=4*h||h<=1200||
+    if(!combat_layout_size(w,h)||3*w<=4*h||
+       (h<=1200&&!frontend_exit_border_side(in,b,w,h))||
        std::fabs(b.r-b.l-2.f)>.05f||b.b-b.t<.05f*h)return false;
     if(!combat_depth(in,.000246675f,246675.f)&&
        !combat_depth(in,.000329175f,329175.f))return false;
