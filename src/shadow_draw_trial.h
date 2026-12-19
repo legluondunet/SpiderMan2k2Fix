@@ -54,7 +54,7 @@ inline bool reshape(Stream& stream,const RawQuad& old,Vec2 lo,Vec2 hi) noexcept 
 using MaterialStub=std::array<unsigned char,67>;
 inline void put(std::uint8_t* d,std::uint32_t v) noexcept { std::memcpy(d,&v,4); }
 inline MaterialStub material_stub(std::uint32_t at,std::uint32_t root,
-    std::uint32_t helper,std::uint32_t target) noexcept {
+    std::uint32_t helper,std::uint32_t target,bool all_actors=false) noexcept {
     MaterialStub s{
         0x9c,                         // pushfd
         0x3b,0x3d,0,0,0,0,          // cmp edi,[root]
@@ -81,6 +81,7 @@ inline MaterialStub material_stub(std::uint32_t at,std::uint32_t root,
         0xe9,0,0,0,0                // jmp target
     };
     put(s.data()+3,root);
+    if(all_actors)for(unsigned i=1;i<9;++i)s[i]=0x90;
     put(s.data()+38,helper);
     put(s.data()+63,target-(at+static_cast<std::uint32_t>(s.size())));
     return s;

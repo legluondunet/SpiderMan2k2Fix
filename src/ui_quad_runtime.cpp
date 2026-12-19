@@ -18,6 +18,7 @@
 #include "shadow_observation.h"
 #include "shadow_receiver_observation.h"
 #include "shadow_draw_trial.h"
+#include "shadow_actor_trial.h"
 #include "video_information.h"
 #include "video_menu_lock.h"
 #include "video_information_render.h"
@@ -1182,6 +1183,9 @@ struct ShadowDrawTrial {
     bool sampled=false;
 };
 ShadowDrawTrial shadow_draw;
+bool shadow_actors_enabled=false;
+bool shadow_actor_is_player(std::uint32_t root) noexcept;
+std::uint32_t shadow_actor_material(std::uint32_t root,std::uint32_t vertices,std::uint32_t native_material) noexcept;
 bool shadow_trial_read(std::uint32_t a,void* out,std::size_t n) noexcept {
     SIZE_T got=0;
     return a>=0x10000&&std::uint64_t(a)+n<=0x100000000ull&&
@@ -1201,6 +1205,8 @@ std::uint32_t __cdecl shadow_material_trial(std::uint32_t root,std::uint32_t ver
     using namespace shadow_draw_trial;
     auto& t=shadow_draw;
     if(!root||GetCurrentThreadId()!=t.thread||native_material!=0x90f1d8)return 0;
+    if(shadow_actors_enabled&&!shadow_actor_is_player(root))
+        return shadow_actor_material(root,vertices,native_material);
     Stream stream{};
     if(!shadow_trial_read(vertices,stream.data(),sizeof(stream)))return 0;
     t.raw=capture(stream);t.raw_root=root;++t.captures;
@@ -1231,7 +1237,7 @@ std::uint32_t __cdecl shadow_material_trial(std::uint32_t root,std::uint32_t ver
     ++t.applied;
     return shadow_address(t.material.data());
 }
-bool install_shadow_draw_trial(std::uint32_t base) noexcept {
+bool install_shadow_draw_trial(std::uint32_t base,bool actors) noexcept {
     using namespace shadow_draw_trial;
     if(base!=0x400000u||frontend_geometry_enabled()||combat_geometry_enabled()||
         !IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE))return false;
@@ -1257,7 +1263,7 @@ bool install_shadow_draw_trial(std::uint32_t base) noexcept {
     if(!code)return false;
     const auto at=shadow_address(code);
     const auto s=material_stub(at,base+shadow_observation::player_root_rva,
-        static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&shadow_material_trial)),0x4015cd);
+        static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&shadow_material_trial)),0x4015cd,actors);
     std::memcpy(code,s.data(),s.size());
     DWORD old=0,ignored=0;
     if(!VirtualProtect(code,s.size(),PAGE_EXECUTE_READ,&old)||
@@ -1271,6 +1277,7 @@ bool install_shadow_draw_trial(std::uint32_t base) noexcept {
     std::array<unsigned char,5> call{0xe8};
     put(call.data()+1,at-(0x4d6abf+5u));
     shadow_draw.thread=GetCurrentThreadId();
+    shadow_actors_enabled=actors;
     std::memcpy(site,call.data(),call.size());
     const bool flushed=FlushInstructionCache(GetCurrentProcess(),site,5)!=FALSE;
     const bool restored=VirtualProtect(site,5,old,&ignored)!=FALSE;
@@ -1279,24 +1286,23 @@ bool install_shadow_draw_trial(std::uint32_t base) noexcept {
     }
     return true;
 }
-bool shadow_upload_mask(void* d,const std::array<std::uint8_t,
+bool shadow_upload_mask_for(void* d,void*& bound_device,void*& bound_texture,const std::array<std::uint8_t,
     shadow_receiver_observation::mask_size*shadow_receiver_observation::mask_size>& mask) noexcept {
     using namespace shadow_receiver_observation;
-    auto& t=shadow_draw;
     // Remain bound to the initial device for this experiment. Managed
     // textures survive Reset; a replacement device falls back to native.
-    if(t.device&&t.device!=d)return false;
-    if(!t.texture) {
+    if(bound_device&&bound_device!=d)return false;
+    if(!bound_texture) {
         using Create=HRESULT (WINAPI*)(void*,UINT,UINT,UINT,DWORD,DWORD,DWORD,void**);
         void* texture=nullptr;
         if(FAILED(method<Create>(d,20)(d,mask_size,mask_size,1,0,21,1,&texture))||!texture)return false;
-        t.texture=texture;t.device=d;
+        bound_texture=texture;bound_device=d;
     }
     using Lock=HRESULT (WINAPI*)(void*,UINT,void*,const RECT*,DWORD);
     using Unlock=HRESULT (WINAPI*)(void*,UINT);
     struct Locked {INT pitch;void* bits;};
     Locked locked{};
-    if(FAILED(method<Lock>(t.texture,16)(t.texture,0,&locked,nullptr,0)))return false;
+    if(FAILED(method<Lock>(bound_texture,16)(bound_texture,0,&locked,nullptr,0)))return false;
     const bool valid=locked.bits&&locked.pitch>=INT(mask_size*4);
     if(valid) {
         for(unsigned y=0;y<mask_size;++y) {
@@ -1307,7 +1313,7 @@ bool shadow_upload_mask(void* d,const std::array<std::uint8_t,
                 row.data(),row.size()*sizeof(row[0]));
         }
     }
-    const auto hr=method<Unlock>(t.texture,17)(t.texture,0);
+    const auto hr=method<Unlock>(bound_texture,17)(bound_texture,0);
     return valid&&SUCCEEDED(hr);
 }
 void prepare_shadow_draw(void* d,bool pair) noexcept {
@@ -1324,13 +1330,158 @@ void prepare_shadow_draw(void* d,bool pair) noexcept {
             shadow_skin_vertices,t.raw.data(),shadow_trial_read,true,&mask);
         t.sampled=true;
         if(!t.result.mask_valid||!t.result.fit_valid||!t.result.pixels||t.result.border_pixels)return;
-        if(!shadow_upload_mask(d,mask)) {++t.rejected;return;}
+        if(!shadow_upload_mask_for(d,t.device,t.texture,mask)) {++t.rejected;return;}
         t.previous=t.raw;t.root=t.raw_root;t.lo=t.result.fit_min;t.hi=t.result.fit_max;
         ++t.uploaded;t.ready=true;
     } catch(...) {++t.rejected;}
 }
 
-bool install_shadow_milestones(std::uint32_t base,bool skip_quad,bool trace_player,bool trace_skin,bool trace_receiver) noexcept {
+// Independent bounded actor path. The validated player-only trial stays
+// unchanged. This table is render-thread-owned and reset at every Present.
+struct ActorShadowData {
+    shadow_draw_trial::RawQuad raw{};
+    std::vector<std::uint32_t> skin;
+    unsigned vertices=0;
+    bool raw_valid=false;
+};
+struct ActorShadowPlan {
+    shadow_actor_trial::Key key{};
+    shadow_draw_trial::RawQuad previous{};
+    shadow_projection::Vec2 lo{},hi{};
+    bool ready=false;
+    void* device=nullptr;
+    void* texture=nullptr;
+    alignas(4) std::array<std::uint32_t,0x54/4> wrapper{};
+    alignas(4) std::array<std::uint32_t,0xe8/4> material{};
+};
+struct ActorShadowRuntime {
+    shadow_actor_trial::FrameIndex index{};
+    std::array<ActorShadowData,shadow_actor_trial::max_candidates> data{};
+    std::array<ActorShadowPlan,shadow_actor_trial::max_masks> plans{};
+    unsigned long submits=0,raw=0,skins=0,paired=0,uploaded=0,applied=0,
+        early_applied=0,rejected=0,pose_mismatch=0,overflow_frames=0,capacity_dropped=0;
+    unsigned last_candidates=0,last_paired=0,last_ready=0,peak_ready=0;
+};
+ActorShadowRuntime actor_shadows;
+bool shadow_actor_is_player(std::uint32_t root) noexcept {
+    std::uint32_t player=0;
+    return shadow_trial_read(0x90b480,&player,4)&&root==player&&combat_geometry_enabled();
+}
+bool shadow_actor_context() noexcept {
+    return shadow_actors_enabled&&GetCurrentThreadId()==shadow_draw.thread&&
+        !frontend_geometry_enabled()&&!sdl3_runtime::movie_active();
+}
+void __cdecl shadow_actor_submit(std::uint32_t root,std::uint32_t mesh,
+    std::uint32_t params) noexcept {
+    if(!shadow_actor_context()||root<0x10000||mesh<0x10000)return;
+    std::array<std::uint32_t,17> words{};
+    if(!shadow_trial_read(params,words.data(),sizeof(words))||!(words[0]&4)||
+        words[16]<0x10000)return;
+    auto& t=actor_shadows;
+    ++t.submits;
+    t.index.submit({root,mesh,words[16]});
+}
+void __cdecl shadow_actor_skin(std::uint32_t mesh,std::uint32_t queued,
+    std::uint32_t unused) noexcept {
+    (void)unused;
+    if(!shadow_actor_context()||mesh<0x10000||queued<0x10000||
+        std::uint64_t(queued)+0x108>0x100000000ull||
+        std::uint64_t(mesh)+0xe8>0x100000000ull)return;
+    std::uint32_t pose=0;
+    if(!shadow_trial_read(queued+0x104,&pose,4)||!pose)return;
+    auto& t=actor_shadows;
+    const auto i=t.index.skin(mesh,pose);
+    if(i==shadow_actor_trial::missing||shadow_actor_is_player(t.index[i].key.root))return;
+    if(++t.index[i].skins!=1)return;
+    auto& data=t.data[i];
+    data.skin.clear();data.vertices=0;
+    std::uint32_t vertices=0,bones=0;
+    if(!shadow_trial_read(mesh+4,&vertices,4)||!vertices||
+        vertices>shadow_observation::skin_max_vertices||
+        !shadow_trial_read(mesh+0xe4,&bones,4)||!bones||bones>256)return;
+    try {
+        data.skin.resize(std::size_t(vertices)*6);
+        if(!shadow_trial_read(shadow_observation::skin_source,data.skin.data(),data.skin.size()*4)) {
+            data.skin.clear();return;
+        }
+        data.vertices=vertices;++t.skins;
+    } catch(...) {data.skin.clear();}
+}
+std::uint32_t shadow_actor_material(std::uint32_t root,std::uint32_t vertices,
+    std::uint32_t native_material) noexcept {
+    using namespace shadow_draw_trial;
+    if(!shadow_actor_context()||native_material!=0x90f1d8)return 0;
+    auto& t=actor_shadows;
+    const auto i=t.index.root(root);
+    if(i==shadow_actor_trial::missing)return 0;
+    auto& entry=t.index[i];
+    if(++entry.receivers!=1)return 0;
+    Stream stream{};
+    if(!shadow_trial_read(vertices,stream.data(),sizeof(stream)))return 0;
+    t.data[i].raw=capture(stream);t.data[i].raw_valid=true;++t.raw;
+    for(auto& p:t.plans) {
+        if(!p.ready||p.key.root!=root||p.key.mesh!=entry.key.mesh)continue;
+        // A plan is consumed at most once in the next frame, never
+        // assigned by spatial proximity or to a different root/mesh.
+        p.ready=false;
+        if(p.key.pose!=entry.key.pose) {++t.pose_mismatch;return 0;}
+        if(!p.texture||!reshape(stream,p.previous,p.lo,p.hi)||
+            !shadow_trial_writable(vertices,sizeof(stream))) {++t.rejected;return 0;}
+        std::array<std::uint32_t,0xe8/4> material{};
+        std::array<std::uint32_t,0x54/4> wrapper{};
+        if(!shadow_trial_read(native_material,material.data(),sizeof(material))||
+            !shadow_trial_read(material[1],wrapper.data(),sizeof(wrapper))||
+            wrapper[0]!=0||!wrapper[6]||!wrapper[2]||!wrapper[3]||
+            wrapper[2]>4096||wrapper[3]>4096) {++t.rejected;return 0;}
+        wrapper[2]=wrapper[3]=mask_size;
+        wrapper[6]=shadow_address(p.texture);
+        p.wrapper=wrapper;
+        material[1]=shadow_address(p.wrapper.data());
+        p.material=material;
+        std::memcpy(reinterpret_cast<void*>(std::uintptr_t(vertices)),stream.data(),sizeof(stream));
+        ++t.applied;
+        if(InterlockedCompareExchange(&shadow_skin_captures,0,0)==0)++t.early_applied;
+        return shadow_address(p.material.data());
+    }
+    return 0;
+}
+void prepare_actor_shadows(void* d) noexcept {
+    using namespace shadow_receiver_observation;
+    using namespace shadow_actor_trial;
+    auto& t=actor_shadows;
+    if(GetCurrentThreadId()!=shadow_draw.thread)return;
+    for(auto& p:t.plans)p.ready=false;
+    t.last_candidates=t.index.size();t.last_paired=0;t.last_ready=0;
+    if(t.index.overflow())++t.overflow_frames;
+    else if(shadow_actor_context())for(unsigned i=0;i<t.index.size();++i) {
+        const auto& e=t.index[i];auto& data=t.data[i];
+        if(!e.paired()||t.index.skin(e.key.mesh,e.key.pose)!=i||t.index.root(e.key.root)!=i||
+            !data.raw_valid||!data.vertices||data.skin.size()!=std::size_t(data.vertices)*6||
+            shadow_actor_is_player(e.key.root))continue;
+        ++t.paired;++t.last_paired;
+        ActorShadowPlan* plan=nullptr;
+        for(auto& p:t.plans)if(!p.ready&&p.key.root==e.key.root) {plan=&p;break;}
+        if(!plan)for(auto& p:t.plans)if(!p.ready&&!p.key.root) {plan=&p;break;}
+        if(!plan)for(auto& p:t.plans)if(!p.ready) {plan=&p;break;}
+        if(!plan) {++t.capacity_dropped;continue;}
+        try {
+            std::array<std::uint8_t,mask_size*mask_size> mask{};
+            const auto result=observe(e.key.mesh,data.skin.data(),data.vertices,
+                data.raw.data(),shadow_trial_read,true,&mask);
+            if(!result.mask_valid||!result.fit_valid||!result.pixels||result.border_pixels) {++t.rejected;continue;}
+            if(!shadow_upload_mask_for(d,plan->device,plan->texture,mask)) {++t.rejected;continue;}
+            plan->key=e.key;plan->previous=data.raw;plan->lo=result.fit_min;plan->hi=result.fit_max;
+            plan->ready=true;++t.uploaded;++t.last_ready;
+        }catch(...) {++t.rejected;}
+    }
+    t.peak_ready=(std::max)(t.peak_ready,t.last_ready);
+    t.index.reset();
+    // Invalidate captured geometry after every frame, including failed
+    // captures and transitions. Keep allocated capacity for later frames.
+    for(auto& data:t.data){data.vertices=0;data.raw_valid=false;data.skin.clear();}
+}
+
+bool install_shadow_milestones(std::uint32_t base,bool skip_quad,bool trace_player,bool trace_skin,bool trace_receiver,bool actors) noexcept {
     using namespace shadow_observation;
     static_assert(sizeof(void*)==4);
     if(base!=0x400000u||frontend_geometry_enabled()||combat_geometry_enabled())return false;
@@ -1340,8 +1491,9 @@ bool install_shadow_milestones(std::uint32_t base,bool skip_quad,bool trace_play
             out,n,&got)&&got==n;
     };
     if(!milestones_guarded(base,read)||(skip_quad&&!quad_skip_guarded(base,read)))return false;
-    constexpr auto stride=ReceiverCounterStub{}.size();
-    static_assert(stride>=SkinSubmitStub{}.size());
+    constexpr std::size_t stride=128;
+    static_assert(stride>=ReceiverCounterStub{}.size());
+    static_assert(stride>=SkinSubmitStub{}.size()+shadow_actor_trial::ObserverStub{}.size());
     const auto bytes=milestones.size()*stride;
     auto* code=static_cast<unsigned char*>(VirtualAlloc(nullptr,bytes,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
     if(!code)return false;
@@ -1351,10 +1503,17 @@ bool install_shadow_milestones(std::uint32_t base,bool skip_quad,bool trace_play
         const auto offset=static_cast<std::uint32_t>(i*stride);
         const auto counter=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&shadow_milestones[i]));
         if(trace_skin&&i==0) {
-            const auto stub=skin_submit_stub(code_address+offset,counter,base+player_root_rva,
+            const auto prefix=actors?shadow_actor_trial::ObserverStub{}.size():0u;
+            const auto stub=skin_submit_stub(code_address+offset+static_cast<std::uint32_t>(prefix),counter,base+player_root_rva,
                 shadow_address(&shadow_player_matches[0]),shadow_address(&shadow_skin_mesh),
                 shadow_address(&shadow_skin_pose),base+milestones[i].target_rva);
-            std::memcpy(code+offset,stub.data(),stub.size());
+            if(actors) {
+                const auto bridge=shadow_actor_trial::observer_stub(code_address+offset,
+                    static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&shadow_actor_submit)),
+                    code_address+offset+static_cast<std::uint32_t>(prefix),true);
+                std::memcpy(code+offset,bridge.data(),bridge.size());
+            }
+            std::memcpy(code+offset+prefix,stub.data(),stub.size());
         } else if(trace_receiver&&i==3) {
             const auto stub=receiver_counter_stub(code_address+offset,counter,base+player_root_rva,
                 shadow_address(shadow_receiver_words.data()),shadow_address(&shadow_receiver_captures),
@@ -1403,7 +1562,7 @@ bool install_shadow_milestones(std::uint32_t base,bool skip_quad,bool trace_play
     return true;
 }
 // Install only the six-byte, independently guarded CPU-skin completion hook.
-bool install_shadow_skin(std::uint32_t base) noexcept {
+bool install_shadow_skin(std::uint32_t base,bool actors) noexcept {
     using namespace shadow_observation;
     if(base!=0x400000u||frontend_geometry_enabled()||combat_geometry_enabled())return false;
     const auto read=[](std::uint32_t a,void* out,std::size_t n) noexcept {
@@ -1412,14 +1571,21 @@ bool install_shadow_skin(std::uint32_t base) noexcept {
             out,n,&got)&&got==n;
     };
     if(!skin_guarded(base,read))return false;
-    constexpr auto bytes=SkinCaptureStub{}.size();
+    const auto prefix=actors?shadow_actor_trial::ObserverStub{}.size():0u;
+    const auto bytes=SkinCaptureStub{}.size()+prefix;
     auto* code=static_cast<unsigned char*>(VirtualAlloc(nullptr,bytes,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
     if(!code)return false;
     const auto address=shadow_address(code),site=base+skin_rva;
-    const auto stub=skin_capture_stub(address,shadow_address(&shadow_skin_mesh),shadow_address(&shadow_skin_pose),
+    const auto stub=skin_capture_stub(address+static_cast<std::uint32_t>(prefix),shadow_address(&shadow_skin_mesh),shadow_address(&shadow_skin_pose),
         shadow_address(&shadow_skin_vertices),shadow_address(&shadow_skin_bones),shadow_address(shadow_skin_words.data()),
         shadow_address(&shadow_skin_completed_mesh),shadow_address(&shadow_skin_captures),site+6);
-    std::memcpy(code,stub.data(),stub.size());
+    if(actors) {
+        const auto bridge=shadow_actor_trial::observer_stub(address,
+            static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&shadow_actor_skin)),
+            address+static_cast<std::uint32_t>(prefix),false);
+        std::memcpy(code,bridge.data(),bridge.size());
+    }
+    std::memcpy(code+prefix,stub.data(),stub.size());
     DWORD old=0;
     if(!VirtualProtect(code,bytes,PAGE_EXECUTE_READ,&old)||!FlushInstructionCache(GetCurrentProcess(),code,bytes)) {
         VirtualFree(code,0,MEM_RELEASE);return false;
@@ -1563,14 +1729,26 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
         return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SHADOW_PROJECT",value,4)==1&&value[0]==L'1';
     }();
     static const bool receiver_verified=project_requested&&skin_verified&&shadow_observation::receiver_guarded(base,read);
-    static const bool milestones_installed=install_shadow_milestones(base,skip_quad,player_verified,skin_verified,receiver_verified);
-    static const bool skin_installed=skin_verified&&milestones_installed&&install_shadow_skin(base);
-    static const bool project_installed=receiver_verified&&skin_installed;
     static const bool draw_requested=[] {
         wchar_t value[4]{};
         return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SHADOW_DRAW",value,4)==1&&value[0]==L'1';
     }();
-    static const bool draw_installed=draw_requested&&project_installed&&install_shadow_draw_trial(base);
+    static const bool actors_requested=[] {
+        wchar_t value[4]{};
+        return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SHADOW_ACTORS",value,4)==1&&value[0]==L'1';
+    }();
+    static const bool actors_verified=actors_requested&&draw_requested&&receiver_verified&&
+        IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE);
+    static const bool milestones_installed=install_shadow_milestones(base,skip_quad,player_verified,skin_verified,receiver_verified,actors_verified);
+    static const bool skin_installed=skin_verified&&milestones_installed&&install_shadow_skin(base,actors_verified);
+    static const bool project_installed=receiver_verified&&skin_installed;
+    static const bool draw_installed=draw_requested&&project_installed&&install_shadow_draw_trial(base,actors_verified);
+    static bool reported_actors=false;
+    if(actors_requested&&!reported_actors) {
+        reported_actors=true;
+        try{log_line(std::string("shadow_actor_probe=")+(draw_installed&&shadow_actors_enabled?
+            "installed private_actor_materials":"rejected signature_startup_or_draw_probe")+"\n",true);}catch(...){}
+    }
     static bool reported_draw=false;
     if(draw_requested&&!reported_draw) {
         reported_draw=true;
@@ -1627,6 +1805,7 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
         prev_receiver=receiver_now;prev_skin=skin_now;
     }
     if(draw_installed)prepare_shadow_draw(d,pair);
+    if(shadow_actors_enabled)prepare_actor_shadows(d);
     static thread_local ULONGLONG last=0;
     static thread_local unsigned reports=0;
     if(reports>=90||(last&&now>=last&&now-last<1000))return;
@@ -1700,6 +1879,17 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
             <<" draw_upload_total="<<shadow_draw.uploaded<<" draw_applied_total="<<shadow_draw.applied
             <<" draw_rejected_total="<<shadow_draw.rejected<<" draw_ready="<<shadow_draw.ready
             <<" draw_raw_sample="<<shadow_draw.sampled;
+        if(shadow_actors_enabled) {
+            const auto& a=actor_shadows;
+            line<<" actor_submit_total="<<a.submits<<" actor_raw_total="<<a.raw
+                <<" actor_skin_total="<<a.skins<<" actor_pair_total="<<a.paired
+                <<" actor_upload_total="<<a.uploaded<<" actor_applied_total="<<a.applied
+                <<" actor_early_applied_total="<<a.early_applied<<" actor_rejected_total="<<a.rejected
+                <<" actor_pose_mismatch_total="<<a.pose_mismatch
+                <<" actor_capacity_dropped="<<a.capacity_dropped<<" actor_overflow_frames="<<a.overflow_frames
+                <<" actor_candidates_frame="<<a.last_candidates<<" actor_paired_frame="<<a.last_paired
+                <<" actor_ready_frame="<<a.last_ready<<" actor_peak_ready="<<a.peak_ready;
+        }
         if(passes_installed) {
             const auto count=[](volatile LONG* p) {
                 return static_cast<unsigned long>(InterlockedCompareExchange(p,0,0));
