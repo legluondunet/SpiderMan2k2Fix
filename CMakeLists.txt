@@ -182,6 +182,10 @@ add_executable(shadow_receiver_observation_test tests/shadow_receiver_observatio
 target_compile_features(shadow_receiver_observation_test PRIVATE cxx_std_17)
 target_include_directories(shadow_receiver_observation_test PRIVATE src)
 add_test(NAME shadow_receiver_observation COMMAND shadow_receiver_observation_test)
+add_executable(shadow_draw_trial_test tests/shadow_draw_trial_test.cpp)
+target_compile_features(shadow_draw_trial_test PRIVATE cxx_std_17)
+target_include_directories(shadow_draw_trial_test PRIVATE src)
+add_test(NAME shadow_draw_trial COMMAND shadow_draw_trial_test)
 
 add_executable(video_information_test tests/video_information_test.cpp)
 target_compile_features(video_information_test PRIVATE cxx_std_17)

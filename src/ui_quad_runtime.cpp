@@ -17,6 +17,7 @@
 #include "video_mode_observation.h"
 #include "shadow_observation.h"
 #include "shadow_receiver_observation.h"
+#include "shadow_draw_trial.h"
 #include "video_information.h"
 #include "video_menu_lock.h"
 #include "video_information_render.h"
@@ -1144,6 +1145,171 @@ alignas(4) volatile LONG shadow_receiver_captures=0;
 template<class T> std::uint32_t shadow_address(T* p) noexcept {
     return static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(p));
 }
+// Explicit visual trial: one private D3D8 managed mask and a private copy
+// of the player material. No global game texture or render-state edits.
+struct ShadowDrawTrial {
+    DWORD thread=0;
+    void* device=nullptr;
+    void* texture=nullptr;
+    bool ready=false;
+    std::uint32_t root=0,raw_root=0;
+    unsigned long captures=0,previous_captures=0,applied=0,uploaded=0,rejected=0;
+    shadow_draw_trial::RawQuad raw{},previous{};
+    shadow_projection::Vec2 lo{},hi{};
+    alignas(4) std::array<std::uint32_t,0x54/4> wrapper{};
+    alignas(4) std::array<std::uint32_t,0xe8/4> material{};
+    shadow_receiver_observation::Result result{};
+    bool sampled=false;
+};
+ShadowDrawTrial shadow_draw;
+bool shadow_trial_read(std::uint32_t a,void* out,std::size_t n) noexcept {
+    SIZE_T got=0;
+    return a>=0x10000&&std::uint64_t(a)+n<=0x100000000ull&&
+        ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(std::uintptr_t(a)),out,n,&got)&&got==n;
+}
+bool shadow_trial_writable(std::uint32_t a,std::size_t n) noexcept {
+    MEMORY_BASIC_INFORMATION m{};
+    if(!VirtualQuery(reinterpret_cast<const void*>(std::uintptr_t(a)),&m,sizeof(m))||
+        m.State!=MEM_COMMIT||(m.Protect&PAGE_GUARD))return false;
+    const auto p=m.Protect&0xff;
+    const auto start=reinterpret_cast<std::uintptr_t>(m.BaseAddress);
+    return (p==PAGE_READWRITE||p==PAGE_WRITECOPY||p==PAGE_EXECUTE_READWRITE||
+        p==PAGE_EXECUTE_WRITECOPY)&&a>=start&&std::uint64_t(a)-start+n<=m.RegionSize;
+}
+std::uint32_t __cdecl shadow_material_trial(std::uint32_t root,std::uint32_t vertices,
+    std::uint32_t native_material) noexcept {
+    using namespace shadow_draw_trial;
+    auto& t=shadow_draw;
+    if(!root||GetCurrentThreadId()!=t.thread||native_material!=0x90f1d8)return 0;
+    Stream stream{};
+    if(!shadow_trial_read(vertices,stream.data(),sizeof(stream)))return 0;
+    t.raw=capture(stream);t.raw_root=root;++t.captures;
+    // At most one replacement per Present. Even multiple shadow calls
+    // for the player must not overwrite data referenced by an earlier call.
+    if(!t.ready)return 0;
+    t.ready=false;
+    if(root!=t.root||!combat_geometry_enabled()||frontend_geometry_enabled()||
+        !t.texture||!reshape(stream,t.previous,t.lo,t.hi)||
+        !shadow_trial_writable(vertices,sizeof(stream))) {++t.rejected;return 0;}
+    std::array<std::uint32_t,0xe8/4> material{};
+    std::array<std::uint32_t,0x54/4> wrapper{};
+    if(!shadow_trial_read(native_material,material.data(),sizeof(material))||
+        !shadow_trial_read(material[1],wrapper.data(),sizeof(wrapper))||
+        wrapper[0]!=0||!wrapper[6]||!wrapper[2]||!wrapper[3]||
+        wrapper[2]>4096||wrapper[3]>4096) {++t.rejected;return 0;}
+    // The native renderer's type-zero texture wrapper is 0x54 bytes;
+    // its width/height are +8/+12 and IDirect3DTexture8* is +0x18.
+    wrapper[2]=wrapper[3]=mask_size;
+    wrapper[6]=shadow_address(t.texture);
+    t.wrapper=wrapper;
+    material[1]=shadow_address(t.wrapper.data());
+    t.material=material;
+    // These are the current mesh's four private 24-byte position records,
+    // before native material copy and stream finalization. Retain the
+    // other three words in each record exactly as produced by the engine.
+    std::memcpy(reinterpret_cast<void*>(std::uintptr_t(vertices)),stream.data(),sizeof(stream));
+    ++t.applied;
+    return shadow_address(t.material.data());
+}
+bool install_shadow_draw_trial(std::uint32_t base) noexcept {
+    using namespace shadow_draw_trial;
+    if(base!=0x400000u||frontend_geometry_enabled()||combat_geometry_enabled()||
+        !IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE))return false;
+    const auto match=[](std::uint32_t at,const auto& expected) {
+        auto actual=expected;
+        return shadow_trial_read(at,actual.data(),actual.size())&&actual==expected;
+    };
+    constexpr std::array<unsigned char,17> material_site{
+        0xe8,0x09,0xab,0xf2,0xff,0x8b,0x54,0x24,0x34,0x8b,0x44,0x24,0x38,0x8b,0x4c,0x24,0x3c};
+    constexpr std::array<unsigned char,24> material_copy{
+        0xa1,0xf8,0x59,0x0a,0x01,0x56,0x8b,0x74,0x24,0x08,0x57,0x8d,
+        0xb8,0x0c,0x01,0x00,0x00,0xb9,0x3a,0x00,0x00,0x00,0xf3,0xa5};
+    constexpr std::array<unsigned char,19> texture_bind{
+        0xa1,0x18,0x7a,0xb7,0x00,0x8b,0x57,0x18,0x52,0x53,0x8b,0x08,
+        0x50,0xff,0x91,0xf4,0x00,0x00,0x00};
+    constexpr std::array<unsigned char,13> wrapper_alloc{
+        0x6a,0x54,0xff,0xd0,0x83,0xc4,0x08,0xeb,0x0a,0x6a,0x54,0xe8,0xf0};
+    constexpr std::array<unsigned char,5> material_thunk{0xe9,0x7e,0x65,0x40,0x00};
+    if(!match(0x4d6abf,material_site)||!match(0x4015cd,material_thunk)||
+        !match(0x807b50,material_copy)||!match(0x80a811,texture_bind)||
+        !match(0x803860,wrapper_alloc))return false;
+    auto* code=static_cast<unsigned char*>(VirtualAlloc(nullptr,MaterialStub{}.size(),MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+    if(!code)return false;
+    const auto at=shadow_address(code);
+    const auto s=material_stub(at,base+shadow_observation::player_root_rva,
+        static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&shadow_material_trial)),0x4015cd);
+    std::memcpy(code,s.data(),s.size());
+    DWORD old=0,ignored=0;
+    if(!VirtualProtect(code,s.size(),PAGE_EXECUTE_READ,&old)||
+        !FlushInstructionCache(GetCurrentProcess(),code,s.size())) {
+        VirtualFree(code,0,MEM_RELEASE);return false;
+    }
+    auto* site=reinterpret_cast<void*>(std::uintptr_t(0x4d6abf));
+    if(!VirtualProtect(site,5,PAGE_EXECUTE_READWRITE,&old)) {
+        VirtualFree(code,0,MEM_RELEASE);return false;
+    }
+    std::array<unsigned char,5> call{0xe8};
+    put(call.data()+1,at-(0x4d6abf+5u));
+    shadow_draw.thread=GetCurrentThreadId();
+    std::memcpy(site,call.data(),call.size());
+    const bool flushed=FlushInstructionCache(GetCurrentProcess(),site,5)!=FALSE;
+    const bool restored=VirtualProtect(site,5,old,&ignored)!=FALSE;
+    if(!flushed||!restored) {
+        try{log_line("shadow_draw_probe=warning cache_or_page_restore_failed\n",true);}catch(...){}
+    }
+    return true;
+}
+bool shadow_upload_mask(void* d,const std::array<std::uint8_t,
+    shadow_receiver_observation::mask_size*shadow_receiver_observation::mask_size>& mask) noexcept {
+    using namespace shadow_receiver_observation;
+    auto& t=shadow_draw;
+    // Remain bound to the initial device for this experiment. Managed
+    // textures survive Reset; a replacement device falls back to native.
+    if(t.device&&t.device!=d)return false;
+    if(!t.texture) {
+        using Create=HRESULT (WINAPI*)(void*,UINT,UINT,UINT,DWORD,DWORD,DWORD,void**);
+        void* texture=nullptr;
+        if(FAILED(method<Create>(d,20)(d,mask_size,mask_size,1,0,21,1,&texture))||!texture)return false;
+        t.texture=texture;t.device=d;
+    }
+    using Lock=HRESULT (WINAPI*)(void*,UINT,void*,const RECT*,DWORD);
+    using Unlock=HRESULT (WINAPI*)(void*,UINT);
+    struct Locked {INT pitch;void* bits;};
+    Locked locked{};
+    if(FAILED(method<Lock>(t.texture,16)(t.texture,0,&locked,nullptr,0)))return false;
+    const bool valid=locked.bits&&locked.pitch>=INT(mask_size*4);
+    if(valid) {
+        for(unsigned y=0;y<mask_size;++y) {
+            std::array<std::uint32_t,mask_size> row{};
+            for(unsigned x=0;x<mask_size;++x)
+                row[x]=mask[y*mask_size+x]?0x80000000u:0u;
+            std::memcpy(static_cast<unsigned char*>(locked.bits)+std::size_t(y)*locked.pitch,
+                row.data(),row.size()*sizeof(row[0]));
+        }
+    }
+    const auto hr=method<Unlock>(t.texture,17)(t.texture,0);
+    return valid&&SUCCEEDED(hr);
+}
+void prepare_shadow_draw(void* d,bool pair) noexcept {
+    using namespace shadow_receiver_observation;
+    auto& t=shadow_draw;
+    if(GetCurrentThreadId()!=t.thread)return;
+    t.ready=false;t.sampled=false;
+    const auto delta=t.captures-t.previous_captures;
+    t.previous_captures=t.captures;
+    if(!pair||delta!=1)return;
+    try {
+        std::array<std::uint8_t,mask_size*mask_size> mask{};
+        t.result=observe(shadow_skin_completed_mesh,shadow_skin_words.data(),
+            shadow_skin_vertices,t.raw.data(),shadow_trial_read,true,&mask);
+        t.sampled=true;
+        if(!t.result.mask_valid||!t.result.fit_valid||!t.result.pixels||t.result.border_pixels)return;
+        if(!shadow_upload_mask(d,mask)) {++t.rejected;return;}
+        t.previous=t.raw;t.root=t.raw_root;t.lo=t.result.fit_min;t.hi=t.result.fit_max;
+        ++t.uploaded;t.ready=true;
+    } catch(...) {++t.rejected;}
+}
+
 bool install_shadow_milestones(std::uint32_t base,bool skip_quad,bool trace_player,bool trace_skin,bool trace_receiver) noexcept {
     using namespace shadow_observation;
     static_assert(sizeof(void*)==4);
@@ -1380,6 +1546,17 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
     static const bool milestones_installed=install_shadow_milestones(base,skip_quad,player_verified,skin_verified,receiver_verified);
     static const bool skin_installed=skin_verified&&milestones_installed&&install_shadow_skin(base);
     static const bool project_installed=receiver_verified&&skin_installed;
+    static const bool draw_requested=[] {
+        wchar_t value[4]{};
+        return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SHADOW_DRAW",value,4)==1&&value[0]==L'1';
+    }();
+    static const bool draw_installed=draw_requested&&project_installed&&install_shadow_draw_trial(base);
+    static bool reported_draw=false;
+    if(draw_requested&&!reported_draw) {
+        reported_draw=true;
+        try{log_line(std::string("shadow_draw_probe=")+(draw_installed?
+            "installed private_player_material":"rejected signature_startup_or_project_probe")+"\n",true);}catch(...){}
+    }
     static bool reported_project=false;
     if(project_requested&&!reported_project) {
         reported_project=true;
@@ -1429,6 +1606,7 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
         if(pair)++paired_total;
         prev_receiver=receiver_now;prev_skin=skin_now;
     }
+    if(draw_installed)prepare_shadow_draw(d,pair);
     static thread_local ULONGLONG last=0;
     static thread_local unsigned reports=0;
     if(reports>=90||(last&&now>=last&&now-last<1000))return;
@@ -1478,7 +1656,8 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
             line<<" receiver_total="<<receiver_now<<" paired_total="<<paired_total
                 <<" receiver_frame="<<receiver_delta<<" skin_frame="<<skin_delta<<" receiver_pair="<<pair;
             if(pair) {
-                const auto p=shadow_receiver_observation::observe(shadow_skin_completed_mesh,
+                const auto p=draw_installed&&shadow_draw.sampled?shadow_draw.result:
+                    shadow_receiver_observation::observe(shadow_skin_completed_mesh,
                     shadow_skin_words.data(),shadow_skin_vertices,shadow_receiver_words.data(),read,true);
                 line<<" receiver_valid="<<p.receiver_valid<<" receiver_origin="<<p.origin.x<<","<<p.origin.y<<","<<p.origin.z
                     <<" receiver_size="<<p.width<<","<<p.height<<" receiver_normal="<<p.normal.x<<","<<p.normal.y<<","<<p.normal.z
@@ -1497,6 +1676,10 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
                     <<" mask_border_pixels="<<p.border_pixels;
             }
         }
+        if(draw_installed)line<<" draw_raw_total="<<shadow_draw.captures
+            <<" draw_upload_total="<<shadow_draw.uploaded<<" draw_applied_total="<<shadow_draw.applied
+            <<" draw_rejected_total="<<shadow_draw.rejected<<" draw_ready="<<shadow_draw.ready
+            <<" draw_raw_sample="<<shadow_draw.sampled;
         if(passes_installed) {
             const auto count=[](volatile LONG* p) {
                 return static_cast<unsigned long>(InterlockedCompareExchange(p,0,0));
