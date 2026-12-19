@@ -1,0 +1,115 @@
+#pragma once
+#include "shadow_projection.h"
+#include <array>
+#include <cstring>
+#include <vector>
+
+namespace shadow_receiver_observation {
+using namespace shadow_projection;
+
+inline constexpr unsigned mask_size=128,max_mapped_vertices=32768,max_sections=128,max_references=65536;
+struct Result {
+    bool receiver_valid=false,topology_known=false,mask_valid=false,budget_exhausted=false;
+    unsigned mapped=0,sections=0,strips=0,bad_strips=0,triangles=0,covered=0,degenerate=0,
+        outside=0,invalid=0,pixels=0,projected_vertices=0,outside_vertices=0;
+    std::uint32_t hash=2166136261u;
+    Vec3 origin{},normal{};
+    double width=0,height=0,quad_error=0;
+    Vec2 uv_min{},uv_max{};
+};
+inline Vec3 position(const std::uint32_t* words) noexcept {
+    float v[3]{};
+    std::memcpy(v,words,12);
+    return {v[0],v[1],v[2]};
+}
+
+// A guarded reader for the candidate US 1.3 CPU-skin topology. This
+// routine never dereferences native pointers directly and retains no
+// addresses or proprietary geometry after returning.
+template<class Read>
+Result observe(std::uint32_t mesh,const std::uint32_t* skin,unsigned vertices,
+    const std::uint32_t* quad,Read read) {
+    Result out{};
+    if(!skin||!quad||!vertices||vertices>max_strip_vertices)return out;
+    const auto a=position(quad),b=position(quad+3),c=position(quad+6),d=position(quad+9);
+    if(!finite(a)||!finite(b)||!finite(c)||!finite(d))return out;
+    const Receiver receiver{a,c-a,b-a};
+    out.origin=a;
+    const auto u=receiver.edge_u,v=receiver.edge_v;
+    out.width=std::sqrt(dot(u,u));out.height=std::sqrt(dot(v,v));
+    const auto error=d-(a+u+v);
+    out.quad_error=std::sqrt(dot(error,error));
+    const auto normal=cross(u,v);
+    const auto length=std::sqrt(dot(normal,normal));
+    if(!std::isfinite(out.quad_error)||!std::isfinite(length)||length<=1e-12||
+        out.quad_error>0.001*std::max(out.width,out.height))return out;
+    out.normal=normal*(1/length);
+    // Diagnostic only: a vertical direction, not a recovered scene light.
+    const auto projector=make_projector(receiver,{0,-1,0});
+    if(!projector.valid)return out;
+    out.receiver_valid=true;
+    std::vector<Vec3> positions(vertices);
+    for(unsigned i=0;i<vertices;++i) {
+        positions[i]=position(skin+i*6);
+        Vec2 p{};
+        if(!project(projector,positions[i],p))continue;
+        if(!out.projected_vertices)out.uv_min=out.uv_max=p;
+        else {
+            out.uv_min={std::min(out.uv_min.x,p.x),std::min(out.uv_min.y,p.y)};
+            out.uv_max={std::max(out.uv_max.x,p.x),std::max(out.uv_max.y,p.y)};
+        }
+        ++out.projected_vertices;
+        if(p.x<0||p.x>1||p.y<0||p.y>1)++out.outside_vertices;
+    }
+    const auto checked=[&](std::uint32_t at,void* dest,std::size_t n) {
+        return at>=0x10000&&std::uint64_t(at)+n<=0x100000000ull&&read(at,dest,n);
+    };
+    std::array<std::uint32_t,0xf4/4> header{};
+    if(!checked(mesh,header.data(),sizeof(header))||header[1]!=vertices)return out;
+    std::uint32_t mapped=0;
+    if(!checked(header[0],&mapped,sizeof(mapped))||!mapped||mapped>max_mapped_vertices)return out;
+    const auto sections=header[0xec/4];
+    if(!sections||sections>max_sections)return out;
+    out.mapped=mapped;out.sections=sections;
+    std::vector<std::uint32_t> mapping(mapped);
+    std::vector<std::array<std::uint32_t,6>> table(sections);
+    if(!checked(header[0x18/4],mapping.data(),mapping.size()*4)||
+        !checked(header[0xf0/4],table.data(),table.size()*24))return out;
+    out.topology_known=true;
+    std::array<std::uint8_t,mask_size*mask_size> raster{};
+    const Mask mask{raster.data(),raster.size(),mask_size,mask_size};
+    RasterBudget budget;
+    std::vector<Vec3> strip;
+    unsigned references=0;
+    for(const auto& section:table) {
+        const auto first=section[0],count=section[1];
+        if(!count)continue;
+        if(count<3||count>max_strip_vertices||std::uint64_t(first)+count>mapped||
+            count>max_references-references) {++out.bad_strips;continue;}
+        references+=count;
+        strip.clear();strip.reserve(count);
+        bool complete=true;
+        for(unsigned i=0;i<count;++i) {
+            // The native copy at 0x809d57 reads an unsigned 16-bit index
+            // from each four-byte mapping record; upper bits are not indices.
+            const auto idx=mapping[first+i]&0xffffu;
+            if(idx>=vertices){complete=false;break;}
+            strip.push_back(positions[idx]);
+        }
+        if(!complete){++out.bad_strips;continue;}
+        const auto result=paint_strip(mask,projector,strip.data(),strip.size(),budget);
+        if(!result.accepted){++out.bad_strips;continue;}
+        ++out.strips;
+        out.triangles+=count-2;
+        out.covered+=result.covered;out.degenerate+=result.degenerate;
+        out.outside+=result.outside;out.invalid+=result.invalid;
+        if(result.exhausted){out.budget_exhausted=true;break;}
+    }
+    out.mask_valid=out.strips>0&&!out.bad_strips&&!out.invalid&&!out.budget_exhausted&&out.projected_vertices==vertices;
+    if(out.mask_valid)for(auto p:raster) {
+        if(p)++out.pixels;
+        out.hash=(out.hash^p)*16777619u;
+    }
+    return out;
+}
+} // namespace shadow_receiver_observation

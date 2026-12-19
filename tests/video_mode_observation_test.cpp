@@ -128,12 +128,13 @@ int main() {
         get32(ss.data()+25)!=0x71000008||get32(ss.data()+42)!=0x7100000c||
         0x70000000u+static_cast<std::uint32_t>(ss.size())+get32(ss.data()+49)!=0x40574f)return 35;
     const auto sc=skin_capture_stub(0x70000000,0x71000008,0x7100000c,0x71000010,
-        0x71000014,0x72000000,0x71000018,base+skin_rva+6);
-    for(const auto at:{8,18,26,33,41,51,58})if(at+2+sc[at+1]!=94)return 36;
-    if(sc[0]!=0x9c||sc[1]!=0x60||sc[94]!=0x61||sc[95]!=0x9d||
+        0x71000014,0x72000000,0x7100001c,0x71000018,base+skin_rva+6);
+    for(const auto at:{8,18,26,33,41,51,58})if(at+2+sc[at+1]!=100)return 36;
+    if(sc[0]!=0x9c||sc[1]!=0x60||sc[100]!=0x61||sc[101]!=0x9d||
         get32(sc.data()+4)!=0x71000008||get32(sc.data()+22)!=0x7100000c||
         get32(sc.data()+76)!=skin_source||get32(sc.data()+81)!=0x72000000||
-        0x70000000u+static_cast<std::uint32_t>(sc.size())+get32(sc.data()+103)!=base+skin_rva+6)return 37;
+        get32(sc.data()+89)!=0x7100001c||get32(sc.data()+96)!=0x71000018||
+        0x70000000u+static_cast<std::uint32_t>(sc.size())+get32(sc.data()+109)!=base+skin_rva+6)return 37;
     const auto branch=skin_redirect(base+skin_rva,0x70000000);
     if(branch[0]!=0xe9||branch[5]!=0x90||base+skin_rva+5+get32(branch.data()+1)!=0x70000000u)return 38;
     std::array<std::uint32_t,12> points{};
@@ -142,6 +143,26 @@ int main() {
     const auto summary=summarize_skin(points.data(),2);
     if(summary.finite!=2||summary.lo[0]!=-1||summary.lo[2]!=-3||summary.hi[1]!=4||
         summary.hash==2166136261u||summarize_skin(points.data(),skin_max_vertices+1).finite!=0)return 39;
+    std::memcpy(image.data()+0xd690b,receiver_alloc_signature.data(),receiver_alloc_signature.size());
+    std::memcpy(image.data()+0xd692d,receiver_vertex_signature.data(),receiver_vertex_signature.size());
+    std::memcpy(image.data()+0xd6af3,receiver_final_signature.data(),receiver_final_signature.size());
+    std::memcpy(image.data()+skin_rva,receiver_mapping_signature.data(),receiver_mapping_signature.size());
+    if(!receiver_guarded(base,read)||receiver_guarded(base+0x1000,read))return 40;
+    for(const auto rva:{0xd690bu,0xd692du,0xd6af3u,skin_rva}) {
+        const auto count=rva==0xd690bu?receiver_alloc_signature.size():rva==0xd692du?receiver_vertex_signature.size():
+            rva==0xd6af3u?receiver_final_signature.size():receiver_mapping_signature.size();
+        for(std::size_t i=0;i<count;++i) {
+            image[rva+i]^=1;if(receiver_guarded(base,read))return 41;image[rva+i]^=1;
+        }
+    }
+    const auto receiver=receiver_counter_stub(0x70000000,0x71000000,base+player_root_rva,
+        0x72000000,0x71000018,0x40d193);
+    if(receiver[0]!=0x9c||receiver[9]!=0x3d||receiver[14]!=0x75||16+receiver[15]!=52||
+        receiver[16]!=0x60||receiver[17]!=0x8b||receiver[20]!=0x6c||receiver[23]!=0x74||
+        25+receiver[24]!=51||receiver[42]!=0xe2||44+static_cast<std::int8_t>(receiver[43])!=36||
+        receiver[51]!=0x61||receiver[52]!=0x9d||get32(receiver.data()+26)!=0x72000000||
+        get32(receiver.data()+47)!=0x71000018||
+        0x70000000u+static_cast<std::uint32_t>(receiver.size())+get32(receiver.data()+54)!=0x40d193)return 42;
     put(base+flag_rva,1);put(base+mode_rva,p);
     put(p,1920);put(p+4,1080);put(p+0x24,75);put(p+0x38,0x80);
     put(p+0x43c,table);put(p+0x44c,21);put(p+0x450,0);put(p+0x454,1);

@@ -16,6 +16,7 @@
 #include "screenshot.h"
 #include "video_mode_observation.h"
 #include "shadow_observation.h"
+#include "shadow_receiver_observation.h"
 #include "video_information.h"
 #include "video_menu_lock.h"
 #include "video_information_render.h"
@@ -1137,10 +1138,13 @@ alignas(4) volatile LONG shadow_player_matches[2]{};
 alignas(4) std::uint32_t shadow_skin_mesh=0,shadow_skin_pose=0,shadow_skin_vertices=0,shadow_skin_bones=0;
 alignas(4) std::array<std::uint32_t,shadow_observation::skin_max_vertices*6> shadow_skin_words{};
 alignas(4) volatile LONG shadow_skin_captures=0;
+alignas(4) std::uint32_t shadow_skin_completed_mesh=0;
+alignas(4) std::array<std::uint32_t,12> shadow_receiver_words{};
+alignas(4) volatile LONG shadow_receiver_captures=0;
 template<class T> std::uint32_t shadow_address(T* p) noexcept {
     return static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(p));
 }
-bool install_shadow_milestones(std::uint32_t base,bool skip_quad,bool trace_player,bool trace_skin) noexcept {
+bool install_shadow_milestones(std::uint32_t base,bool skip_quad,bool trace_player,bool trace_skin,bool trace_receiver) noexcept {
     using namespace shadow_observation;
     static_assert(sizeof(void*)==4);
     if(base!=0x400000u||frontend_geometry_enabled()||combat_geometry_enabled())return false;
@@ -1150,7 +1154,8 @@ bool install_shadow_milestones(std::uint32_t base,bool skip_quad,bool trace_play
             out,n,&got)&&got==n;
     };
     if(!milestones_guarded(base,read)||(skip_quad&&!quad_skip_guarded(base,read)))return false;
-    constexpr auto stride=SkinSubmitStub{}.size();
+    constexpr auto stride=ReceiverCounterStub{}.size();
+    static_assert(stride>=SkinSubmitStub{}.size());
     const auto bytes=milestones.size()*stride;
     auto* code=static_cast<unsigned char*>(VirtualAlloc(nullptr,bytes,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
     if(!code)return false;
@@ -1163,6 +1168,11 @@ bool install_shadow_milestones(std::uint32_t base,bool skip_quad,bool trace_play
             const auto stub=skin_submit_stub(code_address+offset,counter,base+player_root_rva,
                 shadow_address(&shadow_player_matches[0]),shadow_address(&shadow_skin_mesh),
                 shadow_address(&shadow_skin_pose),base+milestones[i].target_rva);
+            std::memcpy(code+offset,stub.data(),stub.size());
+        } else if(trace_receiver&&i==3) {
+            const auto stub=receiver_counter_stub(code_address+offset,counter,base+player_root_rva,
+                shadow_address(shadow_receiver_words.data()),shadow_address(&shadow_receiver_captures),
+                base+milestones[i].target_rva);
             std::memcpy(code+offset,stub.data(),stub.size());
         } else if(trace_player&&i<2) {
             const auto match=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&shadow_player_matches[i]));
@@ -1222,7 +1232,7 @@ bool install_shadow_skin(std::uint32_t base) noexcept {
     const auto address=shadow_address(code),site=base+skin_rva;
     const auto stub=skin_capture_stub(address,shadow_address(&shadow_skin_mesh),shadow_address(&shadow_skin_pose),
         shadow_address(&shadow_skin_vertices),shadow_address(&shadow_skin_bones),shadow_address(shadow_skin_words.data()),
-        shadow_address(&shadow_skin_captures),site+6);
+        shadow_address(&shadow_skin_completed_mesh),shadow_address(&shadow_skin_captures),site+6);
     std::memcpy(code,stub.data(),stub.size());
     DWORD old=0;
     if(!VirtualProtect(code,bytes,PAGE_EXECUTE_READ,&old)||!FlushInstructionCache(GetCurrentProcess(),code,bytes)) {
@@ -1362,8 +1372,20 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
         return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SHADOW_SKIN",value,4)==1&&value[0]==L'1';
     }();
     static const bool skin_verified=skin_requested&&player_verified&&shadow_observation::skin_guarded(base,read);
-    static const bool milestones_installed=install_shadow_milestones(base,skip_quad,player_verified,skin_verified);
+    static const bool project_requested=[] {
+        wchar_t value[4]{};
+        return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SHADOW_PROJECT",value,4)==1&&value[0]==L'1';
+    }();
+    static const bool receiver_verified=project_requested&&skin_verified&&shadow_observation::receiver_guarded(base,read);
+    static const bool milestones_installed=install_shadow_milestones(base,skip_quad,player_verified,skin_verified,receiver_verified);
     static const bool skin_installed=skin_verified&&milestones_installed&&install_shadow_skin(base);
+    static const bool project_installed=receiver_verified&&skin_installed;
+    static bool reported_project=false;
+    if(project_requested&&!reported_project) {
+        reported_project=true;
+        try{log_line(std::string("shadow_project_probe=")+(project_installed?
+            "installed receiver_and_skin_read_only":"rejected signature_startup_or_skin_probe")+"\n",true);}catch(...){}
+    }
     static bool reported_skin=false;
     if(skin_requested&&!reported_skin) {
         reported_skin=true;
@@ -1393,6 +1415,19 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
         reported_passes=true;
         try{log_line(std::string("shadow_pass_probe=")+(passes_installed?
             "installed native_target_switches":"rejected signature_or_startup")+"\n",true);}catch(...){}
+    }
+    // Require one captured player receiver and one completed skin in the
+    // same Present interval; do not project stale or ambiguous snapshots.
+    static thread_local unsigned long prev_receiver=0,prev_skin=0,paired_total=0;
+    unsigned long receiver_now=0,skin_now=0,receiver_delta=0,skin_delta=0;
+    bool pair=false;
+    if(project_installed) {
+        receiver_now=static_cast<unsigned long>(InterlockedCompareExchange(&shadow_receiver_captures,0,0));
+        skin_now=static_cast<unsigned long>(InterlockedCompareExchange(&shadow_skin_captures,0,0));
+        receiver_delta=receiver_now-prev_receiver;skin_delta=skin_now-prev_skin;
+        pair=receiver_delta==1&&skin_delta==1&&combat_geometry_enabled()&&!frontend_geometry_enabled();
+        if(pair)++paired_total;
+        prev_receiver=receiver_now;prev_skin=skin_now;
     }
     static thread_local ULONGLONG last=0;
     static thread_local unsigned reports=0;
@@ -1437,6 +1472,25 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
                     <<" skin_finite="<<summary.finite<<" skin_hash=0x"<<std::hex<<summary.hash<<std::dec;
                 if(summary.finite)line<<" skin_min="<<summary.lo[0]<<","<<summary.lo[1]<<","<<summary.lo[2]
                     <<" skin_max="<<summary.hi[0]<<","<<summary.hi[1]<<","<<summary.hi[2];
+            }
+        }
+        if(project_installed) {
+            line<<" receiver_total="<<receiver_now<<" paired_total="<<paired_total
+                <<" receiver_frame="<<receiver_delta<<" skin_frame="<<skin_delta<<" receiver_pair="<<pair;
+            if(pair) {
+                const auto p=shadow_receiver_observation::observe(shadow_skin_completed_mesh,
+                    shadow_skin_words.data(),shadow_skin_vertices,shadow_receiver_words.data(),read);
+                line<<" receiver_valid="<<p.receiver_valid<<" receiver_origin="<<p.origin.x<<","<<p.origin.y<<","<<p.origin.z
+                    <<" receiver_size="<<p.width<<","<<p.height<<" receiver_normal="<<p.normal.x<<","<<p.normal.y<<","<<p.normal.z
+                    <<" receiver_error="<<p.quad_error<<" topology_known="<<p.topology_known
+                    <<" mapped_vertices="<<p.mapped<<" mesh_sections="<<p.sections<<" strips="<<p.strips
+                    <<" bad_strips="<<p.bad_strips<<" triangles="<<p.triangles<<" covered_triangles="<<p.covered
+                    <<" degenerate_triangles="<<p.degenerate<<" outside_triangles="<<p.outside<<" invalid_triangles="<<p.invalid
+                    <<" projected_vertices="<<p.projected_vertices<<" outside_vertices="<<p.outside_vertices
+                    <<" mask_valid="<<p.mask_valid<<" mask_budget_exhausted="<<p.budget_exhausted;
+                if(p.projected_vertices)line<<" uv_min="<<p.uv_min.x<<","<<p.uv_min.y
+                    <<" uv_max="<<p.uv_max.x<<","<<p.uv_max.y;
+                if(p.mask_valid)line<<" mask_pixels="<<p.pixels<<" mask_hash=0x"<<std::hex<<p.hash<<std::dec;
             }
         }
         if(passes_installed) {
