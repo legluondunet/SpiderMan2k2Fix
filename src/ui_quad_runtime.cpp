@@ -2100,11 +2100,41 @@ void __cdecl vibration_event(std::uint32_t kind,std::uint32_t object,std::uint32
 unsigned install_vibration_observation() noexcept {
     using namespace vibration_observation;
     const auto base=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr)));
-    if(!IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE)||
-        !guarded(base,shadow_trial_read))return 0;
+    const bool xmm=IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE)!=FALSE;
+    try {
+        std::ostringstream line;line<<"vibration_guard base=0x"<<std::hex<<base<<std::dec<<" xmm="<<xmm<<"\n";
+        log_line(line.str(),true);
+    }catch(...){}
+    if(base!=0x400000||!xmm)return 0;
+    vibration_thread=GetCurrentThreadId();
+    // Independently validate each thunk and target; a mismatch in an
+    // unrelated stop/restore entry cannot block a verified timed entry.
+    unsigned mask=0;
+    for(unsigned i=0;i<sites.size();++i) {
+        const auto& site=sites[i];const auto check=inspect(site,shadow_trial_read);
+        if(check.valid())mask|=1u<<i;
+        try {
+            std::ostringstream line;
+            line<<"vibration_guard_site kind="<<site.name<<" thunk_read="<<check.thunk_read
+                <<" body_read="<<check.body_read<<" thunk_match="<<check.thunk_match
+                <<" body_match="<<check.body_match;
+            if(!check.valid()) {
+                line<<" actual_thunk="<<std::hex;
+                for(auto byte:check.original)line<<unsigned(byte)<<",";
+                line<<" actual_body=";
+                for(auto byte:check.body)line<<unsigned(byte)<<",";
+                line<<std::dec;
+            }
+            line<<"\n";log_line(line.str(),true);
+        }catch(...){}
+    }
+    if(!mask)return 0;
     constexpr auto bytes=sites.size()*Stub{}.size();
     auto* code=static_cast<unsigned char*>(VirtualAlloc(nullptr,bytes,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
-    if(!code)return 0;
+    if(!code) {
+        try{log_line("vibration_probe_alloc_failed error="+std::to_string(GetLastError())+"\n",true);}catch(...){}
+        return 0;
+    }
     const auto address=shadow_address(code);
     const auto helper=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&vibration_event));
     for(unsigned i=0;i<sites.size();++i) {
@@ -2113,15 +2143,25 @@ unsigned install_vibration_observation() noexcept {
     }
     DWORD old=0;
     if(!VirtualProtect(code,bytes,PAGE_EXECUTE_READ,&old)||!FlushInstructionCache(GetCurrentProcess(),code,bytes)) {
-        VirtualFree(code,0,MEM_RELEASE);return 0;
+        const auto error=GetLastError();
+        VirtualFree(code,0,MEM_RELEASE);
+        try{log_line("vibration_probe_code_protect_failed error="+std::to_string(error)+"\n",true);}catch(...){}
+        return 0;
     }
-    vibration_thread=GetCurrentThreadId();unsigned installed=0;
+    unsigned installed=0;
     for(unsigned i=0;i<sites.size();++i) {
+        if(!(mask&(1u<<i)))continue;
         const auto& site=sites[i];auto* place=reinterpret_cast<void*>(std::uintptr_t(site.thunk));
-        Jump original{};
-        if(!shadow_trial_read(site.thunk,original.data(),original.size())||
-            original!=jump(site.thunk,site.body)||
-            !VirtualProtect(place,original.size(),PAGE_EXECUTE_READWRITE,&old))continue;
+        if(!inspect(site,shadow_trial_read).valid()) {
+            try{log_line(std::string("vibration_probe_changed kind=")+site.name+"\n",true);}catch(...){}
+            continue;
+        }
+        if(!VirtualProtect(place,5,PAGE_EXECUTE_READWRITE,&old)) {
+            const auto error=GetLastError();
+            try{log_line(std::string("vibration_probe_protect_failed kind=")+site.name+
+                " error="+std::to_string(error)+"\n",true);}catch(...){}
+            continue;
+        }
         const auto redirect=jump(site.thunk,address+static_cast<std::uint32_t>(i*Stub{}.size()));
         std::memcpy(place,redirect.data(),redirect.size());
         DWORD ignored=0;
@@ -2145,7 +2185,7 @@ void observe_native_vibration(ULONGLONG now) noexcept {
         reported=true;
         try{log_line("vibration_probe="+std::to_string(installed)+"/6 native_calls_preserved\n",true);}catch(...){}
     }
-    if(!installed||GetCurrentThreadId()!=vibration_thread)return;
+    if(!vibration_thread||GetCurrentThreadId()!=vibration_thread)return;
     static ULONGLONG next=0;
     static unsigned samples=0;
     if(now<next||samples>=150)return;

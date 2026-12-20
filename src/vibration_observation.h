@@ -29,15 +29,29 @@ using Jump=std::array<std::uint8_t,5>;
 inline Jump jump(std::uint32_t from,std::uint32_t to) noexcept {
     Jump code{0xe9};put(code.data()+1,to-(from+5));return code;
 }
+struct SiteCheck {
+    Jump original{};
+    std::array<std::uint8_t,16> body{};
+    bool thunk_read=false,body_read=false,thunk_match=false,body_match=false;
+    bool valid() const noexcept {return thunk_match&&body_match;}
+};
+template<class Read> SiteCheck inspect(const Site& site,Read read) noexcept {
+    SiteCheck check{};
+    check.thunk_read=read(site.thunk,check.original.data(),check.original.size());
+    check.body_read=read(site.body,check.body.data(),check.body.size());
+    check.thunk_match=check.thunk_read&&check.original==jump(site.thunk,site.body);
+    check.body_match=check.body_read&&check.body==site.signature;
+    return check;
+}
+template<class Read> unsigned guard_mask(std::uint32_t base,Read read) noexcept {
+    if(base!=0x400000)return 0;
+    unsigned mask=0;
+    for(unsigned i=0;i<sites.size();++i)
+        if(inspect(sites[i],read).valid())mask|=1u<<i;
+    return mask;
+}
 template<class Read> bool guarded(std::uint32_t base,Read read) noexcept {
-    if(base!=0x400000)return false;
-    for(const auto& site:sites) {
-        Jump original{};std::array<std::uint8_t,16> signature{};
-        if(!read(site.thunk,original.data(),original.size())||
-            original!=jump(site.thunk,site.body)||
-            !read(site.body,signature.data(),signature.size())||signature!=site.signature)return false;
-    }
-    return true;
+    return guard_mask(base,read)==(1u<<sites.size())-1u;
 }
 // Preserve all integer registers, EFLAGS and x87/SSE. The original
 // return address and arguments remain at saved ESP+36. Tail-jump to the

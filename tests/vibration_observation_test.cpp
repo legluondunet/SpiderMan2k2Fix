@@ -24,7 +24,7 @@ int main() {
     };
     if(guarded(0x500000,read)||reads)return 1;
     if(!guarded(0x400000,read)||reads!=2*sites.size())return 2;
-    corrupt=true;if(guarded(0x400000,read))return 3;
+    corrupt=true;if(guarded(0x400000,read)||guard_mask(0x400000,read)!=0x3e)return 3;
     constexpr std::uint32_t address=0x10000000,helper=0x12345678;
     for(const auto& site:sites) {
         const auto j=jump(site.thunk,site.body);
