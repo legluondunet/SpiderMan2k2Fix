@@ -1345,7 +1345,7 @@ struct ActorShadowData {
     std::vector<std::uint32_t> skin;
     unsigned vertices=0;
     float opacity=1.0f;
-    bool raw_valid=false,early=false,receiver_valid=false;
+    bool raw_valid=false,early=false,receiver_valid=false,wall=false;
     shadow_actor_aux::Point hit{},normal{};
 };
 struct ActorShadowPlan {
@@ -1371,6 +1371,7 @@ struct ActorShadowRuntime {
     float reference_error=-1.0f,min_opacity=1.0f;
     void* device=nullptr;
     unsigned long faded=0,invisible=0,ray_hidden=0,blob_invisible=0,early_aligned=0,early_current=0,early_rejected=0;
+    unsigned long wall_retries=0,wall_hits=0,wall_applied=0,wall_rejected=0;
     unsigned long blob_visits=0,blob_hidden=0,early_ray_calls=0,early_ray_misses=0,early_ray_retries=0,early_ray_hits=0;
 };
 ActorShadowRuntime actor_shadows;
@@ -1500,7 +1501,7 @@ std::uint32_t shadow_actor_material(std::uint32_t root,std::uint32_t vertices,
         // receiver plane and the already-expanded CURRENT pose instead
         // of transporting the previous pose's mask with the actor.
         if(!t.device||!data.receiver_valid||!data.vertices||
-            !shadow_actor_aux::ground_stream(stream,data.hit,data.normal)) {
+            !shadow_actor_aux::surface_stream(stream,data.hit,data.normal,data.wall)) {
             ++t.early_rejected;return 0;
         }
         ++t.early_aligned;
@@ -1512,8 +1513,10 @@ std::uint32_t shadow_actor_material(std::uint32_t root,std::uint32_t vertices,
         try {
             const auto aligned=capture(stream);
             std::array<std::uint8_t,mask_size*mask_size> mask{};
+            const shadow_projection::Vec3 direction=data.wall?shadow_projection::Vec3{
+                -data.normal[0],-data.normal[1],-data.normal[2]}:shadow_projection::Vec3{0,-1,0};
             const auto result=observe(entry.key.mesh,data.skin.data(),data.vertices,
-                aligned.data(),shadow_trial_read,true,&mask);
+                aligned.data(),shadow_trial_read,true,&mask,direction);
             if(!result.mask_valid||!result.fit_valid||!result.pixels||result.border_pixels||
                 !reshape(stream,aligned,result.fit_min,result.fit_max)||
                 !shadow_upload_mask_for(t.device,p->device,p->texture,mask,shadow_actor_aux::mask_alpha(data.opacity))) {
@@ -1523,6 +1526,7 @@ std::uint32_t shadow_actor_material(std::uint32_t root,std::uint32_t vertices,
             const auto material=shadow_actor_apply(*p,vertices,native_material,stream);
             if(!material){++t.early_rejected;return 0;}
             p->early=true;++t.uploaded;++t.applied;++t.early_applied;++t.early_current;
+            if(data.wall)++t.wall_applied;
             return material;
         }catch(...){++t.early_rejected;return 0;}
     }
@@ -1607,10 +1611,37 @@ std::uint32_t __cdecl shadow_actor_receiver_ray(std::uint32_t root,const std::ui
     shadow_actor_aux::Point start{},end{},a{},b{};
     const bool segment=shadow_trial_read(args[0],start.data(),sizeof(start))&&
         shadow_trial_read(args[1],end.data(),sizeof(end));
-    if(!hit) {
-        ++t.early_ray_misses;
-        // Real geometry only. Avoid the ineffective 24-unit extension
-        // with the identical filter; use the game's other shadow filter.
+    if(!native_hit)++t.early_ray_misses;
+    shadow_actor_aux::Point native_normal{};
+    const bool native_wall=native_hit&&shadow_trial_read(args[5],native_normal.data(),sizeof(native_normal))&&
+        std::isfinite(native_normal[1])&&std::abs(native_normal[1])<0.35f;
+    const auto write_hit=[&](const auto& p,const auto& n,std::uint32_t owner) {
+        if(!shadow_trial_writable(args[4],sizeof(p))||!shadow_trial_writable(args[5],sizeof(n))||
+            (args[7]&&!shadow_trial_writable(args[7],sizeof(owner))))return false;
+        std::memcpy(reinterpret_cast<void*>(std::uintptr_t(args[4])),p.data(),sizeof(p));
+        std::memcpy(reinterpret_cast<void*>(std::uintptr_t(args[5])),n.data(),sizeof(n));
+        if(args[7])std::memcpy(reinterpret_cast<void*>(std::uintptr_t(args[7])),&owner,sizeof(owner));
+        return true;
+    };
+    // A hit on a wall from the downward native ray lies several units
+    // below the animated actor. Recast horizontally at the current
+    // height, toward the wall. Only accept real, nearby collision.
+    if((!native_hit||native_wall)&&segment&&args[3]==5&&args[2]&&
+        shadow_actor_aux::wall_segment(start,end,a,b,native_wall?&native_normal:nullptr)) {
+        ++t.wall_retries;
+        shadow_actor_aux::Point p{},n{};
+        std::uint32_t owner=0;
+        const auto retry=native(shadow_address(a.data()),shadow_address(b.data()),args[2],args[3],
+            shadow_address(p.data()),shadow_address(n.data()),0,shadow_address(&owner));
+        if(retry&&shadow_actor_aux::wall_hit(a,b,p,n)&&write_hit(p,n,owner)) {
+            ++t.wall_hits;hit=retry;data->wall=true;
+        }
+    }
+    // Never use the original, far-below-actor wall hit as a fallback.
+    // If the wall no longer receives the short ray, do not draw there.
+    if(native_wall&&!data->wall){++t.wall_rejected;hit=0;}
+    if(!native_hit&&!hit) {
+        // Preserve the bounded ground-only recovery for non-wall poses.
         if(segment&&args[3]==5&&args[2]&&shadow_actor_aux::retry_segment(start,end,a,b)) {
             ++t.early_ray_retries;
             shadow_actor_aux::Point p{},n{};
@@ -1620,11 +1651,7 @@ std::uint32_t __cdecl shadow_actor_receiver_ray(std::uint32_t root,const std::ui
             if(retry&&std::isfinite(p[0])&&std::isfinite(p[1])&&std::isfinite(p[2])&&
                 std::abs(p[0]-start[0])<0.1f&&std::abs(p[2]-start[2])<0.1f&&
                 p[1]>=b[1]-0.01f&&p[1]<=a[1]+0.01f&&std::isfinite(n[1])&&std::abs(n[1])>=0.65f&&
-                shadow_trial_writable(args[4],sizeof(p))&&shadow_trial_writable(args[5],sizeof(n))&&
-                (!args[7]||shadow_trial_writable(args[7],sizeof(owner)))) {
-                std::memcpy(reinterpret_cast<void*>(std::uintptr_t(args[4])),p.data(),sizeof(p));
-                std::memcpy(reinterpret_cast<void*>(std::uintptr_t(args[5])),n.data(),sizeof(n));
-                if(args[7])std::memcpy(reinterpret_cast<void*>(std::uintptr_t(args[7])),&owner,sizeof(owner));
+                write_hit(p,n,owner)) {
                 ++t.early_ray_hits;hit=retry;
             }
         }
@@ -1634,7 +1661,7 @@ std::uint32_t __cdecl shadow_actor_receiver_ray(std::uint32_t root,const std::ui
     if(t.early_ray_calls<=1||t.early_ray_calls%100==0)try {
         std::ostringstream line;
         line<<"shadow_intro_receiver call="<<t.early_ray_calls<<" sector=0x"<<std::hex<<args[2]<<std::dec
-            <<" native_hit="<<unsigned(native_hit)<<" hit="<<unsigned(hit)
+            <<" native_hit="<<unsigned(native_hit)<<" hit="<<unsigned(hit)<<" wall="<<data->wall
             <<" start="<<start[0]<<","<<start[1]<<","<<start[2]
             <<" end="<<end[0]<<","<<end[1]<<","<<end[2];
         if(data->receiver_valid)line<<" position="<<data->hit[0]<<","<<data->hit[1]<<","<<data->hit[2]
@@ -1738,7 +1765,7 @@ void prepare_actor_shadows(void* d) noexcept {
     // Invalidate captured geometry after every frame, including failed
     // captures and transitions. Keep allocated capacity for later frames.
     for(auto& data:t.data){data.vertices=0;data.opacity=1.0f;data.raw_valid=false;data.early=false;
-        data.receiver_valid=false;data.skin.clear();}
+        data.receiver_valid=false;data.wall=false;data.skin.clear();}
 }
 
 bool install_shadow_milestones(std::uint32_t base,bool skip_quad,bool trace_player,bool trace_skin,bool trace_receiver,bool actors) noexcept {
@@ -2162,6 +2189,8 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
                 <<" actor_min_opacity="<<a.min_opacity<<" actor_ray_hidden="<<a.ray_hidden
                 <<" actor_blob_invisible="<<a.blob_invisible<<" actor_early_aligned="<<a.early_aligned
                 <<" actor_early_current="<<a.early_current<<" actor_early_rejected="<<a.early_rejected
+                <<" actor_wall_retries="<<a.wall_retries<<" actor_wall_hits="<<a.wall_hits
+                <<" actor_wall_applied="<<a.wall_applied<<" actor_wall_rejected="<<a.wall_rejected
                 <<" actor_pose_mismatch_total="<<a.pose_mismatch
                 <<" actor_capacity_dropped="<<a.capacity_dropped<<" actor_overflow_frames="<<a.overflow_frames
                 <<" actor_candidates_frame="<<a.last_candidates<<" actor_paired_frame="<<a.last_paired

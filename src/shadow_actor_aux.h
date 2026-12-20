@@ -56,6 +56,39 @@ inline bool retry_segment(Point start,Point end,Point& a,Point& b) noexcept {
     a=start;b=start;a[1]+=0.25f;b[1]-=8.0f;
     return true;
 }
+// During a wall-crawl the native four-unit ray points almost straight
+// down, with only a small component into the facade. Recast that
+// component at the actor's current height, or use a freshly hit normal.
+inline bool wall_segment(Point start,Point end,Point& a,Point& b,
+    const Point* hit_normal=nullptr) noexcept {
+    Point ignored_a{},ignored_b{};
+    if(!retry_segment(start,end,ignored_a,ignored_b))return false;
+    float x=end[0]-start[0],z=end[2]-start[2];
+    if(hit_normal) {
+        const auto& n=*hit_normal;
+        const float nn=n[0]*n[0]+n[1]*n[1]+n[2]*n[2];
+        if(!std::isfinite(nn)||nn<0.25f||nn>4.0f||std::abs(n[1])>0.35f*std::sqrt(nn))return false;
+        x=-n[0];z=-n[2];
+    }
+    const float length=std::sqrt(x*x+z*z);
+    if(!std::isfinite(length)||length<0.06f)return false;
+    a=start;b=start;
+    b[0]+=1.5f*x/length;b[2]+=1.5f*z/length;
+    return true;
+}
+inline bool wall_hit(Point a,Point b,Point p,Point normal) noexcept {
+    using namespace shadow_projection;
+    const Vec3 origin{a[0],a[1],a[2]},end{b[0],b[1],b[2]},
+        hit{p[0],p[1],p[2]},n{normal[0],normal[1],normal[2]};
+    const auto d=end-origin,h=hit-origin;
+    const auto nn=dot(n,n),dd=dot(d,d);
+    if(!finite(origin)||!finite(end)||!finite(hit)||!finite(n)||
+        nn<0.25||nn>4||dd<2.0||dd>2.5||std::abs(n.y)>0.35*std::sqrt(nn))return false;
+    const auto t=dot(h,d)/dd;
+    const auto error=h-d*t;
+    // Near, forward, on the actual ray, and on the side facing the actor.
+    return t>0.01&&t<=1.01&&dot(error,error)<0.0025&&dot(n,h)<-0.02;
+}
 // Final model tint: bit 0 selects RGBA at parameters +0x10.
 // A zero-alpha caster must not leave a native shadow quad behind.
 inline float opacity(std::uint32_t flags,std::uint32_t alpha_word) noexcept {
@@ -68,8 +101,8 @@ inline unsigned mask_alpha(float a) noexcept {
 }
 // The high-detail native quad is oriented using the actor's matrix,
 // not the ray-hit normal. For scripted poses, rebuild on the actual
-// floor plane, retaining the native receiver size and winding.
-inline bool ground_stream(shadow_draw_trial::Stream& stream,Point hit,Point normal) noexcept {
+// surface plane, retaining the native receiver size and winding.
+inline bool surface_stream(shadow_draw_trial::Stream& stream,Point hit,Point normal,bool wall) noexcept {
     using namespace shadow_projection;
     using namespace shadow_draw_trial;
     auto r=receiver(capture(stream));
@@ -77,14 +110,15 @@ inline bool ground_stream(shadow_draw_trial::Stream& stream,Point hit,Point norm
     const auto nn=dot(n,n);
     if(!finite(n)||!finite(c)||nn<0.25||nn>4)return false;
     n=n*(1/std::sqrt(nn));
-    if(n.y<0)n=n*(-1);
-    if(n.y<0.65)return false; // no vertical cast onto walls
+    if(wall) {if(std::abs(n.y)>0.35)return false;}
+    else {if(n.y<0)n=n*(-1);if(n.y<0.65)return false;}
     const auto uu=dot(r.edge_u,r.edge_u),vv=dot(r.edge_v,r.edge_v);
     if(!finite(r.origin)||!finite(r.edge_u)||!finite(r.edge_v)||uu<0.01||vv<0.01||uu>64||vv>64)return false;
     const auto delta=center(r)-c;
     if(!finite(delta)||dot(delta,delta)>0.25)return false;
-    auto u=r.edge_u-n*dot(n,r.edge_u);
-    if(dot(u,u)<uu*0.01)u=cross(n,r.edge_v);
+    // For walls use world up as a stable tangent, not the animated pose.
+    auto u=wall?cross(n,{0,1,0}):r.edge_u-n*dot(n,r.edge_u);
+    if(!wall&&dot(u,u)<uu*0.01)u=cross(n,r.edge_v);
     const auto length=dot(u,u);
     if(length<1e-8||!std::isfinite(length))return false;
     u=u*(1/std::sqrt(length));
@@ -100,6 +134,9 @@ inline bool ground_stream(shadow_draw_trial::Stream& stream,Point hit,Point norm
         std::memcpy(stream.data()+6*i,xyz,sizeof(xyz));
     }
     return true;
+}
+inline bool ground_stream(shadow_draw_trial::Stream& stream,Point hit,Point normal) noexcept {
+    return surface_stream(stream,hit,normal,false);
 }
 inline bool replaces_blob(std::uint32_t root,std::uint32_t plan_root,bool ready,bool applied) noexcept {
     return root&&root==plan_root&&(ready||applied);

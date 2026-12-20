@@ -54,5 +54,15 @@ int main() {
     const float displaced=2;
     std::memcpy(quad.data()+9,&displaced,4);
     if(observe(mesh,skin.data(),4,quad.data(),read).receiver_valid)return 6;
+    // Same topology, vertical receiver. A global downward direction is
+    // parallel to the wall; its own normal must produce a valid silhouette.
+    const float wall_skin[4][3]{{0.25f,0.25f,-0.5f},{0.25f,0.75f,-1},
+        {0.75f,0.25f,-0.5f},{0.75f,0.75f,-1}};
+    const float wall_quad[12]{0,0,0,0,1,0,1,0,0,1,1,0};
+    for(unsigned i=0;i<4;++i)std::memcpy(skin.data()+6*i,wall_skin[i],12);
+    std::memcpy(quad.data(),wall_quad,sizeof(wall_quad));
+    if(observe(mesh,skin.data(),4,quad.data(),read).receiver_valid)return 11;
+    r=observe(mesh,skin.data(),4,quad.data(),read,true,&mask,{0,0,1});
+    if(!r.receiver_valid||!r.mask_valid||!r.fit_valid||r.pixels!=4096||r.border_pixels)return 12;
     return 0;
 }

@@ -94,5 +94,20 @@ int main() {
         std::abs(aligned.edge_u.y)>0.00001||std::abs(aligned.edge_v.y)>0.00001||
         shadow_projection::cross(aligned.edge_u,aligned.edge_v).y>=0)return 29;
     if(ground_stream(stream,{0,0,0},{1,0,0})||ground_stream(stream,{0,10,0},{0,1,0}))return 30;
+    // Real intro geometry: the near-vertical native cast misses the
+    // wall at Z=118.265; the horizontal recast must hit at Peter's height.
+    const Point start{140.393f,85.1085f,117.808f},end{140.393f,81.1236f,118.155f};
+    const Point wn{0,0,-1},wp{140.393f,start[1],118.265f};
+    if(!wall_segment(start,end,a,b)||a!=start||std::abs(b[2]-119.308f)>0.001f||
+        !wall_hit(a,b,wp,wn)||wall_hit(a,b,{wp[0],wp[1]-3,wp[2]},wn)||
+        wall_hit(a,b,wp,{0,1,0})||wall_hit(a,b,wp,{0,0,1})||
+        !wall_segment(start,end,a,b,&wn)||!wall_hit(a,b,wp,wn))return 31;
+    if(wall_segment({0,0,0},{0,-4,0},a,b))return 32;
+    const float wall_quad[4][3]{{-1,-1,0},{-1,1,0},{1,-1,0},{1,1,0}};
+    for(unsigned i=0;i<4;++i)std::memcpy(stream.data()+6*i,wall_quad[i],12);
+    if(!surface_stream(stream,{0,0,0},wn,true))return 33;
+    const auto wall=shadow_draw_trial::receiver(shadow_draw_trial::capture(stream));
+    if(std::abs(wall.origin.z+0.005)>0.00001||std::abs(wall.edge_u.z)>0.00001||
+        std::abs(wall.edge_v.z)>0.00001||shadow_projection::cross(wall.edge_u,wall.edge_v).z<=0)return 34;
     return 0;
 }

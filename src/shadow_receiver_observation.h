@@ -33,7 +33,7 @@ inline Vec3 position(const std::uint32_t* words) noexcept {
 template<class Read>
 Result observe(std::uint32_t mesh,const std::uint32_t* skin,unsigned vertices,
     const std::uint32_t* quad,Read read,bool fit=false,
-    std::array<std::uint8_t,mask_size*mask_size>* output=nullptr) {
+    std::array<std::uint8_t,mask_size*mask_size>* output=nullptr,Vec3 direction={0,-1,0}) {
     Result out{};
     if(output)output->fill(0);
     if(!skin||!quad||!vertices||vertices>max_strip_vertices)return out;
@@ -50,8 +50,9 @@ Result observe(std::uint32_t mesh,const std::uint32_t* skin,unsigned vertices,
     if(!std::isfinite(out.quad_error)||!std::isfinite(length)||length<=1e-12||
         out.quad_error>0.001*std::max(out.width,out.height))return out;
     out.normal=normal*(1/length);
-    // Diagnostic only: a vertical direction, not a recovered scene light.
-    auto projector=make_projector(receiver,{0,-1,0});
+    // Default vertical projection preserves the validated ground path.
+    // The scripted wall path may supply the actual receiver normal instead.
+    auto projector=make_projector(receiver,direction);
     if(!projector.valid)return out;
     out.receiver_valid=true;
     std::vector<Vec3> positions(vertices);
@@ -78,7 +79,7 @@ Result observe(std::uint32_t mesh,const std::uint32_t* skin,unsigned vertices,
         const auto sx=out.fit_max.x-out.fit_min.x,sy=out.fit_max.y-out.fit_min.y;
         if(!finite(out.fit_min)||!finite(out.fit_max)||sx>max_scale||sy>max_scale)return out;
         out.fitted_receiver={a+u*out.fit_min.x+v*out.fit_min.y,u*sx,v*sy};
-        projector=make_projector(out.fitted_receiver,{0,-1,0});
+        projector=make_projector(out.fitted_receiver,direction);
         if(!projector.valid)return out;
         for(const auto& vertex:positions) {
             Vec2 uv{};
