@@ -2029,14 +2029,24 @@ bool install_shadow_pass_observation(std::uint32_t base) noexcept {
     // The stubs remain alive until process exit.
     return true;
 }
-// Opt-in diagnostic observation. Never override native shadow settings,
-// device capabilities or texture allocation. Sample at most once/second.
+// The integrated standard profile uses projected shadows by default.
+// Keep native eligibility/quality settings and executable guards. Detailed
+// per-frame diagnostic output is still explicitly opt-in.
 void observe_native_shadows(void* d,ULONGLONG now) noexcept {
-    static const bool enabled=[] {
+    const auto env_one=[](const wchar_t* name) noexcept {
         wchar_t value[4]{};
-        return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SHADOW_TRACE",value,4)==1&&value[0]==L'1';
-    }();
-    if(!enabled)return;
+        return GetEnvironmentVariableW(name,value,4)==1&&value[0]==L'1';
+    };
+    const auto env_off=[](const wchar_t* name) noexcept {
+        wchar_t value[4]{};
+        return GetEnvironmentVariableW(name,value,4)==3&&std::wcscmp(value,L"off")==0;
+    };
+    static const bool trace=env_one(L"SPIDERMAN2K2FIX_SHADOW_TRACE");
+    static const bool disabled=env_off(L"SPIDERMAN2K2FIX_SHADOWS");
+    // The historical native-quad bypass remains diagnostic only.
+    static const bool skip_quad=trace&&env_off(L"SPIDERMAN2K2FIX_SHADOW_QUAD");
+    static const bool standard=integrated_menu_enabled()&&!disabled&&!skip_quad;
+    if(!trace&&!standard)return;
     const auto read=[](std::uint32_t address,void* out,std::size_t size) noexcept {
         SIZE_T got=0;
         return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(std::uintptr_t(address)),
@@ -2047,36 +2057,18 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
     static bool reported_guard=false;
     if(!reported_guard) {
         reported_guard=true;
-        try{log_line(std::string("shadow_trace=")+(verified?"verified_us13_read_only":"unsupported_layout")+"\n",true);}catch(...){}
+        try{log_line(std::string("shadow_runtime=")+(verified?"verified_us13":"unsupported_layout")+
+            " projected_default="+(standard?"1":"0")+" trace="+(trace?"1":"0")+"\n",true);}catch(...){}
     }
     if(!verified)return;
-    static const bool skip_quad=[] {
-        wchar_t value[4]{};
-        return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SHADOW_QUAD",value,4)==3&&std::wcscmp(value,L"off")==0;
-    }();
-    static const bool player_requested=[] {
-        wchar_t value[4]{};
-        return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SHADOW_PLAYER",value,4)==1&&value[0]==L'1';
-    }();
+    static const bool player_requested=standard||(trace&&env_one(L"SPIDERMAN2K2FIX_SHADOW_PLAYER"));
     static const bool player_verified=player_requested&&!skip_quad&&shadow_observation::player_guarded(base,read);
-    static const bool skin_requested=[] {
-        wchar_t value[4]{};
-        return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SHADOW_SKIN",value,4)==1&&value[0]==L'1';
-    }();
+    static const bool skin_requested=standard||(trace&&env_one(L"SPIDERMAN2K2FIX_SHADOW_SKIN"));
     static const bool skin_verified=skin_requested&&player_verified&&shadow_observation::skin_guarded(base,read);
-    static const bool project_requested=[] {
-        wchar_t value[4]{};
-        return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SHADOW_PROJECT",value,4)==1&&value[0]==L'1';
-    }();
+    static const bool project_requested=standard||(trace&&env_one(L"SPIDERMAN2K2FIX_SHADOW_PROJECT"));
     static const bool receiver_verified=project_requested&&skin_verified&&shadow_observation::receiver_guarded(base,read);
-    static const bool draw_requested=[] {
-        wchar_t value[4]{};
-        return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SHADOW_DRAW",value,4)==1&&value[0]==L'1';
-    }();
-    static const bool actors_requested=[] {
-        wchar_t value[4]{};
-        return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SHADOW_ACTORS",value,4)==1&&value[0]==L'1';
-    }();
+    static const bool draw_requested=!disabled&&(standard||(trace&&env_one(L"SPIDERMAN2K2FIX_SHADOW_DRAW")));
+    static const bool actors_requested=!disabled&&(standard||(trace&&env_one(L"SPIDERMAN2K2FIX_SHADOW_ACTORS")));
     static const bool actors_verified=actors_requested&&draw_requested&&receiver_verified&&
         IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE);
     static const bool milestones_installed=install_shadow_milestones(base,skip_quad,player_verified,skin_verified,receiver_verified,actors_verified);
@@ -2124,10 +2116,7 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
             (skip_quad?"installed quad_entry_bypassed":"installed original_calls_preserved"):"rejected signature_or_startup")+
             " quad_mode="+(skip_quad?(milestones_installed?"bypassed":"requested_but_rejected"):"native")+"\n",true);}catch(...){}
     }
-    static const bool passes_requested=[] {
-        wchar_t value[4]{};
-        return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SHADOW_PASSES",value,4)==1&&value[0]==L'1';
-    }();
+    static const bool passes_requested=trace&&env_one(L"SPIDERMAN2K2FIX_SHADOW_PASSES");
     static const bool passes_installed=passes_requested&&install_shadow_pass_observation(base);
     static bool reported_passes=false;
     if(passes_requested&&!reported_passes) {
@@ -2150,6 +2139,7 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
     }
     if(draw_installed)prepare_shadow_draw(d,pair);
     if(shadow_actors_enabled)prepare_actor_shadows(d);
+    if(!trace)return;
     static thread_local ULONGLONG last=0;
     static thread_local unsigned reports=0;
     if(reports>=90||(last&&now>=last&&now-last<1000))return;
