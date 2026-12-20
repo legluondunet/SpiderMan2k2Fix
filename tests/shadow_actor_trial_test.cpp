@@ -1,5 +1,6 @@
 #include "shadow_actor_trial.h"
 #include "shadow_actor_skin.h"
+#include "shadow_actor_aux.h"
 #include <cstring>
 using namespace shadow_actor_trial;
 int main() {
@@ -65,5 +66,21 @@ int main() {
     if(expand(0x10000,0x50000,read,budget,skin,count)!=Result::read_failed)return 18;
     header[1]=max_vertices+1;
     if(expand(0x10000,0x40000,read,budget,skin,count)!=Result::unsupported)return 19;
+    const auto ray=shadow_actor_aux::ray_stub(0x71000000);
+    const auto blob=shadow_actor_aux::blob_stub(0x70000000,0x71000000,0x70000100);
+    std::uint32_t operand=0;
+    std::memcpy(&operand,ray.data()+28,4);
+    if(operand!=0x71000000||ray[22]!=0x28||ray[42]!=0x45||ray[43]!=0x1c||ray.back()!=0xc3)return 20;
+    std::memcpy(&operand,blob.data()+27,4);
+    if(operand!=0x71000000||blob[43]!=7||blob[44]!=0xc7||blob[46]!=0x28||blob[55]!=0xe9)return 21;
+    std::memcpy(&operand,blob.data()+56,4);
+    if(std::uint32_t(0x70000000+blob.size()+operand)!=0x70000100)return 22;
+    using namespace shadow_actor_aux;
+    Point a{},b{};
+    if(!retry_segment({1,7,3},{1,3,3},a,b)||a!=Point{1,7.25f,3}||b!=Point{1,-17,3})return 23;
+    if(!retry_segment({1,7,3},{5,7,3},a,b)||b!=Point{1,-17,3})return 24;
+    if(retry_segment({1,7,3},{1,7,3},a,b)||retry_segment({1,7,3},{1,-40,3},a,b))return 25;
+    if(!replaces_blob(1,1,true,false)||!replaces_blob(1,1,false,true)||
+       replaces_blob(1,1,false,false)||replaces_blob(1,2,true,true))return 26;
     return 0;
 }

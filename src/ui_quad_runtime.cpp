@@ -20,6 +20,7 @@
 #include "shadow_draw_trial.h"
 #include "shadow_actor_trial.h"
 #include "shadow_actor_skin.h"
+#include "shadow_actor_aux.h"
 #include "video_information.h"
 #include "video_menu_lock.h"
 #include "video_information_render.h"
@@ -1349,7 +1350,7 @@ struct ActorShadowPlan {
     shadow_actor_trial::Key key{};
     shadow_draw_trial::RawQuad previous{};
     shadow_projection::Vec2 lo{},hi{};
-    bool ready=false;
+    bool ready=false,applied_this_frame=false;
     void* device=nullptr;
     void* texture=nullptr;
     alignas(4) std::array<std::uint32_t,0x54/4> wrapper{};
@@ -1366,6 +1367,7 @@ struct ActorShadowRuntime {
     unsigned long expanded=0,expand_read_failed=0,expand_unsupported=0,expand_budget=0,
         expand_invalid_matrix=0,expand_invalid_vertex=0,native_calls=0,native_unmatched=0,native_captures=0,reference_attempts=0,reference_matches=0;
     float reference_error=-1.0f;
+    unsigned long blob_visits=0,blob_hidden=0,early_ray_calls=0,early_ray_misses=0,early_ray_retries=0,early_ray_hits=0;
 };
 ActorShadowRuntime actor_shadows;
 bool shadow_actor_is_player(std::uint32_t root) noexcept {
@@ -1483,18 +1485,126 @@ std::uint32_t shadow_actor_material(std::uint32_t root,std::uint32_t vertices,
         material[1]=shadow_address(p.wrapper.data());
         p.material=material;
         std::memcpy(reinterpret_cast<void*>(std::uintptr_t(vertices)),stream.data(),sizeof(stream));
-        ++t.applied;
+        ++t.applied;p.applied_this_frame=true;
         if(InterlockedCompareExchange(&shadow_skin_captures,0,0)==0)++t.early_applied;
         return shadow_address(p.material.data());
     }
     return 0;
+}
+// The standard shadow entity is a separate native path (dropshadow).
+// Its update at 0x785926 receives a character component in ESI (root+4)
+// and a 12-byte drop-shadow attachment in ECX (owner, shadow entity, scale).
+// Only suppress native visibility when a private dynamic mask for exactly
+// that character is prepared/consumed this frame; leave other actors alone.
+std::uint32_t __cdecl shadow_actor_hide_blob(std::uint32_t component,std::uint32_t record) noexcept {
+    if(!shadow_actor_context()||component<0x10000||record<0x10000||
+        std::uint64_t(component)+8>0x100000000ull)return 0;
+    auto& t=actor_shadows;
+    ++t.blob_visits;
+    std::uint32_t root=0;
+    std::array<std::uint32_t,3> attachment{};
+    if(!shadow_trial_read(component+4,&root,4)||!root||
+        !shadow_trial_read(record,attachment.data(),sizeof(attachment))||
+        attachment[0]<0x10000||attachment[1]<0x10000||shadow_actor_is_player(root)||
+        shadow_actor_is_player(attachment[0]))return 0;
+    for(const auto& plan:t.plans) {
+        if(shadow_actor_aux::replaces_blob(root,plan.key.root,plan.ready,plan.applied_this_frame)||
+           shadow_actor_aux::replaces_blob(attachment[0],plan.key.root,plan.ready,plan.applied_this_frame)) {
+            ++t.blob_hidden;return 1;
+        }
+    }
+    return 0;
+}
+// Native high-resolution receiver: original four-unit ray is always
+// attempted first. Before the controllable player is established, retry
+// missing receivers for the unique animated actor against native geometry.
+std::uint32_t __cdecl shadow_actor_receiver_ray(std::uint32_t root,const std::uint32_t* args) noexcept {
+    using Ray=unsigned char (__cdecl*)(std::uint32_t,std::uint32_t,std::uint32_t,std::uint32_t,
+        std::uint32_t,std::uint32_t,std::uint32_t,std::uint32_t);
+    const auto native=reinterpret_cast<Ray>(std::uintptr_t(0x408297));
+    bool early=false;
+    if(shadow_actor_context()&&InterlockedCompareExchange(&shadow_skin_captures,0,0)==0&&
+        actor_shadows.index.size()==1) {
+        const auto i=actor_shadows.index.root(root);
+        early=i!=shadow_actor_trial::missing&&actor_shadows.data[i].vertices!=0;
+    }
+    if(early)++actor_shadows.early_ray_calls;
+    const auto hit=native(args[0],args[1],args[2],args[3],args[4],args[5],args[6],args[7]);
+    if(hit||!early)return hit;
+    ++actor_shadows.early_ray_misses;
+    shadow_actor_aux::Point start{},end{},a{},b{};
+    if(args[3]!=5||!shadow_trial_read(args[0],start.data(),sizeof(start))||
+        !shadow_trial_read(args[1],end.data(),sizeof(end))||
+        !shadow_actor_aux::retry_segment(start,end,a,b))return 0;
+    ++actor_shadows.early_ray_retries;
+    const auto retry=native(shadow_address(a.data()),shadow_address(b.data()),args[2],args[3],
+        args[4],args[5],args[6],args[7]);
+    if(retry)++actor_shadows.early_ray_hits;
+    return retry;
+}
+template<class MakeStub>
+bool shadow_install_aux_call(std::uint32_t site,MakeStub make) noexcept {
+    // All call-site and destination bytes were matched before entering.
+    const auto prototype=make(0);
+    auto* code=static_cast<unsigned char*>(VirtualAlloc(nullptr,prototype.size(),MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+    if(!code)return false;
+    const auto at=shadow_address(code);
+    const auto bytes=make(at);
+    std::memcpy(code,bytes.data(),bytes.size());
+    DWORD old=0,ignored=0;
+    if(!VirtualProtect(code,bytes.size(),PAGE_EXECUTE_READ,&old)||
+        !FlushInstructionCache(GetCurrentProcess(),code,bytes.size())) {
+        VirtualFree(code,0,MEM_RELEASE);return false;
+    }
+    auto* call_site=reinterpret_cast<void*>(std::uintptr_t(site));
+    if(!VirtualProtect(call_site,5,PAGE_EXECUTE_READWRITE,&old)) {
+        VirtualFree(code,0,MEM_RELEASE);return false;
+    }
+    std::array<unsigned char,5> call{0xe8};
+    shadow_draw_trial::put(call.data()+1,at-(site+5u));
+    std::memcpy(call_site,call.data(),call.size());
+    const bool flushed=FlushInstructionCache(GetCurrentProcess(),call_site,5)!=FALSE;
+    const bool restored=VirtualProtect(call_site,5,old,&ignored)!=FALSE;
+    if(!flushed||!restored) {
+        try{log_line("shadow_actor_aux_probe=warning cache_or_page_restore_failed\n",true);}catch(...){}
+    }
+    return true;
+}
+bool install_shadow_actor_blob(std::uint32_t base) noexcept {
+    if(base!=0x400000u||frontend_geometry_enabled()||combat_geometry_enabled())return false;
+    const auto match=[](std::uint32_t at,const auto& expected) {
+        auto actual=expected;
+        return shadow_trial_read(at,actual.data(),actual.size())&&actual==expected;
+    };
+    constexpr std::array<unsigned char,12> site{0xe8,0x56,0x44,0xc8,0xff,0x83,0xc7,0x0c,0x3b,0xfb,0x75,0xe1};
+    constexpr std::array<unsigned char,9> context{0xff,0x90,0xc0,0,0,0,0x50,0x8b,0xcf};
+    constexpr std::array<unsigned char,5> thunk{0xe9,0x5a,0xcf,0x36,0};
+    constexpr std::array<unsigned char,16> native{0x8a,0x44,0x24,0x04,0x81,0xec,0x90,0,0,0,0x84,0xc0,0x56,0x57,0x8b,0xf1};
+    if(!match(0x785926,site)||!match(0x78591d,context)||!match(0x409d81,thunk)||!match(0x776ce0,native))return false;
+    return shadow_install_aux_call(0x785926,[](std::uint32_t at) {
+        return shadow_actor_aux::blob_stub(at,shadow_address(&shadow_actor_hide_blob),0x409d81);
+    });
+}
+bool install_shadow_actor_ray(std::uint32_t base) noexcept {
+    if(base!=0x400000u||frontend_geometry_enabled()||combat_geometry_enabled())return false;
+    const auto match=[](std::uint32_t at,const auto& expected) {
+        auto actual=expected;
+        return shadow_trial_read(at,actual.data(),actual.size())&&actual==expected;
+    };
+    constexpr std::array<unsigned char,16> site{0xe8,0x65,0x1a,0xf3,0xff,0x83,0xc4,0x20,0x84,0xc0,0x0f,0x84,0xca,0x02,0,0};
+    constexpr std::array<unsigned char,5> thunk{0xe9,0x54,0x60,0x17,0};
+    constexpr std::array<unsigned char,9> native{0x8b,0x44,0x24,0x10,0x83,0xec,0x0c,0x53,0x55};
+    if(!match(0x4d682d,site)||!match(0x408297,thunk)||!match(0x57e2f0,native))return false;
+    return shadow_install_aux_call(0x4d682d,[](std::uint32_t) {
+        return shadow_actor_aux::ray_stub(shadow_address(&shadow_actor_receiver_ray));
+    });
 }
 void prepare_actor_shadows(void* d) noexcept {
     using namespace shadow_receiver_observation;
     using namespace shadow_actor_trial;
     auto& t=actor_shadows;
     if(GetCurrentThreadId()!=shadow_draw.thread)return;
-    for(auto& p:t.plans)p.ready=false;
+    for(auto& p:t.plans){p.ready=false;p.applied_this_frame=false;}
     t.last_candidates=t.index.size();t.last_paired=0;t.last_ready=0;
     if(t.index.overflow())++t.overflow_frames;
     else if(shadow_actor_context())for(unsigned i=0;i<t.index.size();++i) {
@@ -1787,11 +1897,15 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
     static const bool skin_installed=skin_verified&&milestones_installed&&install_shadow_skin(base,actors_verified);
     static const bool project_installed=receiver_verified&&skin_installed;
     static const bool draw_installed=draw_requested&&project_installed&&install_shadow_draw_trial(base,actors_verified);
+    static const bool actor_blob_installed=draw_installed&&shadow_actors_enabled&&install_shadow_actor_blob(base);
+    static const bool actor_ray_installed=draw_installed&&shadow_actors_enabled&&install_shadow_actor_ray(base);
     static bool reported_actors=false;
     if(actors_requested&&!reported_actors) {
         reported_actors=true;
         try{log_line(std::string("shadow_actor_probe=")+(draw_installed&&shadow_actors_enabled?
-            "installed private_actor_materials submit_pose_expansion":"rejected signature_startup_or_draw_probe")+"\n",true);}catch(...){}
+            "installed private_actor_materials submit_pose_expansion":"rejected signature_startup_or_draw_probe")+"\n",true);
+            log_line(std::string("shadow_actor_blob_probe=")+(actor_blob_installed?"installed":"rejected")+"\n",true);
+            log_line(std::string("shadow_actor_ray_probe=")+(actor_ray_installed?"installed":"rejected")+"\n",true);}catch(...){}
     }
     static bool reported_draw=false;
     if(draw_requested&&!reported_draw) {
@@ -1935,6 +2049,9 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
                 <<" actor_reference_error="<<a.reference_error
                 <<" actor_upload_total="<<a.uploaded<<" actor_applied_total="<<a.applied
                 <<" actor_early_applied_total="<<a.early_applied<<" actor_rejected_total="<<a.rejected
+                <<" actor_blob_visits="<<a.blob_visits<<" actor_blob_hidden="<<a.blob_hidden
+                <<" actor_early_ray_calls="<<a.early_ray_calls<<" actor_early_ray_misses="<<a.early_ray_misses
+                <<" actor_early_ray_retries="<<a.early_ray_retries<<" actor_early_ray_hits="<<a.early_ray_hits
                 <<" actor_pose_mismatch_total="<<a.pose_mismatch
                 <<" actor_capacity_dropped="<<a.capacity_dropped<<" actor_overflow_frames="<<a.overflow_frames
                 <<" actor_candidates_frame="<<a.last_candidates<<" actor_paired_frame="<<a.last_paired
