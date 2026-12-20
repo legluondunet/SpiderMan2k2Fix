@@ -15,6 +15,12 @@
 #include "compass_layout.h"
 #include "screenshot.h"
 #include "video_mode_observation.h"
+#include "shadow_observation.h"
+#include "shadow_receiver_observation.h"
+#include "shadow_draw_trial.h"
+#include "shadow_actor_trial.h"
+#include "shadow_actor_skin.h"
+#include "shadow_actor_aux.h"
 #include "video_information.h"
 #include "video_menu_lock.h"
 #include "video_information_render.h"
@@ -652,6 +658,9 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
     auto combo_style=combo_prompts::Style::keyboard;
     bool submitted_loading_tip=false,submitted_loading_wait=false,submitted_pause_backdrop=false;
     unsigned submitted_exit_panel=0,submitted_cinematic_band=0,submitted_bonus=0;
+    unsigned submitted_exit_outline=0;
+    bool submitted_exit_mirror=false;
+    ui_quad::Quad exit_mirror{};
     unsigned submitted_guide_matte=0,submitted_guide_arrow=0;
     unsigned submitted_loading_tile=0;
     ui_quad::Quad corrected{};
@@ -873,6 +882,11 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 exit_seam_centered=ui_quad::center_exit_seam(in,corrected,bounds,int(v.width),int(v.height));
             const bool frontend_pixel_border=valid&&mapped&&frontend_geometry_enabled()&&
                 ui_quad::frontend_vertical_pixel_border(in,corrected,bounds,int(v.width),int(v.height));
+            if(frontend_pixel_border) {
+                submitted_exit_outline=ui_quad::frontend_exit_border_side(in,bounds,int(v.width),int(v.height));
+                submitted_exit_mirror=ui_quad::frontend_exit_mirror(corrected,submitted_exit_outline,
+                    int(v.width),exit_mirror);
+            }
             const bool pause_confirmation_border=valid&&mapped&&combat_geometry_enabled()&&
                 !frontend_geometry_enabled()&&ui_quad::pause_confirmation_vertical(in,corrected,bounds,int(v.width),int(v.height));
             if(valid&&enabled&&native_font_menu&&combat_geometry_enabled()&&!frontend_geometry_enabled())
@@ -958,7 +972,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                 log_line(line.str());first=false;++samples;
             }
         }
-    }catch(...) {chosen=vertices;combo_action=combo_prompts::Action::none;submitted_loading_tip=false;submitted_loading_wait=false;submitted_loading_tile=0;submitted_pause_backdrop=false;submitted_exit_panel=0;submitted_cinematic_band=0;submitted_bonus=0;submitted_guide_matte=0;submitted_guide_arrow=0;}
+    }catch(...) {chosen=vertices;combo_action=combo_prompts::Action::none;submitted_loading_tip=false;submitted_loading_wait=false;submitted_loading_tile=0;submitted_pause_backdrop=false;submitted_exit_panel=0;submitted_exit_outline=0;submitted_exit_mirror=false;submitted_cinematic_band=0;submitted_bonus=0;submitted_guide_matte=0;submitted_guide_arrow=0;}
     HRESULT result=E_FAIL;
     bool combo_drawn=false;
     if(combo_action!=combo_prompts::Action::none&&combo_style!=combo_prompts::Style::keyboard&&chosen!=vertices) {
@@ -974,6 +988,18 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
         }
     }
     if(!combo_drawn)result=draw(d,primitive,count,chosen,stride);
+    if(submitted_exit_outline&&SUCCEEDED(result)) {
+        const HRESULT mirror_hr=submitted_exit_mirror?draw(d,primitive,count,exit_mirror.data(),stride):S_FALSE;
+        static unsigned outline_reports[2]{};
+        if(outline_reports[submitted_exit_outline-1]<8) {
+            ++outline_reports[submitted_exit_outline-1];
+            try {
+                log_line("exit_outline_native_side="+std::to_string(submitted_exit_outline)+
+                    " mirror_submitted="+std::to_string(submitted_exit_mirror)+
+                    " mirror_ok="+std::to_string(submitted_exit_mirror&&SUCCEEDED(mirror_hr))+"\n",true);
+            }catch(...){}
+        }
+    }
     if(SUCCEEDED(result)&&guide_device==d) {
         guide_frame.mattes|=submitted_guide_matte;
         guide_frame.arrows|=submitted_guide_arrow;
@@ -1126,6 +1152,1120 @@ void poll_backbuffer_screenshot(void* d,bool focused) noexcept {
     }catch(const std::exception& e){try{log_line("screenshot=failed reason="+std::string(e.what())+" source=d3d8_backbuffer\n",true);}catch(...){}}
     catch(...){try{log_line("screenshot=failed reason=unknown source=d3d8_backbuffer\n",true);}catch(...){}}
 }
+// The trace is installed during startup before a gameplay script is armed.
+// All four sites are verified before any write. Stub code is RX, counters
+// are in the DLL's own writable data. The optional A/B skips just the
+// native textured-quad routine; the default trace preserves all calls.
+alignas(4) volatile LONG shadow_milestones[4]{};
+alignas(4) volatile LONG shadow_player_matches[2]{};
+// Private diagnostic data; no original game data or rendering state is edited.
+alignas(4) std::uint32_t shadow_skin_mesh=0,shadow_skin_pose=0,shadow_skin_vertices=0,shadow_skin_bones=0;
+alignas(4) std::array<std::uint32_t,shadow_observation::skin_max_vertices*6> shadow_skin_words{};
+alignas(4) volatile LONG shadow_skin_captures=0;
+alignas(4) std::uint32_t shadow_skin_completed_mesh=0;
+alignas(4) std::array<std::uint32_t,12> shadow_receiver_words{};
+alignas(4) volatile LONG shadow_receiver_captures=0;
+template<class T> std::uint32_t shadow_address(T* p) noexcept {
+    return static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(p));
+}
+// Explicit visual trial: one private D3D8 managed mask and a private copy
+// of the player material. No global game texture or render-state edits.
+struct ShadowDrawTrial {
+    DWORD thread=0;
+    void* device=nullptr;
+    void* texture=nullptr;
+    bool ready=false;
+    std::uint32_t root=0,raw_root=0;
+    unsigned long captures=0,previous_captures=0,applied=0,uploaded=0,rejected=0;
+    shadow_draw_trial::RawQuad raw{},previous{};
+    shadow_projection::Vec2 lo{},hi{};
+    alignas(4) std::array<std::uint32_t,0x54/4> wrapper{};
+    alignas(4) std::array<std::uint32_t,0xe8/4> material{};
+    shadow_receiver_observation::Result result{};
+    bool sampled=false;
+};
+ShadowDrawTrial shadow_draw;
+bool shadow_actors_enabled=false;
+bool shadow_actor_is_player(std::uint32_t root) noexcept;
+bool shadow_actor_use_current(std::uint32_t root) noexcept;
+std::uint32_t shadow_actor_material(std::uint32_t root,std::uint32_t vertices,std::uint32_t native_material) noexcept;
+bool shadow_trial_read(std::uint32_t a,void* out,std::size_t n) noexcept {
+    SIZE_T got=0;
+    return a>=0x10000&&std::uint64_t(a)+n<=0x100000000ull&&
+        ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(std::uintptr_t(a)),out,n,&got)&&got==n;
+}
+bool shadow_trial_writable(std::uint32_t a,std::size_t n) noexcept {
+    MEMORY_BASIC_INFORMATION m{};
+    if(!VirtualQuery(reinterpret_cast<const void*>(std::uintptr_t(a)),&m,sizeof(m))||
+        m.State!=MEM_COMMIT||(m.Protect&PAGE_GUARD))return false;
+    const auto p=m.Protect&0xff;
+    const auto start=reinterpret_cast<std::uintptr_t>(m.BaseAddress);
+    return (p==PAGE_READWRITE||p==PAGE_WRITECOPY||p==PAGE_EXECUTE_READWRITE||
+        p==PAGE_EXECUTE_WRITECOPY)&&a>=start&&std::uint64_t(a)-start+n<=m.RegionSize;
+}
+std::uint32_t __cdecl shadow_material_trial(std::uint32_t root,std::uint32_t vertices,
+    std::uint32_t native_material) noexcept {
+    using namespace shadow_draw_trial;
+    auto& t=shadow_draw;
+    if(!root||GetCurrentThreadId()!=t.thread||native_material!=0x90f1d8)return 0;
+    if(shadow_actors_enabled) {
+        const bool player=shadow_actor_is_player(root);
+        if(!player||shadow_actor_use_current(root)) {
+            // A wall shadow uses a current-pose actor mask, not the
+            // preceding ground plan. Never reuse that plan on a wall.
+            if(player)t.ready=false;
+            return shadow_actor_material(root,vertices,native_material);
+        }
+    }
+    Stream stream{};
+    if(!shadow_trial_read(vertices,stream.data(),sizeof(stream)))return 0;
+    t.raw=capture(stream);t.raw_root=root;++t.captures;
+    // At most one replacement per Present. Even multiple shadow calls
+    // for the player must not overwrite data referenced by an earlier call.
+    if(!t.ready)return 0;
+    t.ready=false;
+    if(root!=t.root||!combat_geometry_enabled()||frontend_geometry_enabled()||
+        !t.texture||!reshape(stream,t.previous,t.lo,t.hi)||
+        !shadow_trial_writable(vertices,sizeof(stream))) {++t.rejected;return 0;}
+    std::array<std::uint32_t,0xe8/4> material{};
+    std::array<std::uint32_t,0x54/4> wrapper{};
+    if(!shadow_trial_read(native_material,material.data(),sizeof(material))||
+        !shadow_trial_read(material[1],wrapper.data(),sizeof(wrapper))||
+        wrapper[0]!=0||!wrapper[6]||!wrapper[2]||!wrapper[3]||
+        wrapper[2]>4096||wrapper[3]>4096) {++t.rejected;return 0;}
+    // The native renderer's type-zero texture wrapper is 0x54 bytes;
+    // its width/height are +8/+12 and IDirect3DTexture8* is +0x18.
+    wrapper[2]=wrapper[3]=mask_size;
+    wrapper[6]=shadow_address(t.texture);
+    t.wrapper=wrapper;
+    material[1]=shadow_address(t.wrapper.data());
+    t.material=material;
+    // These are the current mesh's four private 24-byte position records,
+    // before native material copy and stream finalization. Retain the
+    // other three words in each record exactly as produced by the engine.
+    std::memcpy(reinterpret_cast<void*>(std::uintptr_t(vertices)),stream.data(),sizeof(stream));
+    ++t.applied;
+    return shadow_address(t.material.data());
+}
+bool install_shadow_draw_trial(std::uint32_t base,bool actors) noexcept {
+    using namespace shadow_draw_trial;
+    if(base!=0x400000u||frontend_geometry_enabled()||combat_geometry_enabled()||
+        !IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE))return false;
+    const auto match=[](std::uint32_t at,const auto& expected) {
+        auto actual=expected;
+        return shadow_trial_read(at,actual.data(),actual.size())&&actual==expected;
+    };
+    constexpr std::array<unsigned char,17> material_site{
+        0xe8,0x09,0xab,0xf2,0xff,0x8b,0x54,0x24,0x34,0x8b,0x44,0x24,0x38,0x8b,0x4c,0x24,0x3c};
+    constexpr std::array<unsigned char,24> material_copy{
+        0xa1,0xf8,0x59,0x0a,0x01,0x56,0x8b,0x74,0x24,0x08,0x57,0x8d,
+        0xb8,0x0c,0x01,0x00,0x00,0xb9,0x3a,0x00,0x00,0x00,0xf3,0xa5};
+    constexpr std::array<unsigned char,19> texture_bind{
+        0xa1,0x18,0x7a,0xb7,0x00,0x8b,0x57,0x18,0x52,0x53,0x8b,0x08,
+        0x50,0xff,0x91,0xf4,0x00,0x00,0x00};
+    constexpr std::array<unsigned char,13> wrapper_alloc{
+        0x6a,0x54,0xff,0xd0,0x83,0xc4,0x08,0xeb,0x0a,0x6a,0x54,0xe8,0xf0};
+    constexpr std::array<unsigned char,5> material_thunk{0xe9,0x7e,0x65,0x40,0x00};
+    if(!match(0x4d6abf,material_site)||!match(0x4015cd,material_thunk)||
+        !match(0x807b50,material_copy)||!match(0x80a811,texture_bind)||
+        !match(0x803860,wrapper_alloc))return false;
+    auto* code=static_cast<unsigned char*>(VirtualAlloc(nullptr,MaterialStub{}.size(),MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+    if(!code)return false;
+    const auto at=shadow_address(code);
+    const auto s=material_stub(at,base+shadow_observation::player_root_rva,
+        static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&shadow_material_trial)),0x4015cd,actors);
+    std::memcpy(code,s.data(),s.size());
+    DWORD old=0,ignored=0;
+    if(!VirtualProtect(code,s.size(),PAGE_EXECUTE_READ,&old)||
+        !FlushInstructionCache(GetCurrentProcess(),code,s.size())) {
+        VirtualFree(code,0,MEM_RELEASE);return false;
+    }
+    auto* site=reinterpret_cast<void*>(std::uintptr_t(0x4d6abf));
+    if(!VirtualProtect(site,5,PAGE_EXECUTE_READWRITE,&old)) {
+        VirtualFree(code,0,MEM_RELEASE);return false;
+    }
+    std::array<unsigned char,5> call{0xe8};
+    put(call.data()+1,at-(0x4d6abf+5u));
+    shadow_draw.thread=GetCurrentThreadId();
+    shadow_actors_enabled=actors;
+    std::memcpy(site,call.data(),call.size());
+    const bool flushed=FlushInstructionCache(GetCurrentProcess(),site,5)!=FALSE;
+    const bool restored=VirtualProtect(site,5,old,&ignored)!=FALSE;
+    if(!flushed||!restored) {
+        try{log_line("shadow_draw_probe=warning cache_or_page_restore_failed\n",true);}catch(...){}
+    }
+    return true;
+}
+bool shadow_upload_mask_for(void* d,void*& bound_device,void*& bound_texture,const std::array<std::uint8_t,
+    shadow_receiver_observation::mask_size*shadow_receiver_observation::mask_size>& mask,unsigned alpha=shadow_receiver_observation::shadow_peak_alpha) noexcept {
+    using namespace shadow_receiver_observation;
+    // Remain bound to the initial device for this experiment. Managed
+    // textures survive Reset; a replacement device falls back to native.
+    if(bound_device&&bound_device!=d)return false;
+    if(!bound_texture) {
+        using Create=HRESULT (WINAPI*)(void*,UINT,UINT,UINT,DWORD,DWORD,DWORD,void**);
+        void* texture=nullptr;
+        if(FAILED(method<Create>(d,20)(d,mask_size,mask_size,1,0,21,1,&texture))||!texture)return false;
+        bound_texture=texture;bound_device=d;
+    }
+    using Lock=HRESULT (WINAPI*)(void*,UINT,void*,const RECT*,DWORD);
+    using Unlock=HRESULT (WINAPI*)(void*,UINT);
+    struct Locked {INT pitch;void* bits;};
+    Locked locked{};
+    if(FAILED(method<Lock>(bound_texture,16)(bound_texture,0,&locked,nullptr,0)))return false;
+    const bool valid=locked.bits&&locked.pitch>=INT(mask_size*4);
+    if(valid) {
+        ShadowMask coverage{};
+        soften_mask(mask,coverage);
+        for(unsigned y=0;y<mask_size;++y) {
+            std::array<std::uint32_t,mask_size> row{};
+            for(unsigned x=0;x<mask_size;++x)
+                row[x]=coverage_alpha(coverage[y*mask_size+x],alpha)<<24;
+            std::memcpy(static_cast<unsigned char*>(locked.bits)+std::size_t(y)*locked.pitch,
+                row.data(),row.size()*sizeof(row[0]));
+        }
+    }
+    const auto hr=method<Unlock>(bound_texture,17)(bound_texture,0);
+    return valid&&SUCCEEDED(hr);
+}
+void prepare_shadow_draw(void* d,bool pair) noexcept {
+    using namespace shadow_receiver_observation;
+    auto& t=shadow_draw;
+    if(GetCurrentThreadId()!=t.thread)return;
+    t.ready=false;t.sampled=false;
+    const auto delta=t.captures-t.previous_captures;
+    t.previous_captures=t.captures;
+    if(!pair||delta!=1)return;
+    try {
+        std::array<std::uint8_t,mask_size*mask_size> mask{};
+        t.result=observe(shadow_skin_completed_mesh,shadow_skin_words.data(),
+            shadow_skin_vertices,t.raw.data(),shadow_trial_read,true,&mask);
+        t.sampled=true;
+        if(!t.result.mask_valid||!t.result.fit_valid||!t.result.pixels||t.result.border_pixels)return;
+        if(!shadow_upload_mask_for(d,t.device,t.texture,mask)) {++t.rejected;return;}
+        t.previous=t.raw;t.root=t.raw_root;t.lo=t.result.fit_min;t.hi=t.result.fit_max;
+        ++t.uploaded;t.ready=true;
+    } catch(...) {++t.rejected;}
+}
+
+// Bounded actor path for NPCs and all confirmed wall receivers. The
+// validated player ground path stays unchanged. Reset at every Present.
+struct ActorShadowData {
+    shadow_draw_trial::RawQuad raw{};
+    std::vector<std::uint32_t> skin;
+    unsigned vertices=0;
+    float opacity=1.0f;
+    bool raw_valid=false,early=false,receiver_valid=false,wall=false;
+    shadow_actor_aux::Point hit{},normal{};
+};
+struct ActorShadowPlan {
+    shadow_actor_trial::Key key{};
+    shadow_draw_trial::RawQuad previous{};
+    shadow_projection::Vec2 lo{},hi{};
+    bool ready=false,applied_this_frame=false,current=false,wall=false;
+    void* device=nullptr;
+    void* texture=nullptr;
+    alignas(4) std::array<std::uint32_t,0x54/4> wrapper{};
+    alignas(4) std::array<std::uint32_t,0xe8/4> material{};
+};
+struct ActorShadowRuntime {
+    shadow_actor_trial::FrameIndex index{};
+    std::array<ActorShadowData,shadow_actor_trial::max_candidates> data{};
+    std::array<ActorShadowPlan,shadow_actor_trial::max_masks> plans{};
+    unsigned long submits=0,raw=0,skins=0,paired=0,uploaded=0,applied=0,
+        early_applied=0,rejected=0,pose_mismatch=0,overflow_frames=0,capacity_dropped=0;
+    unsigned last_candidates=0,last_paired=0,last_ready=0,peak_ready=0;
+    unsigned budget=shadow_actor_skin::max_frame_vertices;
+    unsigned long expanded=0,expand_read_failed=0,expand_unsupported=0,expand_budget=0,
+        expand_invalid_matrix=0,expand_invalid_vertex=0,native_calls=0,native_unmatched=0,native_captures=0,reference_attempts=0,reference_matches=0;
+    float reference_error=-1.0f,min_opacity=1.0f;
+    void* device=nullptr;
+    unsigned long faded=0,invisible=0,ray_hidden=0,blob_invisible=0,early_aligned=0,early_current=0,early_rejected=0;
+    unsigned long wall_retries=0,wall_hits=0,wall_applied=0,wall_rejected=0;
+    unsigned long wall_native_hits=0,wall_player_hits=0,wall_player_applied=0,
+        wall_expand_failed=0,wall_render_rejected=0,wall_unmatched=0;
+    unsigned long blob_visits=0,blob_hidden=0,early_ray_calls=0,early_ray_misses=0,early_ray_retries=0,early_ray_hits=0;
+};
+ActorShadowRuntime actor_shadows;
+bool shadow_actor_is_player(std::uint32_t root) noexcept {
+    std::uint32_t player=0;
+    return shadow_trial_read(0x90b480,&player,4)&&root==player&&combat_geometry_enabled();
+}
+bool shadow_actor_context() noexcept {
+    return shadow_actors_enabled&&GetCurrentThreadId()==shadow_draw.thread&&
+        !frontend_geometry_enabled()&&!sdl3_runtime::movie_active();
+}
+bool shadow_actor_use_current(std::uint32_t root) noexcept {
+    if(!shadow_actor_context())return false;
+    const auto i=actor_shadows.index.root(root);
+    return i!=shadow_actor_trial::missing&&
+        (actor_shadows.data[i].wall||actor_shadows.data[i].early);
+}
+bool shadow_actor_expand(unsigned i,bool count_skin) noexcept {
+    auto& t=actor_shadows;
+    if(i>=t.index.size())return false;
+    auto& data=t.data[i];const auto key=t.index[i].key;
+    if(data.vertices)return true;
+    try {
+        using R=shadow_actor_skin::Result;
+        const auto result=shadow_actor_skin::expand(key.mesh,key.pose,shadow_trial_read,
+            t.budget,data.skin,data.vertices);
+        if(result==R::ok) {
+            if(count_skin){t.index[i].skins=1;++t.skins;++t.expanded;}
+            return true;
+        } else if(result==R::read_failed)++t.expand_read_failed;
+        else if(result==R::budget)++t.expand_budget;
+        else if(result==R::invalid_matrix)++t.expand_invalid_matrix;
+        else if(result==R::invalid_vertex)++t.expand_invalid_vertex;
+        else ++t.expand_unsupported;
+    } catch(...) {data.skin.clear();data.vertices=0;++t.expand_read_failed;}
+    return false;
+}
+void __cdecl shadow_actor_submit(std::uint32_t root,std::uint32_t mesh,
+    std::uint32_t params) noexcept {
+    if(!shadow_actor_context()||root<0x10000||mesh<0x10000)return;
+    std::array<std::uint32_t,17> words{};
+    if(!shadow_trial_read(params,words.data(),sizeof(words))||!(words[0]&4)||
+        words[16]<0x10000)return;
+    auto& t=actor_shadows;
+    ++t.submits;
+    const auto i=t.index.submit({root,mesh,words[16]});
+    if(i==shadow_actor_trial::missing)return;
+    const bool player=shadow_actor_is_player(root);
+    auto& data=t.data[i];
+    data.opacity=shadow_actor_aux::opacity(words[0],words[7]);
+    if(!player) {
+        t.min_opacity=(std::min)(t.min_opacity,data.opacity);
+        if(data.opacity<1.0f)++t.faded;
+        if(!shadow_actor_aux::mask_alpha(data.opacity)){++t.invisible;return;}
+    }
+    // Always retain the unique mesh/pose identity above. Expand the
+    // player's current vertices on demand when a wall ray is accepted;
+    // on the ground the validated path uses its native CPU stream.
+    if(player&&(t.reference_matches||t.reference_attempts>=120))return;
+    if(player)++t.reference_attempts;
+    shadow_actor_expand(i,!player);
+}
+void __cdecl shadow_actor_skin(std::uint32_t mesh,std::uint32_t queued,
+    std::uint32_t unused) noexcept {
+    (void)unused;
+    if(!shadow_actor_context()||mesh<0x10000||queued<0x10000||
+        std::uint64_t(queued)+0x108>0x100000000ull||
+        std::uint64_t(mesh)+0xe8>0x100000000ull)return;
+    std::uint32_t pose=0;
+    if(!shadow_trial_read(queued+0x104,&pose,4)||!pose)return;
+    auto& t=actor_shadows;
+    ++t.native_calls;
+    const auto i=t.index.skin(mesh,pose);
+    if(i==shadow_actor_trial::missing){++t.native_unmatched;return;}
+    auto& data=t.data[i];
+    const bool player=shadow_actor_is_player(t.index[i].key.root);
+    if(player) {
+        if(!data.vertices||t.reference_matches)return;
+        try {
+            std::vector<std::uint32_t> native(data.skin.size());
+            if(!shadow_trial_read(shadow_observation::skin_source,native.data(),native.size()*4))return;
+            float max_error=0;
+            for(unsigned v=0;v<data.vertices;++v)for(unsigned j=0;j<3;++j) {
+                float a=0,b=0;const auto index=std::size_t(v)*6+j;
+                std::memcpy(&a,&data.skin[index],4);std::memcpy(&b,&native[index],4);
+                if(!std::isfinite(a)||!std::isfinite(b))return;
+                max_error=(std::max)(max_error,std::fabs(a-b));
+            }
+            t.reference_error=max_error;
+            if(max_error<0.01f)++t.reference_matches;
+        }catch(...){}
+        return;
+    }
+    if(!shadow_actor_aux::mask_alpha(data.opacity)||data.vertices)return; // no invisible caster or duplicate capture
+    if(t.index[i].skins)return;
+    auto& entry=t.index[i];
+    std::uint32_t vertices=0,bones=0;
+    if(!shadow_trial_read(mesh+4,&vertices,4)||!vertices||
+        vertices>shadow_observation::skin_max_vertices||
+        !shadow_trial_read(mesh+0xe4,&bones,4)||!bones||bones>256)return;
+    try {
+        data.skin.resize(std::size_t(vertices)*6);
+        if(!shadow_trial_read(shadow_observation::skin_source,data.skin.data(),data.skin.size()*4)) {
+            data.skin.clear();return;
+        }
+        data.vertices=vertices;entry.skins=1;++t.skins;++t.native_captures;
+    } catch(...) {data.skin.clear();}
+}
+// Use a private native texture wrapper/material for this consumed plan.
+std::uint32_t shadow_actor_apply(ActorShadowPlan& p,std::uint32_t vertices,
+    std::uint32_t native_material,const shadow_draw_trial::Stream& stream) noexcept {
+    using namespace shadow_draw_trial;
+    if(!p.texture||!shadow_trial_writable(vertices,sizeof(stream)))return 0;
+    std::array<std::uint32_t,0xe8/4> material{};
+    std::array<std::uint32_t,0x54/4> wrapper{};
+    if(!shadow_trial_read(native_material,material.data(),sizeof(material))||
+        !shadow_trial_read(material[1],wrapper.data(),sizeof(wrapper))||
+        wrapper[0]!=0||!wrapper[6]||!wrapper[2]||!wrapper[3]||
+        wrapper[2]>4096||wrapper[3]>4096)return 0;
+    wrapper[2]=wrapper[3]=mask_size;
+    wrapper[6]=shadow_address(p.texture);
+    p.wrapper=wrapper;
+    material[1]=shadow_address(p.wrapper.data());
+    p.material=material;
+    std::memcpy(reinterpret_cast<void*>(std::uintptr_t(vertices)),stream.data(),sizeof(stream));
+    p.applied_this_frame=true;
+    return shadow_address(p.material.data());
+}
+std::uint32_t shadow_actor_material(std::uint32_t root,std::uint32_t vertices,
+    std::uint32_t native_material) noexcept {
+    using namespace shadow_draw_trial;
+    if(!shadow_actor_context()||native_material!=0x90f1d8)return 0;
+    auto& t=actor_shadows;
+    const auto i=t.index.root(root);
+    if(i==shadow_actor_trial::missing)return 0;
+    auto& entry=t.index[i];auto& data=t.data[i];
+    if(++entry.receivers!=1)return 0;
+    Stream stream{};
+    if(!shadow_trial_read(vertices,stream.data(),sizeof(stream)))return 0;
+    data.raw=capture(stream);data.raw_valid=true;++t.raw;
+    if(data.early||data.wall) {
+        // Use the actual receiver plane and the CURRENT pose for every
+        // wall receiver, in gameplay and scripted sequences.
+        const auto reject=[&]() {
+            if(data.early)++t.early_rejected;
+            if(data.wall)++t.wall_render_rejected;
+            return 0u;
+        };
+        if(!t.device||!data.receiver_valid||!data.vertices||
+            !shadow_actor_aux::surface_stream(stream,data.hit,data.normal,data.wall)) {
+            return reject();
+        }
+        if(data.early)++t.early_aligned;
+        ActorShadowPlan* p=nullptr;
+        for(auto& q:t.plans)if(!q.applied_this_frame&&q.key.root==root) {p=&q;break;}
+        if(!p)for(auto& q:t.plans)if(!q.applied_this_frame&&!q.ready) {p=&q;break;}
+        if(!p)return reject();
+        p->ready=false;
+        try {
+            const auto aligned=capture(stream);
+            std::array<std::uint8_t,mask_size*mask_size> mask{};
+            const shadow_projection::Vec3 direction=data.wall?shadow_projection::Vec3{
+                -data.normal[0],-data.normal[1],-data.normal[2]}:shadow_projection::Vec3{0,-1,0};
+            const auto result=observe(entry.key.mesh,data.skin.data(),data.vertices,
+                aligned.data(),shadow_trial_read,true,&mask,direction);
+            if(!result.mask_valid||!result.fit_valid||!result.pixels||result.border_pixels||
+                !reshape(stream,aligned,result.fit_min,result.fit_max)||
+                !shadow_upload_mask_for(t.device,p->device,p->texture,mask,shadow_actor_aux::mask_alpha(data.opacity))) {
+                return reject();
+            }
+            p->key=entry.key;p->previous=aligned;p->lo=result.fit_min;p->hi=result.fit_max;
+            const auto material=shadow_actor_apply(*p,vertices,native_material,stream);
+            if(!material)return reject();
+            p->current=true;p->wall=data.wall;++t.uploaded;++t.applied;
+            if(data.early){++t.early_applied;++t.early_current;}
+            if(data.wall){++t.wall_applied;if(shadow_actor_is_player(root))++t.wall_player_applied;}
+            return material;
+        }catch(...){return reject();}
+    }
+    for(auto& p:t.plans) {
+        if(!p.ready||p.wall||p.key.root!=root||p.key.mesh!=entry.key.mesh)continue;
+        // A plan is consumed at most once in the next frame, never
+        // assigned by spatial proximity or to a different root/mesh.
+        p.ready=false;
+        if(p.key.pose!=entry.key.pose) {++t.pose_mismatch;return 0;}
+        if(!p.texture||!reshape(stream,p.previous,p.lo,p.hi)) {++t.rejected;return 0;}
+        const auto material=shadow_actor_apply(p,vertices,native_material,stream);
+        if(!material){++t.rejected;return 0;}
+        ++t.applied;
+        return material;
+    }
+    return 0;
+}
+// The root's packed tint is also available before model submission,
+// when the native drop-shadow attachment is updated by the simulation.
+bool shadow_actor_invisible(std::uint32_t root) noexcept {
+    using namespace shadow_actor_trial;
+    if(root<0x10000||root>0xffffff00u||shadow_actor_is_player(root))return false;
+    auto& t=actor_shadows;
+    const auto i=t.index.root(root);
+    bool known=i!=missing;
+    if(known&&!shadow_actor_aux::mask_alpha(t.data[i].opacity))return true;
+    if(!known)for(const auto& p:t.plans)if(p.key.root==root){known=true;break;}
+    if(!known)return false;
+    std::uint32_t color=0,tint=0,rgba=0;
+    return shadow_trial_read(root+0x94,&color,4)&&color>=0x10000&&color<=0xffffffebu&&
+        shadow_trial_read(color+0x14,&tint,4)&&shadow_trial_read(tint,&rgba,4)&&(rgba>>24)==0;
+}
+// The standard shadow entity is a separate native path (dropshadow).
+// Its update at 0x785926 receives a character component in ESI (root+4)
+// and a 12-byte drop-shadow attachment in ECX (owner, shadow entity, scale).
+// Only suppress native visibility when a private dynamic mask for exactly
+// that character is prepared/consumed this frame; leave other actors alone.
+std::uint32_t __cdecl shadow_actor_hide_blob(std::uint32_t component,std::uint32_t record) noexcept {
+    if(!shadow_actor_context()||component<0x10000||record<0x10000||
+        std::uint64_t(component)+8>0x100000000ull)return 0;
+    auto& t=actor_shadows;
+    ++t.blob_visits;
+    std::uint32_t root=0;
+    std::array<std::uint32_t,3> attachment{};
+    if(!shadow_trial_read(component+4,&root,4)||!root||
+        !shadow_trial_read(record,attachment.data(),sizeof(attachment))||
+        attachment[0]<0x10000||attachment[1]<0x10000||shadow_actor_is_player(root)||
+        shadow_actor_is_player(attachment[0]))return 0;
+    if(shadow_actor_invisible(root)||shadow_actor_invisible(attachment[0])) {
+        ++t.blob_hidden;++t.blob_invisible;return 1;
+    }
+    for(const auto& plan:t.plans) {
+        if(shadow_actor_aux::replaces_blob(root,plan.key.root,plan.ready,plan.applied_this_frame)||
+           shadow_actor_aux::replaces_blob(attachment[0],plan.key.root,plan.ready,plan.applied_this_frame)) {
+            ++t.blob_hidden;return 1;
+        }
+    }
+    return 0;
+}
+// The standard native drop-shadow path uses collision flags 0x2003
+// (terrain + eligible static collision objects). The old four-unit
+// high-detail query uses 5 and can miss the scripted scene's geometry.
+std::uint32_t __cdecl shadow_actor_receiver_ray(std::uint32_t root,const std::uint32_t* args) noexcept {
+    using Ray=unsigned char (__cdecl*)(std::uint32_t,std::uint32_t,std::uint32_t,std::uint32_t,
+        std::uint32_t,std::uint32_t,std::uint32_t,std::uint32_t);
+    const auto native=reinterpret_cast<Ray>(std::uintptr_t(0x408297));
+    auto& t=actor_shadows;
+    unsigned i=shadow_actor_trial::missing;
+    const bool context=shadow_actor_context();
+    if(context) {
+        if(shadow_actor_invisible(root)){++t.ray_hidden;return 0;}
+        i=t.index.root(root);
+    }
+    const auto native_hit=native(args[0],args[1],args[2],args[3],args[4],args[5],args[6],args[7]);
+    if(!context)return native_hit;
+    shadow_actor_aux::Point native_normal{},native_position{};
+    const bool native_wall=native_hit&&shadow_trial_read(args[5],native_normal.data(),sizeof(native_normal))&&
+        std::isfinite(native_normal[1])&&std::abs(native_normal[1])<0.35f;
+    if(i==shadow_actor_trial::missing){if(native_wall)++t.wall_unmatched;return native_hit;}
+    auto* data=&t.data[i];
+    data->wall=false;data->receiver_valid=false;
+    const bool player=shadow_actor_is_player(root);
+    const bool intro=InterlockedCompareExchange(&shadow_skin_captures,0,0)==0&&
+        t.index.size()==1&&!player&&data->vertices!=0;
+    data->early=intro;
+    if(intro) {
+        ++t.early_ray_calls;
+        if(!native_hit)++t.early_ray_misses;
+    }
+    // A native non-wall hit uses the unchanged gameplay ground path.
+    if(native_hit&&!native_wall&&!intro)return native_hit;
+    auto hit=native_hit;
+    shadow_actor_aux::Point start{},end{},a{},b{};
+    const bool segment=shadow_trial_read(args[0],start.data(),sizeof(start))&&
+        shadow_trial_read(args[1],end.data(),sizeof(end));
+    const auto ensure_skin=[&] {
+        if(data->vertices||shadow_actor_expand(i,true))return true;
+        ++t.wall_expand_failed;return false;
+    };
+    const auto write_hit=[&](const auto& p,const auto& n,std::uint32_t owner) {
+        if(!shadow_trial_writable(args[4],sizeof(p))||!shadow_trial_writable(args[5],sizeof(n))||
+            (args[7]&&!shadow_trial_writable(args[7],sizeof(owner))))return false;
+        std::memcpy(reinterpret_cast<void*>(std::uintptr_t(args[4])),p.data(),sizeof(p));
+        std::memcpy(reinterpret_cast<void*>(std::uintptr_t(args[5])),n.data(),sizeof(n));
+        if(args[7])std::memcpy(reinterpret_cast<void*>(std::uintptr_t(args[7])),&owner,sizeof(owner));
+        return true;
+    };
+    // A hit on a wall from the downward native ray lies several units
+    // below the animated actor. Recast horizontally at the current
+    // height, toward the wall. Only accept real, nearby collision.
+    // A normal gameplay wall-crawl often already supplies the correct
+    // contact. Reuse it; only recast on misses or displaced wall hits.
+    if(native_wall&&segment&&shadow_trial_read(args[4],native_position.data(),sizeof(native_position))&&
+        shadow_actor_aux::nearby_wall_contact(start,native_position,native_normal)&&ensure_skin()) {
+        ++t.wall_native_hits;++t.wall_hits;data->wall=true;
+    } else if((!native_hit||native_wall)&&segment&&args[3]==5&&args[2]&&
+        shadow_actor_aux::wall_segment(start,end,a,b,native_wall?&native_normal:nullptr)) {
+        ++t.wall_retries;
+        shadow_actor_aux::Point p{},n{};
+        std::uint32_t owner=0;
+        const auto retry=native(shadow_address(a.data()),shadow_address(b.data()),args[2],args[3],
+            shadow_address(p.data()),shadow_address(n.data()),0,shadow_address(&owner));
+        if(retry&&shadow_actor_aux::wall_hit(a,b,p,n)&&ensure_skin()&&write_hit(p,n,owner)) {
+            ++t.wall_hits;hit=retry;data->wall=true;
+        }
+    }
+    // Keep the accepted intro policy: suppress a displaced native wall
+    // hit when recovery fails. Elsewhere preserve native fallback for
+    // this trial if the geometry or current pose could not be verified.
+    if(native_wall&&!data->wall){++t.wall_rejected;if(intro)hit=0;}
+    if(intro&&!native_hit&&!hit) {
+        // Preserve the bounded ground-only recovery for non-wall poses.
+        if(segment&&args[3]==5&&args[2]&&shadow_actor_aux::retry_segment(start,end,a,b)) {
+            ++t.early_ray_retries;
+            shadow_actor_aux::Point p{},n{};
+            std::uint32_t owner=0;
+            const auto retry=native(shadow_address(a.data()),shadow_address(b.data()),args[2],0x2003,
+                shadow_address(p.data()),shadow_address(n.data()),0,shadow_address(&owner));
+            if(retry&&std::isfinite(p[0])&&std::isfinite(p[1])&&std::isfinite(p[2])&&
+                std::abs(p[0]-start[0])<0.1f&&std::abs(p[2]-start[2])<0.1f&&
+                p[1]>=b[1]-0.01f&&p[1]<=a[1]+0.01f&&std::isfinite(n[1])&&std::abs(n[1])>=0.65f&&
+                write_hit(p,n,owner)) {
+                ++t.early_ray_hits;hit=retry;
+            }
+        }
+    }
+    if(data->wall&&player)++t.wall_player_hits;
+    data->receiver_valid=(data->early||data->wall)&&hit&&shadow_trial_read(args[4],data->hit.data(),sizeof(data->hit))&&
+        shadow_trial_read(args[5],data->normal.data(),sizeof(data->normal));
+    if((intro&&(t.early_ray_calls<=1||t.early_ray_calls%100==0))||
+        (player&&data->wall&&(t.wall_player_hits<=1||t.wall_player_hits%100==0)))try {
+        std::ostringstream line;
+        line<<(intro?"shadow_intro_receiver":"shadow_gameplay_wall_receiver")<<" call="<<(intro?t.early_ray_calls:t.wall_player_hits)
+            <<" sector=0x"<<std::hex<<args[2]<<std::dec
+            <<" native_hit="<<unsigned(native_hit)<<" hit="<<unsigned(hit)<<" wall="<<data->wall
+            <<" start="<<start[0]<<","<<start[1]<<","<<start[2]
+            <<" end="<<end[0]<<","<<end[1]<<","<<end[2];
+        if(data->receiver_valid)line<<" position="<<data->hit[0]<<","<<data->hit[1]<<","<<data->hit[2]
+            <<" normal="<<data->normal[0]<<","<<data->normal[1]<<","<<data->normal[2];
+        line<<"\n";log_line(line.str(),true);
+    }catch(...){}
+    return hit;
+}
+template<class MakeStub>
+bool shadow_install_aux_call(std::uint32_t site,MakeStub make) noexcept {
+    // All call-site and destination bytes were matched before entering.
+    const auto prototype=make(0);
+    auto* code=static_cast<unsigned char*>(VirtualAlloc(nullptr,prototype.size(),MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+    if(!code)return false;
+    const auto at=shadow_address(code);
+    const auto bytes=make(at);
+    std::memcpy(code,bytes.data(),bytes.size());
+    DWORD old=0,ignored=0;
+    if(!VirtualProtect(code,bytes.size(),PAGE_EXECUTE_READ,&old)||
+        !FlushInstructionCache(GetCurrentProcess(),code,bytes.size())) {
+        VirtualFree(code,0,MEM_RELEASE);return false;
+    }
+    auto* call_site=reinterpret_cast<void*>(std::uintptr_t(site));
+    if(!VirtualProtect(call_site,5,PAGE_EXECUTE_READWRITE,&old)) {
+        VirtualFree(code,0,MEM_RELEASE);return false;
+    }
+    std::array<unsigned char,5> call{0xe8};
+    shadow_draw_trial::put(call.data()+1,at-(site+5u));
+    std::memcpy(call_site,call.data(),call.size());
+    const bool flushed=FlushInstructionCache(GetCurrentProcess(),call_site,5)!=FALSE;
+    const bool restored=VirtualProtect(call_site,5,old,&ignored)!=FALSE;
+    if(!flushed||!restored) {
+        try{log_line("shadow_actor_aux_probe=warning cache_or_page_restore_failed\n",true);}catch(...){}
+    }
+    return true;
+}
+bool install_shadow_actor_blob(std::uint32_t base) noexcept {
+    if(base!=0x400000u||frontend_geometry_enabled()||combat_geometry_enabled())return false;
+    const auto match=[](std::uint32_t at,const auto& expected) {
+        auto actual=expected;
+        return shadow_trial_read(at,actual.data(),actual.size())&&actual==expected;
+    };
+    constexpr std::array<unsigned char,12> site{0xe8,0x56,0x44,0xc8,0xff,0x83,0xc7,0x0c,0x3b,0xfb,0x75,0xe1};
+    constexpr std::array<unsigned char,9> context{0xff,0x90,0xc0,0,0,0,0x50,0x8b,0xcf};
+    constexpr std::array<unsigned char,5> thunk{0xe9,0x5a,0xcf,0x36,0};
+    constexpr std::array<unsigned char,16> native{0x8a,0x44,0x24,0x04,0x81,0xec,0x90,0,0,0,0x84,0xc0,0x56,0x57,0x8b,0xf1};
+    if(!match(0x785926,site)||!match(0x78591d,context)||!match(0x409d81,thunk)||!match(0x776ce0,native))return false;
+    return shadow_install_aux_call(0x785926,[](std::uint32_t at) {
+        return shadow_actor_aux::blob_stub(at,shadow_address(&shadow_actor_hide_blob),0x409d81);
+    });
+}
+bool install_shadow_actor_ray(std::uint32_t base) noexcept {
+    if(base!=0x400000u||frontend_geometry_enabled()||combat_geometry_enabled())return false;
+    const auto match=[](std::uint32_t at,const auto& expected) {
+        auto actual=expected;
+        return shadow_trial_read(at,actual.data(),actual.size())&&actual==expected;
+    };
+    constexpr std::array<unsigned char,16> site{0xe8,0x65,0x1a,0xf3,0xff,0x83,0xc4,0x20,0x84,0xc0,0x0f,0x84,0xca,0x02,0,0};
+    constexpr std::array<unsigned char,5> thunk{0xe9,0x54,0x60,0x17,0};
+    constexpr std::array<unsigned char,9> native{0x8b,0x44,0x24,0x10,0x83,0xec,0x0c,0x53,0x55};
+    if(!match(0x4d682d,site)||!match(0x408297,thunk)||!match(0x57e2f0,native))return false;
+    return shadow_install_aux_call(0x4d682d,[](std::uint32_t) {
+        return shadow_actor_aux::ray_stub(shadow_address(&shadow_actor_receiver_ray));
+    });
+}
+void prepare_actor_shadows(void* d) noexcept {
+    using namespace shadow_receiver_observation;
+    using namespace shadow_actor_trial;
+    auto& t=actor_shadows;
+    if(GetCurrentThreadId()!=shadow_draw.thread)return;
+    t.device=d;
+    t.last_candidates=t.index.size();t.last_paired=0;t.last_ready=0;
+    for(auto& p:t.plans){
+        p.ready=p.applied_this_frame&&p.current;p.applied_this_frame=false;p.current=false;
+        if(p.ready)++t.last_ready;
+    }
+    if(t.index.overflow())++t.overflow_frames;
+    else if(shadow_actor_context())for(unsigned i=0;i<t.index.size();++i) {
+        const auto& e=t.index[i];auto& data=t.data[i];
+        if(data.early||data.wall||!shadow_actor_aux::mask_alpha(data.opacity)||!e.paired()||t.index.skin(e.key.mesh,e.key.pose)!=i||t.index.root(e.key.root)!=i||
+            !data.raw_valid||!data.vertices||data.skin.size()!=std::size_t(data.vertices)*6||
+            shadow_actor_is_player(e.key.root))continue;
+        ++t.paired;++t.last_paired;
+        ActorShadowPlan* plan=nullptr;
+        for(auto& p:t.plans)if(!p.ready&&p.key.root==e.key.root) {plan=&p;break;}
+        if(!plan)for(auto& p:t.plans)if(!p.ready&&!p.key.root) {plan=&p;break;}
+        if(!plan)for(auto& p:t.plans)if(!p.ready) {plan=&p;break;}
+        if(!plan) {++t.capacity_dropped;continue;}
+        try {
+            std::array<std::uint8_t,mask_size*mask_size> mask{};
+            const auto result=observe(e.key.mesh,data.skin.data(),data.vertices,
+                data.raw.data(),shadow_trial_read,true,&mask);
+            if(!result.mask_valid||!result.fit_valid||!result.pixels||result.border_pixels) {++t.rejected;continue;}
+            if(!shadow_upload_mask_for(d,plan->device,plan->texture,mask,shadow_actor_aux::mask_alpha(data.opacity))) {++t.rejected;continue;}
+            plan->key=e.key;plan->previous=data.raw;plan->lo=result.fit_min;plan->hi=result.fit_max;
+            plan->wall=false;plan->ready=true;++t.uploaded;++t.last_ready;
+        }catch(...) {++t.rejected;}
+    }
+    t.peak_ready=(std::max)(t.peak_ready,t.last_ready);
+    t.index.reset();t.budget=shadow_actor_skin::max_frame_vertices;
+    // Invalidate captured geometry after every frame, including failed
+    // captures and transitions. Keep allocated capacity for later frames.
+    for(auto& data:t.data){data.vertices=0;data.opacity=1.0f;data.raw_valid=false;data.early=false;
+        data.receiver_valid=false;data.wall=false;data.skin.clear();}
+}
+
+bool install_shadow_milestones(std::uint32_t base,bool skip_quad,bool trace_player,bool trace_skin,bool trace_receiver,bool actors) noexcept {
+    using namespace shadow_observation;
+    static_assert(sizeof(void*)==4);
+    if(base!=0x400000u||frontend_geometry_enabled()||combat_geometry_enabled())return false;
+    const auto read=[](std::uint32_t a,void* out,std::size_t n) noexcept {
+        SIZE_T got=0;
+        return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(std::uintptr_t(a)),
+            out,n,&got)&&got==n;
+    };
+    if(!milestones_guarded(base,read)||(skip_quad&&!quad_skip_guarded(base,read)))return false;
+    constexpr std::size_t stride=128;
+    static_assert(stride>=ReceiverCounterStub{}.size());
+    static_assert(stride>=SkinSubmitStub{}.size()+shadow_actor_trial::ObserverStub{}.size());
+    const auto bytes=milestones.size()*stride;
+    auto* code=static_cast<unsigned char*>(VirtualAlloc(nullptr,bytes,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+    if(!code)return false;
+    const auto code_address=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(code));
+    std::array<std::array<unsigned char,5>,milestones.size()> jumps{};
+    for(std::size_t i=0;i<milestones.size();++i) {
+        const auto offset=static_cast<std::uint32_t>(i*stride);
+        const auto counter=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&shadow_milestones[i]));
+        if(trace_skin&&i==0) {
+            const auto prefix=actors?shadow_actor_trial::ObserverStub{}.size():0u;
+            const auto stub=skin_submit_stub(code_address+offset+static_cast<std::uint32_t>(prefix),counter,base+player_root_rva,
+                shadow_address(&shadow_player_matches[0]),shadow_address(&shadow_skin_mesh),
+                shadow_address(&shadow_skin_pose),base+milestones[i].target_rva);
+            if(actors) {
+                const auto bridge=shadow_actor_trial::observer_stub(code_address+offset,
+                    static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&shadow_actor_submit)),
+                    code_address+offset+static_cast<std::uint32_t>(prefix),true);
+                std::memcpy(code+offset,bridge.data(),bridge.size());
+            }
+            std::memcpy(code+offset+prefix,stub.data(),stub.size());
+        } else if(trace_receiver&&i==3) {
+            const auto stub=receiver_counter_stub(code_address+offset,counter,base+player_root_rva,
+                shadow_address(shadow_receiver_words.data()),shadow_address(&shadow_receiver_captures),
+                base+milestones[i].target_rva);
+            std::memcpy(code+offset,stub.data(),stub.size());
+        } else if(trace_player&&i<2) {
+            const auto match=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&shadow_player_matches[i]));
+            const auto stub=player_counter_stub(code_address+offset,counter,match,
+                base+player_root_rva,i==1,base+milestones[i].target_rva);
+            std::memcpy(code+offset,stub.data(),stub.size());
+        } else {
+            const auto stub=skip_quad&&i==1?skip_quad_stub(code_address+offset,counter):
+                counter_stub(code_address+offset,counter,base+milestones[i].target_rva);
+            std::memcpy(code+offset,stub.data(),stub.size());
+        }
+        jumps[i]=redirect(milestones[i],base,code_address+offset);
+    }
+    DWORD old=0;
+    if(!VirtualProtect(code,bytes,PAGE_EXECUTE_READ,&old)||
+       !FlushInstructionCache(GetCurrentProcess(),code,bytes)) {
+        VirtualFree(code,0,MEM_RELEASE);return false;
+    }
+    // The three function sites share the 0x4d6000 code page.
+    auto* thunk=reinterpret_cast<void*>(std::uintptr_t(base+0x411a));
+    auto* body=reinterpret_cast<void*>(std::uintptr_t(base+0xd6705));
+    constexpr std::size_t body_size=0xd6f78+5-0xd6705;
+    DWORD thunk_old=0,body_old=0,ignored=0;
+    if(!VirtualProtect(thunk,5,PAGE_EXECUTE_READWRITE,&thunk_old)) {
+        VirtualFree(code,0,MEM_RELEASE);return false;
+    }
+    if(!VirtualProtect(body,body_size,PAGE_EXECUTE_READWRITE,&body_old)) {
+        VirtualProtect(thunk,5,thunk_old,&ignored);
+        VirtualFree(code,0,MEM_RELEASE);return false;
+    }
+    for(std::size_t i=0;i<milestones.size();++i)
+        std::memcpy(reinterpret_cast<void*>(std::uintptr_t(base+milestones[i].rva)),
+            jumps[i].data(),jumps[i].size());
+    const bool flushed=FlushInstructionCache(GetCurrentProcess(),thunk,5)&&
+        FlushInstructionCache(GetCurrentProcess(),body,body_size);
+    const bool restored_body=VirtualProtect(body,body_size,body_old,&ignored)!=FALSE;
+    const bool restored_thunk=VirtualProtect(thunk,5,thunk_old,&ignored)!=FALSE;
+    if(!flushed||!restored_body||!restored_thunk) {
+        try{log_line("shadow_milestones=warning cache_or_page_restore_failed\n",true);}catch(...){}
+    }
+    // The stubs remain alive for the lifetime of the game process.
+    return true;
+}
+// Install only the six-byte, independently guarded CPU-skin completion hook.
+bool install_shadow_skin(std::uint32_t base,bool actors) noexcept {
+    using namespace shadow_observation;
+    if(base!=0x400000u||frontend_geometry_enabled()||combat_geometry_enabled())return false;
+    const auto read=[](std::uint32_t a,void* out,std::size_t n) noexcept {
+        SIZE_T got=0;
+        return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(std::uintptr_t(a)),
+            out,n,&got)&&got==n;
+    };
+    if(!skin_guarded(base,read))return false;
+    const auto prefix=actors?shadow_actor_trial::ObserverStub{}.size():0u;
+    const auto bytes=SkinCaptureStub{}.size()+prefix;
+    auto* code=static_cast<unsigned char*>(VirtualAlloc(nullptr,bytes,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+    if(!code)return false;
+    const auto address=shadow_address(code),site=base+skin_rva;
+    const auto stub=skin_capture_stub(address+static_cast<std::uint32_t>(prefix),shadow_address(&shadow_skin_mesh),shadow_address(&shadow_skin_pose),
+        shadow_address(&shadow_skin_vertices),shadow_address(&shadow_skin_bones),shadow_address(shadow_skin_words.data()),
+        shadow_address(&shadow_skin_completed_mesh),shadow_address(&shadow_skin_captures),site+6);
+    if(actors) {
+        const auto bridge=shadow_actor_trial::observer_stub(address,
+            static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&shadow_actor_skin)),
+            address+static_cast<std::uint32_t>(prefix),false);
+        std::memcpy(code,bridge.data(),bridge.size());
+    }
+    std::memcpy(code+prefix,stub.data(),stub.size());
+    DWORD old=0;
+    if(!VirtualProtect(code,bytes,PAGE_EXECUTE_READ,&old)||!FlushInstructionCache(GetCurrentProcess(),code,bytes)) {
+        VirtualFree(code,0,MEM_RELEASE);return false;
+    }
+    auto* location=reinterpret_cast<void*>(std::uintptr_t(site));
+    const auto jump=skin_redirect(site,address);
+    if(!VirtualProtect(location,jump.size(),PAGE_EXECUTE_READWRITE,&old)) {
+        VirtualFree(code,0,MEM_RELEASE);return false;
+    }
+    std::memcpy(location,jump.data(),jump.size());
+    const bool flushed=FlushInstructionCache(GetCurrentProcess(),location,jump.size())!=FALSE;
+    DWORD ignored=0;
+    const bool restored=VirtualProtect(location,jump.size(),old,&ignored)!=FALSE;
+    if(!flushed||!restored) {
+        try{log_line("shadow_skin_probe=warning cache_or_page_restore_failed\n",true);}catch(...){}
+    }
+    return true;
+}
+// Observe only the two verified native target switches, not the global
+// D3D8 vtable. Their depth, color surface, device and return value are
+// forwarded unchanged. GetDesc only reads a successfully submitted surface.
+alignas(4) volatile LONG shadow_pass_attempts[2]{},shadow_pass_success[2]{};
+HRESULT observe_shadow_pass(unsigned index,void* device,void* target,void* depth) noexcept {
+    using SetTarget=HRESULT (WINAPI*)(void*,void*,void*);
+    const HRESULT result=method<SetTarget>(device,31)(device,target,depth);
+    const auto count=static_cast<unsigned long>(InterlockedIncrement(&shadow_pass_attempts[index]));
+    if(SUCCEEDED(result))InterlockedIncrement(&shadow_pass_success[index]);
+    // Bound the detailed log: the ordinary per-second samples carry totals.
+    if(index==0&&(count<=8||(count<=4800&&count%120==0))) {
+        video_mode_observation::Surface color{};
+        HRESULT desc_hr=E_FAIL;
+        if(SUCCEEDED(result)&&target) {
+            using GetDesc=HRESULT (WINAPI*)(void*,video_mode_observation::Surface*);
+            desc_hr=method<GetDesc>(target,8)(target,&color);
+        }
+        try {
+            std::ostringstream line;
+            line<<"shadow_pass_target tick_ms="<<GetTickCount64()
+                <<" call="<<count<<" gameplay="<<combat_geometry_enabled()
+                <<" target_hr=0x"<<std::hex<<static_cast<unsigned long>(result)
+                <<" desc_hr=0x"<<static_cast<unsigned long>(desc_hr)<<std::dec;
+            if(SUCCEEDED(desc_hr))line<<" size="<<color.width<<"x"<<color.height
+                <<" format="<<color.format<<" usage="<<color.usage<<" pool="<<color.pool;
+            line<<"\n";log_line(line.str(),true);
+        }catch(...){}
+    }
+    return result;
+}
+HRESULT WINAPI shadow_pass_offscreen(void* device,void* target,void* depth) noexcept {
+    return observe_shadow_pass(0,device,target,depth);
+}
+HRESULT WINAPI shadow_pass_restore(void* device,void* target,void* depth) noexcept {
+    return observe_shadow_pass(1,device,target,depth);
+}
+bool install_shadow_pass_observation(std::uint32_t base) noexcept {
+    using namespace shadow_observation;
+    static_assert(sizeof(void*)==4);
+    if(frontend_geometry_enabled()||combat_geometry_enabled())return false;
+    const auto read=[](std::uint32_t a,void* out,std::size_t n) noexcept {
+        SIZE_T got=0;
+        return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(std::uintptr_t(a)),
+            out,n,&got)&&got==n;
+    };
+    if(!passes_guarded(base,read))return false;
+    constexpr auto bytes=pass_rvas.size()*PassStub{}.size();
+    auto* code=static_cast<unsigned char*>(VirtualAlloc(nullptr,bytes,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+    if(!code)return false;
+    const auto code_address=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(code));
+    const std::array<std::uint32_t,2> observers{
+        static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&shadow_pass_offscreen)),
+        static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&shadow_pass_restore))
+    };
+    std::array<std::array<unsigned char,5>,pass_rvas.size()> jumps{};
+    for(std::size_t i=0;i<pass_rvas.size();++i) {
+        const auto offset=static_cast<std::uint32_t>(i*PassStub{}.size());
+        const auto address=base+pass_rvas[i];
+        const auto stub=pass_stub(code_address+offset,observers[i],address+5);
+        std::memcpy(code+offset,stub.data(),stub.size());
+        jumps[i]=pass_redirect(address,code_address+offset);
+    }
+    DWORD old=0;
+    if(!VirtualProtect(code,bytes,PAGE_EXECUTE_READ,&old)||
+       !FlushInstructionCache(GetCurrentProcess(),code,bytes)) {
+        VirtualFree(code,0,MEM_RELEASE);return false;
+    }
+    // Both calls inhabit the same original 0x802000 code page.
+    auto* sites=reinterpret_cast<void*>(std::uintptr_t(base+pass_rvas[0]));
+    constexpr std::size_t site_bytes=pass_rvas[1]+5-pass_rvas[0];
+    DWORD page_old=0,ignored=0;
+    if(!passes_guarded(base,read)||!VirtualProtect(sites,site_bytes,PAGE_EXECUTE_READWRITE,&page_old)) {
+        VirtualFree(code,0,MEM_RELEASE);return false;
+    }
+    for(std::size_t i=0;i<pass_rvas.size();++i)
+        std::memcpy(reinterpret_cast<void*>(std::uintptr_t(base+pass_rvas[i])),
+            jumps[i].data(),jumps[i].size());
+    const bool flushed=FlushInstructionCache(GetCurrentProcess(),sites,site_bytes)!=FALSE;
+    const bool restored=VirtualProtect(sites,site_bytes,page_old,&ignored)!=FALSE;
+    if(!flushed||!restored) {
+        try{log_line("shadow_pass_probe=warning cache_or_page_restore_failed\n",true);}catch(...){}
+    }
+    // The stubs remain alive until process exit.
+    return true;
+}
+// The integrated standard profile uses projected shadows by default.
+// Keep native eligibility/quality settings and executable guards. Detailed
+// per-frame diagnostic output is still explicitly opt-in.
+void observe_native_shadows(void* d,ULONGLONG now) noexcept {
+    const auto env_one=[](const wchar_t* name) noexcept {
+        wchar_t value[4]{};
+        return GetEnvironmentVariableW(name,value,4)==1&&value[0]==L'1';
+    };
+    const auto env_off=[](const wchar_t* name) noexcept {
+        wchar_t value[4]{};
+        return GetEnvironmentVariableW(name,value,4)==3&&std::wcscmp(value,L"off")==0;
+    };
+    static const bool trace=env_one(L"SPIDERMAN2K2FIX_SHADOW_TRACE");
+    static const bool disabled=env_off(L"SPIDERMAN2K2FIX_SHADOWS");
+    // The historical native-quad bypass remains diagnostic only.
+    static const bool skip_quad=trace&&env_off(L"SPIDERMAN2K2FIX_SHADOW_QUAD");
+    static const bool standard=integrated_menu_enabled()&&!disabled&&!skip_quad;
+    if(!trace&&!standard)return;
+    const auto read=[](std::uint32_t address,void* out,std::size_t size) noexcept {
+        SIZE_T got=0;
+        return ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(std::uintptr_t(address)),
+            out,size,&got)&&got==size;
+    };
+    static const auto base=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr)));
+    static const bool verified=shadow_observation::guarded(base,read);
+    static bool reported_guard=false;
+    if(!reported_guard) {
+        reported_guard=true;
+        try{log_line(std::string("shadow_runtime=")+(verified?"verified_us13":"unsupported_layout")+
+            " projected_default="+(standard?"1":"0")+" trace="+(trace?"1":"0")+"\n",true);}catch(...){}
+    }
+    if(!verified)return;
+    static const bool player_requested=standard||(trace&&env_one(L"SPIDERMAN2K2FIX_SHADOW_PLAYER"));
+    static const bool player_verified=player_requested&&!skip_quad&&shadow_observation::player_guarded(base,read);
+    static const bool skin_requested=standard||(trace&&env_one(L"SPIDERMAN2K2FIX_SHADOW_SKIN"));
+    static const bool skin_verified=skin_requested&&player_verified&&shadow_observation::skin_guarded(base,read);
+    static const bool project_requested=standard||(trace&&env_one(L"SPIDERMAN2K2FIX_SHADOW_PROJECT"));
+    static const bool receiver_verified=project_requested&&skin_verified&&shadow_observation::receiver_guarded(base,read);
+    static const bool draw_requested=!disabled&&(standard||(trace&&env_one(L"SPIDERMAN2K2FIX_SHADOW_DRAW")));
+    static const bool actors_requested=!disabled&&(standard||(trace&&env_one(L"SPIDERMAN2K2FIX_SHADOW_ACTORS")));
+    static const bool actors_verified=actors_requested&&draw_requested&&receiver_verified&&
+        IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE);
+    static const bool milestones_installed=install_shadow_milestones(base,skip_quad,player_verified,skin_verified,receiver_verified,actors_verified);
+    static const bool skin_installed=skin_verified&&milestones_installed&&install_shadow_skin(base,actors_verified);
+    static const bool project_installed=receiver_verified&&skin_installed;
+    static const bool draw_installed=draw_requested&&project_installed&&install_shadow_draw_trial(base,actors_verified);
+    static const bool actor_blob_installed=draw_installed&&shadow_actors_enabled&&install_shadow_actor_blob(base);
+    static const bool actor_ray_installed=draw_installed&&shadow_actors_enabled&&install_shadow_actor_ray(base);
+    static bool reported_actors=false;
+    if(actors_requested&&!reported_actors) {
+        reported_actors=true;
+        try{log_line(std::string("shadow_actor_probe=")+(draw_installed&&shadow_actors_enabled?
+            "installed private_actor_materials submit_pose_expansion":"rejected signature_startup_or_draw_probe")+"\n",true);
+            log_line(std::string("shadow_actor_blob_probe=")+(actor_blob_installed?"installed":"rejected")+"\n",true);
+            log_line(std::string("shadow_actor_ray_probe=")+(actor_ray_installed?"installed":"rejected")+"\n",true);}catch(...){}
+    }
+    static bool reported_draw=false;
+    if(draw_requested&&!reported_draw) {
+        reported_draw=true;
+        try{log_line(std::string("shadow_draw_probe=")+(draw_installed?
+            "installed private_player_material":"rejected signature_startup_or_project_probe")+"\n",true);}catch(...){}
+    }
+    static bool reported_project=false;
+    if(project_requested&&!reported_project) {
+        reported_project=true;
+        try{log_line(std::string("shadow_project_probe=")+(project_installed?
+            "installed receiver_and_skin_read_only":"rejected signature_startup_or_skin_probe")+"\n",true);}catch(...){}
+    }
+    static bool reported_skin=false;
+    if(skin_requested&&!reported_skin) {
+        reported_skin=true;
+        try{log_line(std::string("shadow_skin_probe=")+(skin_installed?
+            "installed cpu_skin_read_only":"rejected signature_startup_or_player_probe")+"\n",true);}catch(...){}
+    }
+    static bool reported_player=false;
+    if(player_requested&&!reported_player) {
+        reported_player=true;
+        try{log_line(std::string("shadow_player_probe=")+(player_verified&&milestones_installed?
+            "installed root_pointer_matches":"rejected signature_startup_or_quad_bypass")+"\n",true);}catch(...){}
+    }
+    static bool reported_milestones=false;
+    if(!reported_milestones) {
+        reported_milestones=true;
+        try{log_line(std::string("shadow_milestones=")+(milestones_installed?
+            (skip_quad?"installed quad_entry_bypassed":"installed original_calls_preserved"):"rejected signature_or_startup")+
+            " quad_mode="+(skip_quad?(milestones_installed?"bypassed":"requested_but_rejected"):"native")+"\n",true);}catch(...){}
+    }
+    static const bool passes_requested=trace&&env_one(L"SPIDERMAN2K2FIX_SHADOW_PASSES");
+    static const bool passes_installed=passes_requested&&install_shadow_pass_observation(base);
+    static bool reported_passes=false;
+    if(passes_requested&&!reported_passes) {
+        reported_passes=true;
+        try{log_line(std::string("shadow_pass_probe=")+(passes_installed?
+            "installed native_target_switches":"rejected signature_or_startup")+"\n",true);}catch(...){}
+    }
+    // Require one captured player receiver and one completed skin in the
+    // same Present interval; do not project stale or ambiguous snapshots.
+    static thread_local unsigned long prev_receiver=0,prev_skin=0,paired_total=0;
+    unsigned long receiver_now=0,skin_now=0,receiver_delta=0,skin_delta=0;
+    bool pair=false;
+    if(project_installed) {
+        receiver_now=static_cast<unsigned long>(InterlockedCompareExchange(&shadow_receiver_captures,0,0));
+        skin_now=static_cast<unsigned long>(InterlockedCompareExchange(&shadow_skin_captures,0,0));
+        receiver_delta=receiver_now-prev_receiver;skin_delta=skin_now-prev_skin;
+        pair=receiver_delta==1&&skin_delta==1&&combat_geometry_enabled()&&!frontend_geometry_enabled();
+        if(pair)++paired_total;
+        prev_receiver=receiver_now;prev_skin=skin_now;
+    }
+    if(draw_installed)prepare_shadow_draw(d,pair);
+    if(shadow_actors_enabled)prepare_actor_shadows(d);
+    if(!trace)return;
+    static thread_local ULONGLONG last=0;
+    static thread_local unsigned reports=0;
+    if(reports>=90||(last&&now>=last&&now-last<1000))return;
+    last=now;++reports;
+    const auto s=shadow_observation::sample(base,read);
+    void* depth=nullptr;
+    using GetDepth=HRESULT (WINAPI*)(void*,void**);
+    using GetDesc=HRESULT (WINAPI*)(void*,video_mode_observation::Surface*);
+    video_mode_observation::Surface desc{};
+    const auto hr=method<GetDepth>(d,33)(d,&depth);
+    HRESULT desc_hr=E_FAIL;
+    if(SUCCEEDED(hr)&&depth)desc_hr=method<GetDesc>(depth,8)(depth,&desc);
+    if(depth)method<ReleaseTexture>(depth,2)(depth);
+    try {
+        std::ostringstream line;
+        line<<"shadow_state tick_ms="<<now<<" frontend="<<frontend_geometry_enabled()
+            <<" gameplay="<<combat_geometry_enabled()<<" flag_known="<<s.flag_known
+            <<" hires_enabled="<<s.flag<<" mode_known="<<s.mode_known;
+        if(s.mode_known)line<<" detail="<<s.detail<<" engine_size="<<s.engine_w<<"x"<<s.engine_h
+            <<" requested_depth_format="<<s.depth_format<<" mode_index="<<s.mode_index
+            <<" mode_count="<<s.mode_count<<" windowed_texture_format="<<s.windowed_texture;
+        if(milestones_installed) {
+            line<<" caller_total="<<static_cast<unsigned long>(InterlockedCompareExchange(&shadow_milestones[0],0,0))
+                <<" routine_total="<<static_cast<unsigned long>(InterlockedCompareExchange(&shadow_milestones[1],0,0))
+                <<" eligible_total="<<static_cast<unsigned long>(InterlockedCompareExchange(&shadow_milestones[2],0,0))
+                <<" final_call_total="<<static_cast<unsigned long>(InterlockedCompareExchange(&shadow_milestones[3],0,0));
+        }
+        if(player_verified&&milestones_installed) {
+            line<<" player_mesh_total="<<static_cast<unsigned long>(InterlockedCompareExchange(&shadow_player_matches[0],0,0))
+                <<" player_quad_total="<<static_cast<unsigned long>(InterlockedCompareExchange(&shadow_player_matches[1],0,0));
+        }
+        if(skin_installed) {
+            static LONG previous=0;
+            const auto captured=InterlockedCompareExchange(&shadow_skin_captures,0,0);
+            line<<" skin_total="<<static_cast<unsigned long>(captured);
+            if(captured!=previous) {
+                previous=captured;
+                const auto vertices=shadow_skin_vertices;
+                const auto summary=shadow_observation::summarize_skin(shadow_skin_words.data(),vertices);
+                line<<" skin_vertices="<<vertices<<" skin_bones="<<shadow_skin_bones
+                    <<" skin_finite="<<summary.finite<<" skin_hash=0x"<<std::hex<<summary.hash<<std::dec;
+                if(summary.finite)line<<" skin_min="<<summary.lo[0]<<","<<summary.lo[1]<<","<<summary.lo[2]
+                    <<" skin_max="<<summary.hi[0]<<","<<summary.hi[1]<<","<<summary.hi[2];
+            }
+        }
+        if(project_installed) {
+            line<<" receiver_total="<<receiver_now<<" paired_total="<<paired_total
+                <<" receiver_frame="<<receiver_delta<<" skin_frame="<<skin_delta<<" receiver_pair="<<pair;
+            if(pair) {
+                const auto p=draw_installed&&shadow_draw.sampled?shadow_draw.result:
+                    shadow_receiver_observation::observe(shadow_skin_completed_mesh,
+                    shadow_skin_words.data(),shadow_skin_vertices,shadow_receiver_words.data(),read,true);
+                line<<" receiver_valid="<<p.receiver_valid<<" receiver_origin="<<p.origin.x<<","<<p.origin.y<<","<<p.origin.z
+                    <<" receiver_size="<<p.width<<","<<p.height<<" receiver_normal="<<p.normal.x<<","<<p.normal.y<<","<<p.normal.z
+                    <<" receiver_error="<<p.quad_error<<" topology_known="<<p.topology_known
+                    <<" mapped_vertices="<<p.mapped<<" mesh_sections="<<p.sections<<" strips="<<p.strips
+                    <<" bad_strips="<<p.bad_strips<<" triangles="<<p.triangles<<" covered_triangles="<<p.covered
+                    <<" degenerate_triangles="<<p.degenerate<<" outside_triangles="<<p.outside<<" invalid_triangles="<<p.invalid
+                    <<" projected_vertices="<<p.projected_vertices<<" outside_vertices="<<p.outside_vertices
+                    <<" mask_valid="<<p.mask_valid<<" mask_budget_exhausted="<<p.budget_exhausted;
+                if(p.projected_vertices)line<<" uv_min="<<p.uv_min.x<<","<<p.uv_min.y
+                    <<" uv_max="<<p.uv_max.x<<","<<p.uv_max.y;
+                line<<" receiver_fit_valid="<<p.fit_valid<<" fitted_outside_vertices="<<p.fitted_outside;
+                if(p.fit_valid)line<<" fit_min="<<p.fit_min.x<<","<<p.fit_min.y
+                    <<" fit_max="<<p.fit_max.x<<","<<p.fit_max.y;
+                if(p.mask_valid)line<<" mask_pixels="<<p.pixels<<" mask_hash=0x"<<std::hex<<p.hash<<std::dec
+                    <<" mask_border_pixels="<<p.border_pixels;
+            }
+        }
+        if(draw_installed)line<<" draw_raw_total="<<shadow_draw.captures
+            <<" draw_upload_total="<<shadow_draw.uploaded<<" draw_applied_total="<<shadow_draw.applied
+            <<" draw_rejected_total="<<shadow_draw.rejected<<" draw_ready="<<shadow_draw.ready
+            <<" draw_raw_sample="<<shadow_draw.sampled;
+        if(shadow_actors_enabled) {
+            const auto& a=actor_shadows;
+            line<<" actor_submit_total="<<a.submits<<" actor_raw_total="<<a.raw
+                <<" actor_skin_total="<<a.skins<<" actor_pair_total="<<a.paired
+                <<" actor_expand_total="<<a.expanded<<" actor_expand_read_failed="<<a.expand_read_failed
+                <<" actor_expand_unsupported="<<a.expand_unsupported<<" actor_expand_budget="<<a.expand_budget
+                <<" actor_expand_invalid_matrix="<<a.expand_invalid_matrix<<" actor_expand_invalid_vertex="<<a.expand_invalid_vertex
+                <<" actor_native_calls="<<a.native_calls<<" actor_native_unmatched="<<a.native_unmatched
+                <<" actor_native_captures="<<a.native_captures<<" actor_reference_matches="<<a.reference_matches
+                <<" actor_reference_error="<<a.reference_error
+                <<" actor_upload_total="<<a.uploaded<<" actor_applied_total="<<a.applied
+                <<" actor_early_applied_total="<<a.early_applied<<" actor_rejected_total="<<a.rejected
+                <<" actor_blob_visits="<<a.blob_visits<<" actor_blob_hidden="<<a.blob_hidden
+                <<" actor_early_ray_calls="<<a.early_ray_calls<<" actor_early_ray_misses="<<a.early_ray_misses
+                <<" actor_early_ray_retries="<<a.early_ray_retries<<" actor_early_ray_hits="<<a.early_ray_hits
+                <<" actor_faded_submits="<<a.faded<<" actor_invisible_submits="<<a.invisible
+                <<" actor_min_opacity="<<a.min_opacity<<" actor_ray_hidden="<<a.ray_hidden
+                <<" actor_blob_invisible="<<a.blob_invisible<<" actor_early_aligned="<<a.early_aligned
+                <<" actor_early_current="<<a.early_current<<" actor_early_rejected="<<a.early_rejected
+                <<" actor_wall_retries="<<a.wall_retries<<" actor_wall_hits="<<a.wall_hits
+                <<" actor_wall_applied="<<a.wall_applied<<" actor_wall_rejected="<<a.wall_rejected
+                <<" actor_wall_native_hits="<<a.wall_native_hits<<" actor_wall_player_hits="<<a.wall_player_hits
+                <<" actor_wall_player_applied="<<a.wall_player_applied<<" actor_wall_expand_failed="<<a.wall_expand_failed
+                <<" actor_wall_render_rejected="<<a.wall_render_rejected<<" actor_wall_unmatched="<<a.wall_unmatched
+                <<" actor_pose_mismatch_total="<<a.pose_mismatch
+                <<" actor_capacity_dropped="<<a.capacity_dropped<<" actor_overflow_frames="<<a.overflow_frames
+                <<" actor_candidates_frame="<<a.last_candidates<<" actor_paired_frame="<<a.last_paired
+                <<" actor_ready_frame="<<a.last_ready<<" actor_peak_ready="<<a.peak_ready;
+        }
+        if(passes_installed) {
+            const auto count=[](volatile LONG* p) {
+                return static_cast<unsigned long>(InterlockedCompareExchange(p,0,0));
+            };
+            line<<" offscreen_total="<<count(&shadow_pass_attempts[0])
+                <<" offscreen_ok="<<count(&shadow_pass_success[0])
+                <<" restore_total="<<count(&shadow_pass_attempts[1])
+                <<" restore_ok="<<count(&shadow_pass_success[1]);
+            // Present-time snapshot only: it cannot exclude transient stencil use.
+            using GetState=HRESULT (WINAPI*)(void*,DWORD,DWORD*);
+            DWORD stencil=0;
+            const auto state_hr=method<GetState>(d,51)(d,52,&stencil);
+            line<<" stencil_present_hr=0x"<<std::hex<<static_cast<unsigned long>(state_hr)<<std::dec;
+            if(SUCCEEDED(state_hr))line<<" stencil_present_enabled="<<(stencil!=0);
+        }
+        line<<" mode_entry_known="<<s.entry_known;
+        if(s.entry_known)line<<" mode_size="<<s.mode_w<<"x"<<s.mode_h
+            <<" mode_color_format="<<s.mode_color<<" mode_texture_format="<<s.mode_texture;
+        line<<" depth_query_hr=0x"<<std::hex<<static_cast<unsigned long>(hr)
+            <<" depth_desc_hr=0x"<<static_cast<unsigned long>(desc_hr)<<std::dec;
+        if(SUCCEEDED(desc_hr))line<<" actual_depth_format="<<desc.format<<" depth_size="<<desc.width<<"x"<<desc.height;
+        line<<"\n";log_line(line.str(),true);
+    }catch(...){}
+}
 bool loading_window_focused(HWND window) noexcept {
     if(!window||!IsWindow(window)||IsIconic(window)||GetForegroundWindow()!=window)return false;
     DWORD pid=0;
@@ -1141,6 +2281,7 @@ void sdl3_runtime::observe_movie_draw(void* device) noexcept {
 extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* source,
     const RECT* dest,HWND override_window,const RGNDATA* dirty) {
     if(!d)return E_POINTER;
+    observe_native_shadows(d,GetTickCount64());
     poll_backbuffer_screenshot(d,loading_window_focused(observed_focus_window)&&
         (!override_window||override_window==observed_focus_window));
     const HRESULT result=method<LoadingPresent>(d,15)(d,source,dest,override_window,dirty);
