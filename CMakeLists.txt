@@ -240,3 +240,8 @@ add_executable(keyboard_defaults_patch_test tests/keyboard_defaults_patch_test.c
 target_compile_features(keyboard_defaults_patch_test PRIVATE cxx_std_17)
 target_include_directories(keyboard_defaults_patch_test PRIVATE src)
 add_test(NAME keyboard_defaults_patch COMMAND keyboard_defaults_patch_test)
+
+add_executable(vibration_observation_test tests/vibration_observation_test.cpp)
+target_compile_features(vibration_observation_test PRIVATE cxx_std_17)
+target_include_directories(vibration_observation_test PRIVATE src)
+add_test(NAME vibration_observation COMMAND vibration_observation_test)
