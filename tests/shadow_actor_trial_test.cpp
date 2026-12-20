@@ -84,7 +84,7 @@ int main() {
        replaces_blob(1,1,false,false)||replaces_blob(1,2,true,true))return 26;
     float half=0.5f;std::memcpy(&operand,&half,4);
     if(opacity(0,0)!=1||opacity(1,0)!=0||opacity(1,operand)!=half||
-        mask_alpha(half)!=64||mask_alpha(0)!=0||mask_alpha(1)!=128)return 27;
+        mask_alpha(half)!=48||mask_alpha(0)!=0||mask_alpha(1)!=96)return 27;
     shadow_draw_trial::Stream stream{};
     const float tilted[4][3]{{-1,-1,-1},{-1,1,1},{1,-1,-1},{1,1,1}};
     for(unsigned i=0;i<4;++i)std::memcpy(stream.data()+6*i,tilted[i],12);

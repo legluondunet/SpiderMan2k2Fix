@@ -8,6 +8,50 @@ namespace shadow_receiver_observation {
 using namespace shadow_projection;
 
 inline constexpr unsigned mask_size=128,max_mapped_vertices=32768,max_sections=128,max_references=65536;
+inline constexpr unsigned shadow_peak_alpha=96;
+inline constexpr int soft_radius=4;
+using ShadowMask=std::array<std::uint8_t,mask_size*mask_size>;
+
+// Two five-tap box passes per axis produce a separable triangular
+// feather (radius four). Running sums keep the cost linear in texels;
+// samples outside the texture are transparent.
+template<unsigned Stride>
+inline void box_filter(const ShadowMask& source,ShadowMask& target) noexcept {
+    constexpr int n=static_cast<int>(mask_size),radius=soft_radius/2;
+    for(int line=0;line<n;++line) {
+        const unsigned start=Stride==1?line*mask_size:line;
+        const auto sample=[&](int i) -> unsigned {
+            return i>=0&&i<n?source[start+i*Stride]:0u;
+        };
+        unsigned sum=0;
+        for(int i=-radius;i<=radius;++i)sum+=sample(i);
+        for(int i=0;i<n;++i) {
+            target[start+i*Stride]=static_cast<std::uint8_t>((sum+radius)/(2*radius+1));
+            sum+=sample(i+radius+1);
+            sum-=sample(i-radius);
+        }
+    }
+}
+inline void soften_mask(const ShadowMask& source,ShadowMask& target) noexcept {
+    ShadowMask scratch{};
+    box_filter<1>(source,scratch);
+    box_filter<1>(scratch,target);
+    box_filter<mask_size>(target,scratch);
+    box_filter<mask_size>(scratch,target);
+}
+inline unsigned coverage_alpha(unsigned coverage,unsigned peak=shadow_peak_alpha) noexcept {
+    return (coverage*std::min(peak,shadow_peak_alpha)+127u)/255u;
+}
+// The feather must fit inside the projected quad even when the native
+// receiver is much smaller than the silhouette. Leave two additional
+// transparent texels to keep the sampler away from the border.
+inline void pad_fit_axis(double minimum,double maximum,double& lo,double& hi) noexcept {
+    constexpr double rim=double(soft_radius+2)/mask_size;
+    const double padding=(hi-lo)*rim/(1.0-2.0*rim);
+    lo=std::min(lo,minimum-padding);
+    hi=std::max(hi,maximum+padding);
+}
+
 struct Result {
     bool receiver_valid=false,topology_known=false,mask_valid=false,budget_exhausted=false;
     unsigned mapped=0,sections=0,strips=0,bad_strips=0,triangles=0,covered=0,degenerate=0,
@@ -76,6 +120,8 @@ Result observe(std::uint32_t mesh,const std::uint32_t* skin,unsigned vertices,
         constexpr double margin=0.04,max_scale=4.0;
         out.fit_min={std::min(0.0,out.uv_min.x-margin),std::min(0.0,out.uv_min.y-margin)};
         out.fit_max={std::max(1.0,out.uv_max.x+margin),std::max(1.0,out.uv_max.y+margin)};
+        pad_fit_axis(out.uv_min.x,out.uv_max.x,out.fit_min.x,out.fit_max.x);
+        pad_fit_axis(out.uv_min.y,out.uv_max.y,out.fit_min.y,out.fit_max.y);
         const auto sx=out.fit_max.x-out.fit_min.x,sy=out.fit_max.y-out.fit_min.y;
         if(!finite(out.fit_min)||!finite(out.fit_max)||sx>max_scale||sy>max_scale)return out;
         out.fitted_receiver={a+u*out.fit_min.x+v*out.fit_min.y,u*sx,v*sy};

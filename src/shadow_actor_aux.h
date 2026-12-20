@@ -111,7 +111,7 @@ inline float opacity(std::uint32_t flags,std::uint32_t alpha_word) noexcept {
     return std::isfinite(a)?std::clamp(a,0.0f,1.0f):1.0f;
 }
 inline unsigned mask_alpha(float a) noexcept {
-    return static_cast<unsigned>(128.0f*std::clamp(a,0.0f,1.0f)+0.5f);
+    return static_cast<unsigned>(shadow_receiver_observation::shadow_peak_alpha*std::clamp(a,0.0f,1.0f)+0.5f);
 }
 // The high-detail native quad is oriented using the actor's matrix,
 // not the ray-hit normal. For wall-crawl and scripted poses, rebuild on the actual

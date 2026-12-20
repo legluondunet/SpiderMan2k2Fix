@@ -1297,7 +1297,7 @@ bool install_shadow_draw_trial(std::uint32_t base,bool actors) noexcept {
     return true;
 }
 bool shadow_upload_mask_for(void* d,void*& bound_device,void*& bound_texture,const std::array<std::uint8_t,
-    shadow_receiver_observation::mask_size*shadow_receiver_observation::mask_size>& mask,unsigned alpha=128) noexcept {
+    shadow_receiver_observation::mask_size*shadow_receiver_observation::mask_size>& mask,unsigned alpha=shadow_receiver_observation::shadow_peak_alpha) noexcept {
     using namespace shadow_receiver_observation;
     // Remain bound to the initial device for this experiment. Managed
     // textures survive Reset; a replacement device falls back to native.
@@ -1315,10 +1315,12 @@ bool shadow_upload_mask_for(void* d,void*& bound_device,void*& bound_texture,con
     if(FAILED(method<Lock>(bound_texture,16)(bound_texture,0,&locked,nullptr,0)))return false;
     const bool valid=locked.bits&&locked.pitch>=INT(mask_size*4);
     if(valid) {
+        ShadowMask coverage{};
+        soften_mask(mask,coverage);
         for(unsigned y=0;y<mask_size;++y) {
             std::array<std::uint32_t,mask_size> row{};
             for(unsigned x=0;x<mask_size;++x)
-                row[x]=mask[y*mask_size+x]?((std::min)(alpha,128u)<<24):0u;
+                row[x]=coverage_alpha(coverage[y*mask_size+x],alpha)<<24;
             std::memcpy(static_cast<unsigned char*>(locked.bits)+std::size_t(y)*locked.pitch,
                 row.data(),row.size()*sizeof(row[0]));
         }
