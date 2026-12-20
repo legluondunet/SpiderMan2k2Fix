@@ -19,6 +19,7 @@
 #include "shadow_receiver_observation.h"
 #include "shadow_draw_trial.h"
 #include "shadow_actor_trial.h"
+#include "shadow_actor_skin.h"
 #include "video_information.h"
 #include "video_menu_lock.h"
 #include "video_information_render.h"
@@ -1361,6 +1362,10 @@ struct ActorShadowRuntime {
     unsigned long submits=0,raw=0,skins=0,paired=0,uploaded=0,applied=0,
         early_applied=0,rejected=0,pose_mismatch=0,overflow_frames=0,capacity_dropped=0;
     unsigned last_candidates=0,last_paired=0,last_ready=0,peak_ready=0;
+    unsigned budget=shadow_actor_skin::max_frame_vertices;
+    unsigned long expanded=0,expand_read_failed=0,expand_unsupported=0,expand_budget=0,
+        expand_invalid_matrix=0,expand_invalid_vertex=0,native_calls=0,native_unmatched=0,native_captures=0,reference_attempts=0,reference_matches=0;
+    float reference_error=-1.0f;
 };
 ActorShadowRuntime actor_shadows;
 bool shadow_actor_is_player(std::uint32_t root) noexcept {
@@ -1379,7 +1384,26 @@ void __cdecl shadow_actor_submit(std::uint32_t root,std::uint32_t mesh,
         words[16]<0x10000)return;
     auto& t=actor_shadows;
     ++t.submits;
-    t.index.submit({root,mesh,words[16]});
+    const auto i=t.index.submit({root,mesh,words[16]});
+    if(i==shadow_actor_trial::missing)return;
+    const bool player=shadow_actor_is_player(root);
+    // Compare the independent expansion against the native player CPU stream
+    // once, without affecting the validated player shadow path.
+    if(player&&(t.reference_matches||t.reference_attempts>=120))return;
+    if(player)++t.reference_attempts;
+    auto& data=t.data[i];
+    try {
+        using R=shadow_actor_skin::Result;
+        const auto result=shadow_actor_skin::expand(mesh,words[16],shadow_trial_read,
+            t.budget,data.skin,data.vertices);
+        if(result==R::ok) {
+            if(!player){t.index[i].skins=1;++t.skins;++t.expanded;}
+        } else if(result==R::read_failed)++t.expand_read_failed;
+        else if(result==R::budget)++t.expand_budget;
+        else if(result==R::invalid_matrix)++t.expand_invalid_matrix;
+        else if(result==R::invalid_vertex)++t.expand_invalid_vertex;
+        else ++t.expand_unsupported;
+    } catch(...) {data.skin.clear();data.vertices=0;++t.expand_read_failed;}
 }
 void __cdecl shadow_actor_skin(std::uint32_t mesh,std::uint32_t queued,
     std::uint32_t unused) noexcept {
@@ -1390,11 +1414,31 @@ void __cdecl shadow_actor_skin(std::uint32_t mesh,std::uint32_t queued,
     std::uint32_t pose=0;
     if(!shadow_trial_read(queued+0x104,&pose,4)||!pose)return;
     auto& t=actor_shadows;
+    ++t.native_calls;
     const auto i=t.index.skin(mesh,pose);
-    if(i==shadow_actor_trial::missing||shadow_actor_is_player(t.index[i].key.root))return;
-    if(++t.index[i].skins!=1)return;
+    if(i==shadow_actor_trial::missing){++t.native_unmatched;return;}
     auto& data=t.data[i];
-    data.skin.clear();data.vertices=0;
+    const bool player=shadow_actor_is_player(t.index[i].key.root);
+    if(player) {
+        if(!data.vertices||t.reference_matches)return;
+        try {
+            std::vector<std::uint32_t> native(data.skin.size());
+            if(!shadow_trial_read(shadow_observation::skin_source,native.data(),native.size()*4))return;
+            float max_error=0;
+            for(unsigned v=0;v<data.vertices;++v)for(unsigned j=0;j<3;++j) {
+                float a=0,b=0;const auto index=std::size_t(v)*6+j;
+                std::memcpy(&a,&data.skin[index],4);std::memcpy(&b,&native[index],4);
+                if(!std::isfinite(a)||!std::isfinite(b))return;
+                max_error=(std::max)(max_error,std::fabs(a-b));
+            }
+            t.reference_error=max_error;
+            if(max_error<0.01f)++t.reference_matches;
+        }catch(...){}
+        return;
+    }
+    if(data.vertices)return; // independent snapshot already available
+    if(t.index[i].skins)return;
+    auto& entry=t.index[i];
     std::uint32_t vertices=0,bones=0;
     if(!shadow_trial_read(mesh+4,&vertices,4)||!vertices||
         vertices>shadow_observation::skin_max_vertices||
@@ -1404,7 +1448,7 @@ void __cdecl shadow_actor_skin(std::uint32_t mesh,std::uint32_t queued,
         if(!shadow_trial_read(shadow_observation::skin_source,data.skin.data(),data.skin.size()*4)) {
             data.skin.clear();return;
         }
-        data.vertices=vertices;++t.skins;
+        data.vertices=vertices;entry.skins=1;++t.skins;++t.native_captures;
     } catch(...) {data.skin.clear();}
 }
 std::uint32_t shadow_actor_material(std::uint32_t root,std::uint32_t vertices,
@@ -1475,7 +1519,7 @@ void prepare_actor_shadows(void* d) noexcept {
         }catch(...) {++t.rejected;}
     }
     t.peak_ready=(std::max)(t.peak_ready,t.last_ready);
-    t.index.reset();
+    t.index.reset();t.budget=shadow_actor_skin::max_frame_vertices;
     // Invalidate captured geometry after every frame, including failed
     // captures and transitions. Keep allocated capacity for later frames.
     for(auto& data:t.data){data.vertices=0;data.raw_valid=false;data.skin.clear();}
@@ -1747,7 +1791,7 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
     if(actors_requested&&!reported_actors) {
         reported_actors=true;
         try{log_line(std::string("shadow_actor_probe=")+(draw_installed&&shadow_actors_enabled?
-            "installed private_actor_materials":"rejected signature_startup_or_draw_probe")+"\n",true);}catch(...){}
+            "installed private_actor_materials submit_pose_expansion":"rejected signature_startup_or_draw_probe")+"\n",true);}catch(...){}
     }
     static bool reported_draw=false;
     if(draw_requested&&!reported_draw) {
@@ -1883,6 +1927,12 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
             const auto& a=actor_shadows;
             line<<" actor_submit_total="<<a.submits<<" actor_raw_total="<<a.raw
                 <<" actor_skin_total="<<a.skins<<" actor_pair_total="<<a.paired
+                <<" actor_expand_total="<<a.expanded<<" actor_expand_read_failed="<<a.expand_read_failed
+                <<" actor_expand_unsupported="<<a.expand_unsupported<<" actor_expand_budget="<<a.expand_budget
+                <<" actor_expand_invalid_matrix="<<a.expand_invalid_matrix<<" actor_expand_invalid_vertex="<<a.expand_invalid_vertex
+                <<" actor_native_calls="<<a.native_calls<<" actor_native_unmatched="<<a.native_unmatched
+                <<" actor_native_captures="<<a.native_captures<<" actor_reference_matches="<<a.reference_matches
+                <<" actor_reference_error="<<a.reference_error
                 <<" actor_upload_total="<<a.uploaded<<" actor_applied_total="<<a.applied
                 <<" actor_early_applied_total="<<a.early_applied<<" actor_rejected_total="<<a.rejected
                 <<" actor_pose_mismatch_total="<<a.pose_mismatch
