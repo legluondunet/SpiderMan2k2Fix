@@ -89,6 +89,20 @@ inline bool wall_hit(Point a,Point b,Point p,Point normal) noexcept {
     // Near, forward, on the actual ray, and on the side facing the actor.
     return t>0.01&&t<=1.01&&dot(error,error)<0.0025&&dot(n,h)<-0.02;
 }
+// The engine already casts along the right axis for normal wall-crawl
+// gameplay. Preserve such a contact (including one at the ray origin)
+// rather than unnecessarily re-querying collision. Reject the distant
+// vertically displaced hits observed in the opening cutscene.
+inline bool nearby_wall_contact(Point start,Point hit,Point normal) noexcept {
+    using namespace shadow_projection;
+    const Vec3 a{start[0],start[1],start[2]},p{hit[0],hit[1],hit[2]},
+        n{normal[0],normal[1],normal[2]};
+    const auto d=a-p;
+    const auto nn=dot(n,n);
+    return finite(a)&&finite(p)&&finite(n)&&nn>=0.25&&nn<=4&&
+        std::abs(n.y)<=0.35*std::sqrt(nn)&&std::abs(d.y)<=0.15&&
+        dot(d,d)<=1.5*1.5&&dot(d,n)>=-0.02*std::sqrt(nn);
+}
 // Final model tint: bit 0 selects RGBA at parameters +0x10.
 // A zero-alpha caster must not leave a native shadow quad behind.
 inline float opacity(std::uint32_t flags,std::uint32_t alpha_word) noexcept {
@@ -100,7 +114,7 @@ inline unsigned mask_alpha(float a) noexcept {
     return static_cast<unsigned>(128.0f*std::clamp(a,0.0f,1.0f)+0.5f);
 }
 // The high-detail native quad is oriented using the actor's matrix,
-// not the ray-hit normal. For scripted poses, rebuild on the actual
+// not the ray-hit normal. For wall-crawl and scripted poses, rebuild on the actual
 // surface plane, retaining the native receiver size and winding.
 inline bool surface_stream(shadow_draw_trial::Stream& stream,Point hit,Point normal,bool wall) noexcept {
     using namespace shadow_projection;

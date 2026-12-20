@@ -109,5 +109,16 @@ int main() {
     const auto wall=shadow_draw_trial::receiver(shadow_draw_trial::capture(stream));
     if(std::abs(wall.origin.z+0.005)>0.00001||std::abs(wall.edge_u.z)>0.00001||
         std::abs(wall.edge_v.z)>0.00001||shadow_projection::cross(wall.edge_u,wall.edge_v).z<=0)return 34;
+    // A native wall contact at the crawler's height may be kept even
+    // with essentially no separation from the wall. A far-below intro
+    // hit, wrong-facing normal, ground or distant contact is rejected.
+    const Point crawler{14.0f,136.9f,-13.1f},surface{14.0f,136.9f,-13.6165f};
+    const Point outward{0,0,1};
+    if(!nearby_wall_contact(crawler,surface,outward)||
+        !nearby_wall_contact(surface,surface,outward)||
+        nearby_wall_contact(crawler,surface,{0,0,-1})||
+        nearby_wall_contact(crawler,surface,{0,1,0})||
+        nearby_wall_contact(start,{wp[0],wp[1]-3,wp[2]},wn)||
+        nearby_wall_contact(crawler,{surface[0],surface[1],surface[2]-2},outward))return 35;
     return 0;
 }
