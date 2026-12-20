@@ -1289,7 +1289,7 @@ bool install_shadow_draw_trial(std::uint32_t base,bool actors) noexcept {
     return true;
 }
 bool shadow_upload_mask_for(void* d,void*& bound_device,void*& bound_texture,const std::array<std::uint8_t,
-    shadow_receiver_observation::mask_size*shadow_receiver_observation::mask_size>& mask) noexcept {
+    shadow_receiver_observation::mask_size*shadow_receiver_observation::mask_size>& mask,unsigned alpha=128) noexcept {
     using namespace shadow_receiver_observation;
     // Remain bound to the initial device for this experiment. Managed
     // textures survive Reset; a replacement device falls back to native.
@@ -1310,7 +1310,7 @@ bool shadow_upload_mask_for(void* d,void*& bound_device,void*& bound_texture,con
         for(unsigned y=0;y<mask_size;++y) {
             std::array<std::uint32_t,mask_size> row{};
             for(unsigned x=0;x<mask_size;++x)
-                row[x]=mask[y*mask_size+x]?0x80000000u:0u;
+                row[x]=mask[y*mask_size+x]?((std::min)(alpha,128u)<<24):0u;
             std::memcpy(static_cast<unsigned char*>(locked.bits)+std::size_t(y)*locked.pitch,
                 row.data(),row.size()*sizeof(row[0]));
         }
@@ -1344,13 +1344,15 @@ struct ActorShadowData {
     shadow_draw_trial::RawQuad raw{};
     std::vector<std::uint32_t> skin;
     unsigned vertices=0;
-    bool raw_valid=false;
+    float opacity=1.0f;
+    bool raw_valid=false,early=false,receiver_valid=false;
+    shadow_actor_aux::Point hit{},normal{};
 };
 struct ActorShadowPlan {
     shadow_actor_trial::Key key{};
     shadow_draw_trial::RawQuad previous{};
     shadow_projection::Vec2 lo{},hi{};
-    bool ready=false,applied_this_frame=false;
+    bool ready=false,applied_this_frame=false,early=false;
     void* device=nullptr;
     void* texture=nullptr;
     alignas(4) std::array<std::uint32_t,0x54/4> wrapper{};
@@ -1366,7 +1368,9 @@ struct ActorShadowRuntime {
     unsigned budget=shadow_actor_skin::max_frame_vertices;
     unsigned long expanded=0,expand_read_failed=0,expand_unsupported=0,expand_budget=0,
         expand_invalid_matrix=0,expand_invalid_vertex=0,native_calls=0,native_unmatched=0,native_captures=0,reference_attempts=0,reference_matches=0;
-    float reference_error=-1.0f;
+    float reference_error=-1.0f,min_opacity=1.0f;
+    void* device=nullptr;
+    unsigned long faded=0,invisible=0,ray_hidden=0,blob_invisible=0,early_aligned=0,early_current=0,early_rejected=0;
     unsigned long blob_visits=0,blob_hidden=0,early_ray_calls=0,early_ray_misses=0,early_ray_retries=0,early_ray_hits=0;
 };
 ActorShadowRuntime actor_shadows;
@@ -1389,11 +1393,17 @@ void __cdecl shadow_actor_submit(std::uint32_t root,std::uint32_t mesh,
     const auto i=t.index.submit({root,mesh,words[16]});
     if(i==shadow_actor_trial::missing)return;
     const bool player=shadow_actor_is_player(root);
+    auto& data=t.data[i];
+    data.opacity=shadow_actor_aux::opacity(words[0],words[7]);
+    if(!player) {
+        t.min_opacity=(std::min)(t.min_opacity,data.opacity);
+        if(data.opacity<1.0f)++t.faded;
+        if(!shadow_actor_aux::mask_alpha(data.opacity)){++t.invisible;return;}
+    }
     // Compare the independent expansion against the native player CPU stream
     // once, without affecting the validated player shadow path.
     if(player&&(t.reference_matches||t.reference_attempts>=120))return;
     if(player)++t.reference_attempts;
-    auto& data=t.data[i];
     try {
         using R=shadow_actor_skin::Result;
         const auto result=shadow_actor_skin::expand(mesh,words[16],shadow_trial_read,
@@ -1438,7 +1448,7 @@ void __cdecl shadow_actor_skin(std::uint32_t mesh,std::uint32_t queued,
         }catch(...){}
         return;
     }
-    if(data.vertices)return; // independent snapshot already available
+    if(!shadow_actor_aux::mask_alpha(data.opacity)||data.vertices)return; // no invisible caster or duplicate capture
     if(t.index[i].skins)return;
     auto& entry=t.index[i];
     std::uint32_t vertices=0,bones=0;
@@ -1453,6 +1463,26 @@ void __cdecl shadow_actor_skin(std::uint32_t mesh,std::uint32_t queued,
         data.vertices=vertices;entry.skins=1;++t.skins;++t.native_captures;
     } catch(...) {data.skin.clear();}
 }
+// Use a private native texture wrapper/material for this consumed plan.
+std::uint32_t shadow_actor_apply(ActorShadowPlan& p,std::uint32_t vertices,
+    std::uint32_t native_material,const shadow_draw_trial::Stream& stream) noexcept {
+    using namespace shadow_draw_trial;
+    if(!p.texture||!shadow_trial_writable(vertices,sizeof(stream)))return 0;
+    std::array<std::uint32_t,0xe8/4> material{};
+    std::array<std::uint32_t,0x54/4> wrapper{};
+    if(!shadow_trial_read(native_material,material.data(),sizeof(material))||
+        !shadow_trial_read(material[1],wrapper.data(),sizeof(wrapper))||
+        wrapper[0]!=0||!wrapper[6]||!wrapper[2]||!wrapper[3]||
+        wrapper[2]>4096||wrapper[3]>4096)return 0;
+    wrapper[2]=wrapper[3]=mask_size;
+    wrapper[6]=shadow_address(p.texture);
+    p.wrapper=wrapper;
+    material[1]=shadow_address(p.wrapper.data());
+    p.material=material;
+    std::memcpy(reinterpret_cast<void*>(std::uintptr_t(vertices)),stream.data(),sizeof(stream));
+    p.applied_this_frame=true;
+    return shadow_address(p.material.data());
+}
 std::uint32_t shadow_actor_material(std::uint32_t root,std::uint32_t vertices,
     std::uint32_t native_material) noexcept {
     using namespace shadow_draw_trial;
@@ -1460,36 +1490,70 @@ std::uint32_t shadow_actor_material(std::uint32_t root,std::uint32_t vertices,
     auto& t=actor_shadows;
     const auto i=t.index.root(root);
     if(i==shadow_actor_trial::missing)return 0;
-    auto& entry=t.index[i];
+    auto& entry=t.index[i];auto& data=t.data[i];
     if(++entry.receivers!=1)return 0;
     Stream stream{};
     if(!shadow_trial_read(vertices,stream.data(),sizeof(stream)))return 0;
-    t.data[i].raw=capture(stream);t.data[i].raw_valid=true;++t.raw;
+    data.raw=capture(stream);data.raw_valid=true;++t.raw;
+    if(data.early) {
+        // Intro poses may tilt sharply between frames. Use the actual
+        // receiver plane and the already-expanded CURRENT pose instead
+        // of transporting the previous pose's mask with the actor.
+        if(!t.device||!data.receiver_valid||!data.vertices||
+            !shadow_actor_aux::ground_stream(stream,data.hit,data.normal)) {
+            ++t.early_rejected;return 0;
+        }
+        ++t.early_aligned;
+        ActorShadowPlan* p=nullptr;
+        for(auto& q:t.plans)if(!q.applied_this_frame&&q.key.root==root) {p=&q;break;}
+        if(!p)for(auto& q:t.plans)if(!q.applied_this_frame&&!q.ready) {p=&q;break;}
+        if(!p){++t.early_rejected;return 0;}
+        p->ready=false;
+        try {
+            const auto aligned=capture(stream);
+            std::array<std::uint8_t,mask_size*mask_size> mask{};
+            const auto result=observe(entry.key.mesh,data.skin.data(),data.vertices,
+                aligned.data(),shadow_trial_read,true,&mask);
+            if(!result.mask_valid||!result.fit_valid||!result.pixels||result.border_pixels||
+                !reshape(stream,aligned,result.fit_min,result.fit_max)||
+                !shadow_upload_mask_for(t.device,p->device,p->texture,mask,shadow_actor_aux::mask_alpha(data.opacity))) {
+                ++t.early_rejected;return 0;
+            }
+            p->key=entry.key;p->previous=aligned;p->lo=result.fit_min;p->hi=result.fit_max;
+            const auto material=shadow_actor_apply(*p,vertices,native_material,stream);
+            if(!material){++t.early_rejected;return 0;}
+            p->early=true;++t.uploaded;++t.applied;++t.early_applied;++t.early_current;
+            return material;
+        }catch(...){++t.early_rejected;return 0;}
+    }
     for(auto& p:t.plans) {
         if(!p.ready||p.key.root!=root||p.key.mesh!=entry.key.mesh)continue;
         // A plan is consumed at most once in the next frame, never
         // assigned by spatial proximity or to a different root/mesh.
         p.ready=false;
         if(p.key.pose!=entry.key.pose) {++t.pose_mismatch;return 0;}
-        if(!p.texture||!reshape(stream,p.previous,p.lo,p.hi)||
-            !shadow_trial_writable(vertices,sizeof(stream))) {++t.rejected;return 0;}
-        std::array<std::uint32_t,0xe8/4> material{};
-        std::array<std::uint32_t,0x54/4> wrapper{};
-        if(!shadow_trial_read(native_material,material.data(),sizeof(material))||
-            !shadow_trial_read(material[1],wrapper.data(),sizeof(wrapper))||
-            wrapper[0]!=0||!wrapper[6]||!wrapper[2]||!wrapper[3]||
-            wrapper[2]>4096||wrapper[3]>4096) {++t.rejected;return 0;}
-        wrapper[2]=wrapper[3]=mask_size;
-        wrapper[6]=shadow_address(p.texture);
-        p.wrapper=wrapper;
-        material[1]=shadow_address(p.wrapper.data());
-        p.material=material;
-        std::memcpy(reinterpret_cast<void*>(std::uintptr_t(vertices)),stream.data(),sizeof(stream));
-        ++t.applied;p.applied_this_frame=true;
-        if(InterlockedCompareExchange(&shadow_skin_captures,0,0)==0)++t.early_applied;
-        return shadow_address(p.material.data());
+        if(!p.texture||!reshape(stream,p.previous,p.lo,p.hi)) {++t.rejected;return 0;}
+        const auto material=shadow_actor_apply(p,vertices,native_material,stream);
+        if(!material){++t.rejected;return 0;}
+        ++t.applied;
+        return material;
     }
     return 0;
+}
+// The root's packed tint is also available before model submission,
+// when the native drop-shadow attachment is updated by the simulation.
+bool shadow_actor_invisible(std::uint32_t root) noexcept {
+    using namespace shadow_actor_trial;
+    if(root<0x10000||root>0xffffff00u||shadow_actor_is_player(root))return false;
+    auto& t=actor_shadows;
+    const auto i=t.index.root(root);
+    bool known=i!=missing;
+    if(known&&!shadow_actor_aux::mask_alpha(t.data[i].opacity))return true;
+    if(!known)for(const auto& p:t.plans)if(p.key.root==root){known=true;break;}
+    if(!known)return false;
+    std::uint32_t color=0,tint=0,rgba=0;
+    return shadow_trial_read(root+0x94,&color,4)&&color>=0x10000&&color<=0xffffffebu&&
+        shadow_trial_read(color+0x14,&tint,4)&&shadow_trial_read(tint,&rgba,4)&&(rgba>>24)==0;
 }
 // The standard shadow entity is a separate native path (dropshadow).
 // Its update at 0x785926 receives a character component in ESI (root+4)
@@ -1507,6 +1571,9 @@ std::uint32_t __cdecl shadow_actor_hide_blob(std::uint32_t component,std::uint32
         !shadow_trial_read(record,attachment.data(),sizeof(attachment))||
         attachment[0]<0x10000||attachment[1]<0x10000||shadow_actor_is_player(root)||
         shadow_actor_is_player(attachment[0]))return 0;
+    if(shadow_actor_invisible(root)||shadow_actor_invisible(attachment[0])) {
+        ++t.blob_hidden;++t.blob_invisible;return 1;
+    }
     for(const auto& plan:t.plans) {
         if(shadow_actor_aux::replaces_blob(root,plan.key.root,plan.ready,plan.applied_this_frame)||
            shadow_actor_aux::replaces_blob(attachment[0],plan.key.root,plan.ready,plan.applied_this_frame)) {
@@ -1515,32 +1582,66 @@ std::uint32_t __cdecl shadow_actor_hide_blob(std::uint32_t component,std::uint32
     }
     return 0;
 }
-// Native high-resolution receiver: original four-unit ray is always
-// attempted first. Before the controllable player is established, retry
-// missing receivers for the unique animated actor against native geometry.
+// The standard native drop-shadow path uses collision flags 0x2003
+// (terrain + eligible static collision objects). The old four-unit
+// high-detail query uses 5 and can miss the scripted scene's geometry.
 std::uint32_t __cdecl shadow_actor_receiver_ray(std::uint32_t root,const std::uint32_t* args) noexcept {
     using Ray=unsigned char (__cdecl*)(std::uint32_t,std::uint32_t,std::uint32_t,std::uint32_t,
         std::uint32_t,std::uint32_t,std::uint32_t,std::uint32_t);
     const auto native=reinterpret_cast<Ray>(std::uintptr_t(0x408297));
-    bool early=false;
-    if(shadow_actor_context()&&InterlockedCompareExchange(&shadow_skin_captures,0,0)==0&&
-        actor_shadows.index.size()==1) {
-        const auto i=actor_shadows.index.root(root);
-        early=i!=shadow_actor_trial::missing&&actor_shadows.data[i].vertices!=0;
+    auto& t=actor_shadows;
+    ActorShadowData* data=nullptr;
+    if(shadow_actor_context()) {
+        if(shadow_actor_invisible(root)){++t.ray_hidden;return 0;}
+        if(InterlockedCompareExchange(&shadow_skin_captures,0,0)==0&&t.index.size()==1) {
+            const auto i=t.index.root(root);
+            if(i!=shadow_actor_trial::missing&&t.data[i].vertices!=0&&!shadow_actor_is_player(root))
+                data=&t.data[i];
+        }
     }
-    if(early)++actor_shadows.early_ray_calls;
-    const auto hit=native(args[0],args[1],args[2],args[3],args[4],args[5],args[6],args[7]);
-    if(hit||!early)return hit;
-    ++actor_shadows.early_ray_misses;
+    const auto native_hit=native(args[0],args[1],args[2],args[3],args[4],args[5],args[6],args[7]);
+    if(!data)return native_hit;
+    data->early=true;
+    ++t.early_ray_calls;
+    auto hit=native_hit;
     shadow_actor_aux::Point start{},end{},a{},b{};
-    if(args[3]!=5||!shadow_trial_read(args[0],start.data(),sizeof(start))||
-        !shadow_trial_read(args[1],end.data(),sizeof(end))||
-        !shadow_actor_aux::retry_segment(start,end,a,b))return 0;
-    ++actor_shadows.early_ray_retries;
-    const auto retry=native(shadow_address(a.data()),shadow_address(b.data()),args[2],args[3],
-        args[4],args[5],args[6],args[7]);
-    if(retry)++actor_shadows.early_ray_hits;
-    return retry;
+    const bool segment=shadow_trial_read(args[0],start.data(),sizeof(start))&&
+        shadow_trial_read(args[1],end.data(),sizeof(end));
+    if(!hit) {
+        ++t.early_ray_misses;
+        // Real geometry only. Avoid the ineffective 24-unit extension
+        // with the identical filter; use the game's other shadow filter.
+        if(segment&&args[3]==5&&args[2]&&shadow_actor_aux::retry_segment(start,end,a,b)) {
+            ++t.early_ray_retries;
+            shadow_actor_aux::Point p{},n{};
+            std::uint32_t owner=0;
+            const auto retry=native(shadow_address(a.data()),shadow_address(b.data()),args[2],0x2003,
+                shadow_address(p.data()),shadow_address(n.data()),0,shadow_address(&owner));
+            if(retry&&std::isfinite(p[0])&&std::isfinite(p[1])&&std::isfinite(p[2])&&
+                std::abs(p[0]-start[0])<0.1f&&std::abs(p[2]-start[2])<0.1f&&
+                p[1]>=b[1]-0.01f&&p[1]<=a[1]+0.01f&&std::isfinite(n[1])&&std::abs(n[1])>=0.65f&&
+                shadow_trial_writable(args[4],sizeof(p))&&shadow_trial_writable(args[5],sizeof(n))&&
+                (!args[7]||shadow_trial_writable(args[7],sizeof(owner)))) {
+                std::memcpy(reinterpret_cast<void*>(std::uintptr_t(args[4])),p.data(),sizeof(p));
+                std::memcpy(reinterpret_cast<void*>(std::uintptr_t(args[5])),n.data(),sizeof(n));
+                if(args[7])std::memcpy(reinterpret_cast<void*>(std::uintptr_t(args[7])),&owner,sizeof(owner));
+                ++t.early_ray_hits;hit=retry;
+            }
+        }
+    }
+    data->receiver_valid=hit&&shadow_trial_read(args[4],data->hit.data(),sizeof(data->hit))&&
+        shadow_trial_read(args[5],data->normal.data(),sizeof(data->normal));
+    if(t.early_ray_calls<=1||t.early_ray_calls%100==0)try {
+        std::ostringstream line;
+        line<<"shadow_intro_receiver call="<<t.early_ray_calls<<" sector=0x"<<std::hex<<args[2]<<std::dec
+            <<" native_hit="<<unsigned(native_hit)<<" hit="<<unsigned(hit)
+            <<" start="<<start[0]<<","<<start[1]<<","<<start[2]
+            <<" end="<<end[0]<<","<<end[1]<<","<<end[2];
+        if(data->receiver_valid)line<<" position="<<data->hit[0]<<","<<data->hit[1]<<","<<data->hit[2]
+            <<" normal="<<data->normal[0]<<","<<data->normal[1]<<","<<data->normal[2];
+        line<<"\n";log_line(line.str(),true);
+    }catch(...){}
+    return hit;
 }
 template<class MakeStub>
 bool shadow_install_aux_call(std::uint32_t site,MakeStub make) noexcept {
@@ -1604,12 +1705,16 @@ void prepare_actor_shadows(void* d) noexcept {
     using namespace shadow_actor_trial;
     auto& t=actor_shadows;
     if(GetCurrentThreadId()!=shadow_draw.thread)return;
-    for(auto& p:t.plans){p.ready=false;p.applied_this_frame=false;}
+    t.device=d;
     t.last_candidates=t.index.size();t.last_paired=0;t.last_ready=0;
+    for(auto& p:t.plans){
+        p.ready=p.applied_this_frame&&p.early;p.applied_this_frame=false;p.early=false;
+        if(p.ready)++t.last_ready;
+    }
     if(t.index.overflow())++t.overflow_frames;
     else if(shadow_actor_context())for(unsigned i=0;i<t.index.size();++i) {
         const auto& e=t.index[i];auto& data=t.data[i];
-        if(!e.paired()||t.index.skin(e.key.mesh,e.key.pose)!=i||t.index.root(e.key.root)!=i||
+        if(data.early||!shadow_actor_aux::mask_alpha(data.opacity)||!e.paired()||t.index.skin(e.key.mesh,e.key.pose)!=i||t.index.root(e.key.root)!=i||
             !data.raw_valid||!data.vertices||data.skin.size()!=std::size_t(data.vertices)*6||
             shadow_actor_is_player(e.key.root))continue;
         ++t.paired;++t.last_paired;
@@ -1623,7 +1728,7 @@ void prepare_actor_shadows(void* d) noexcept {
             const auto result=observe(e.key.mesh,data.skin.data(),data.vertices,
                 data.raw.data(),shadow_trial_read,true,&mask);
             if(!result.mask_valid||!result.fit_valid||!result.pixels||result.border_pixels) {++t.rejected;continue;}
-            if(!shadow_upload_mask_for(d,plan->device,plan->texture,mask)) {++t.rejected;continue;}
+            if(!shadow_upload_mask_for(d,plan->device,plan->texture,mask,shadow_actor_aux::mask_alpha(data.opacity))) {++t.rejected;continue;}
             plan->key=e.key;plan->previous=data.raw;plan->lo=result.fit_min;plan->hi=result.fit_max;
             plan->ready=true;++t.uploaded;++t.last_ready;
         }catch(...) {++t.rejected;}
@@ -1632,7 +1737,8 @@ void prepare_actor_shadows(void* d) noexcept {
     t.index.reset();t.budget=shadow_actor_skin::max_frame_vertices;
     // Invalidate captured geometry after every frame, including failed
     // captures and transitions. Keep allocated capacity for later frames.
-    for(auto& data:t.data){data.vertices=0;data.raw_valid=false;data.skin.clear();}
+    for(auto& data:t.data){data.vertices=0;data.opacity=1.0f;data.raw_valid=false;data.early=false;
+        data.receiver_valid=false;data.skin.clear();}
 }
 
 bool install_shadow_milestones(std::uint32_t base,bool skip_quad,bool trace_player,bool trace_skin,bool trace_receiver,bool actors) noexcept {
@@ -2052,6 +2158,10 @@ void observe_native_shadows(void* d,ULONGLONG now) noexcept {
                 <<" actor_blob_visits="<<a.blob_visits<<" actor_blob_hidden="<<a.blob_hidden
                 <<" actor_early_ray_calls="<<a.early_ray_calls<<" actor_early_ray_misses="<<a.early_ray_misses
                 <<" actor_early_ray_retries="<<a.early_ray_retries<<" actor_early_ray_hits="<<a.early_ray_hits
+                <<" actor_faded_submits="<<a.faded<<" actor_invisible_submits="<<a.invisible
+                <<" actor_min_opacity="<<a.min_opacity<<" actor_ray_hidden="<<a.ray_hidden
+                <<" actor_blob_invisible="<<a.blob_invisible<<" actor_early_aligned="<<a.early_aligned
+                <<" actor_early_current="<<a.early_current<<" actor_early_rejected="<<a.early_rejected
                 <<" actor_pose_mismatch_total="<<a.pose_mismatch
                 <<" actor_capacity_dropped="<<a.capacity_dropped<<" actor_overflow_frames="<<a.overflow_frames
                 <<" actor_candidates_frame="<<a.last_candidates<<" actor_paired_frame="<<a.last_paired

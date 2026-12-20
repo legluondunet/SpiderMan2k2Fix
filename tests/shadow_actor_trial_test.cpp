@@ -77,10 +77,22 @@ int main() {
     if(std::uint32_t(0x70000000+blob.size()+operand)!=0x70000100)return 22;
     using namespace shadow_actor_aux;
     Point a{},b{};
-    if(!retry_segment({1,7,3},{1,3,3},a,b)||a!=Point{1,7.25f,3}||b!=Point{1,-17,3})return 23;
-    if(!retry_segment({1,7,3},{5,7,3},a,b)||b!=Point{1,-17,3})return 24;
+    if(!retry_segment({1,7,3},{1,3,3},a,b)||a!=Point{1,7.25f,3}||b!=Point{1,-1,3})return 23;
+    if(!retry_segment({1,7,3},{5,7,3},a,b)||b!=Point{1,-1,3})return 24;
     if(retry_segment({1,7,3},{1,7,3},a,b)||retry_segment({1,7,3},{1,-40,3},a,b))return 25;
     if(!replaces_blob(1,1,true,false)||!replaces_blob(1,1,false,true)||
        replaces_blob(1,1,false,false)||replaces_blob(1,2,true,true))return 26;
+    float half=0.5f;std::memcpy(&operand,&half,4);
+    if(opacity(0,0)!=1||opacity(1,0)!=0||opacity(1,operand)!=half||
+        mask_alpha(half)!=64||mask_alpha(0)!=0||mask_alpha(1)!=128)return 27;
+    shadow_draw_trial::Stream stream{};
+    const float tilted[4][3]{{-1,-1,-1},{-1,1,1},{1,-1,-1},{1,1,1}};
+    for(unsigned i=0;i<4;++i)std::memcpy(stream.data()+6*i,tilted[i],12);
+    if(!ground_stream(stream,{0,0,0},{0,1,0}))return 28;
+    const auto aligned=shadow_draw_trial::receiver(shadow_draw_trial::capture(stream));
+    if(std::abs(aligned.origin.y-0.005)>0.00001||
+        std::abs(aligned.edge_u.y)>0.00001||std::abs(aligned.edge_v.y)>0.00001||
+        shadow_projection::cross(aligned.edge_u,aligned.edge_v).y>=0)return 29;
+    if(ground_stream(stream,{0,0,0},{1,0,0})||ground_stream(stream,{0,10,0},{0,1,0}))return 30;
     return 0;
 }
