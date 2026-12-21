@@ -78,6 +78,7 @@ FPSLimit=60
 [Features]
 LoadingTipsDuration=5000
 LoadingWaitDuration=2500
+Vibration=1
 
 [Debug]
 Log=0
@@ -93,6 +94,10 @@ The combined standard widescreen profile uses two independent minimum display du
 - `LoadingWaitDuration=2500`: illustrated loading screens, including Please Wait without a recognized tip.
 
 Both are integer milliseconds from 0 to 30000. Zero disables the corresponding extra hold. Existing INIs receive only missing keys on the integrated launch; invalid values are reported rather than silently overwritten. Time already spent displaying the recognized screen counts toward the minimum; there is no extra wait for a long enough load. The final image is held only at the tested native loading boundary, with early Enter/Space continuation and release on focus/device loss or pending messages. F7 and F9 remain available. These settings also apply to the combined standard widescreen candidate and its explicit combined trial. They apply to modernized standard 4:3 as well; they do not apply to the explicit classic comparison command.
+
+### Controller vibration
+
+The standard profile forwards the original game's vibration effects to the selected SDL3 gamepad. `[Features] Vibration=1` (default) enables them; `0` disables them. The launcher INI is authoritative at startup and when the game recreates its internal settings. Changing **Controller Vibration** in the original Control Options menu immediately saves the new value to the same INI, including when logging is disabled. Edit the file with the game closed. Existing INIs receive the missing key only. The obsolete Mouse Sensitivity row is removed from the supported pause Options scripts while retaining both camera settings.
 
 ### Standalone D3D8 presentation probe
 

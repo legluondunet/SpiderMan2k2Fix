@@ -50,6 +50,7 @@
 #include "keyboard_defaults_patch.h"
 #include "native_font_patch.h"
 #include "loading_settings.h"
+#include "vibration_settings.h"
 #include "fov_test.h"
 #include "menu_resources.h"
 #include "script_index.h"
@@ -1501,6 +1502,26 @@ static loading_settings::Settings read_loading_settings(const fs::path& root) {
     }
     return result;
 }
+// The launcher INI is authoritative. Migrate only the missing key and
+// reject invalid values without changing other user preferences.
+static unsigned read_vibration_setting(const fs::path& root) {
+    const auto ini=root/L"SpiderMan2k2Fix.ini";
+    require(regular_file(ini),"Missing or unsafe launcher configuration");
+    wchar_t value[32]{};
+    auto n=GetPrivateProfileStringW(vibration_settings::section,vibration_settings::key,L"__missing__",value,32,ini.c_str());
+    if(std::wcscmp(value,L"__missing__")==0) {
+        n=GetPrivateProfileStringW(vibration_settings::section,vibration_settings::key,L"__absent__",value,32,ini.c_str());
+        if(std::wcscmp(value,L"__absent__")==0) {
+            require(WritePrivateProfileStringW(vibration_settings::section,vibration_settings::key,L"1",ini.c_str())!=0,
+                    "Cannot add Features.Vibration to launcher INI");
+            n=GetPrivateProfileStringW(vibration_settings::section,vibration_settings::key,L"",value,32,ini.c_str());
+        }
+    }
+    unsigned enabled=1;
+    require(n<31&&vibration_settings::parse(std::wstring_view(value,n),enabled),
+            "Features.Vibration must be 0 or 1");
+    return enabled;
+}
 static void report_graphics_plan(const graphics::Settings& settings) {
     std::cout<<"graphics_fullscreen_borderless_requested=1\n"
              <<"graphics_aspect_ratio="<<(settings.aspect==graphics::Aspect::automatic?"auto":"4:3")<<"\n"
@@ -2541,6 +2562,8 @@ static int native_launch(launch_profiles::Profile profile,
         }
     }
     const auto loading=options.integrated?read_loading_settings(root):loading_settings::Settings{};
+    const auto vibration=options.integrated?read_vibration_setting(root):1u;
+    if(options.integrated)std::cout<<"vibration_ini="<<vibration<<"\n";
     if(options.integrated)std::cout<<"loading_tips_duration_ms="<<loading.tips_ms<<"\nloading_wait_duration_ms="<<loading.wait_ms<<"\n";
     const bool classic=options.mode==NativeMode::borderless&&options.policy!=movie_fix::Policy::disabled&&
         (options.force_classic||(!options.font_reference&&settings.aspect==graphics::Aspect::classic));
@@ -2614,7 +2637,7 @@ static int native_launch(launch_profiles::Profile profile,
     BOOL created=FALSE;
     DWORD create_error=0;
     {
-        std::optional<ChildTraceEnvironment> env,aspect_env,ui_env,loading_env,tip_duration_env,wait_duration_env,video_lock_env,sdl3_env,sdl3_menu_env,global_geometry_env,screenshot_env;
+        std::optional<ChildTraceEnvironment> env,aspect_env,ui_env,loading_env,tip_duration_env,wait_duration_env,video_lock_env,sdl3_env,sdl3_menu_env,global_geometry_env,screenshot_env,vibration_ini_env;
         if(options.hd) {
             env.emplace(L"SPIDERMAN2K2FIX_MOVIE_TRACE",trace_file.c_str());
             const bool automatic=settings.aspect==graphics::Aspect::automatic;
@@ -2631,6 +2654,7 @@ static int native_launch(launch_profiles::Profile profile,
             if(options.integrated)std::cout<<"video_menu_lock_trial=1 visual_redesign=0\n";
             if(options.integrated) {
                 screenshot_env.emplace(L"SPIDERMAN2K2FIX_SCREENSHOT_ROOT",root.c_str());
+                vibration_ini_env.emplace(L"SPIDERMAN2K2FIX_VIBRATION_INI",(root/L"SpiderMan2k2Fix.ini").c_str());
                 tip_duration_env.emplace(L"SPIDERMAN2K2FIX_LOADING_TIPS_MS",std::to_wstring(loading.tips_ms).c_str());
                 wait_duration_env.emplace(L"SPIDERMAN2K2FIX_LOADING_WAIT_MS",std::to_wstring(loading.wait_ms).c_str());
             }

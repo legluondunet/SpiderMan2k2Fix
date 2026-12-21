@@ -61,3 +61,18 @@ effect is active, avoid extra per-Present scheduler reads.
 
 The original menu and physical On/Off behavior require live validation;
 unit tests cover exact byte edits and preview recognition.
+
+## Build 306 validation and INI persistence
+
+The player verified physical On/Off and the native confirmation preview under
+Wine. The original preference is not persistent across process restarts.
+The launcher now creates/migrates `[Features] Vibration=1` (0 or 1 only)
+and passes the absolute INI path to the integrated child. The runtime
+authenticates the constructor store at 0x5ccaa6 and named VIBRATION setter at
+0x5d6ae0; both redirect through context-preserving stubs that write the master
+value to the original field. Only a setter following the verified controller
+menu's disable call (0x5206f1, authenticated frontend, bounded time window)
+saves a new INI preference. Other native writes and reconstruction use the
+master value. The initial existing object is synchronized and Off also
+disables the native scheduler. No polling-based persistence or editing of
+other keys. Actual restart and live pause menu validation remain required.
