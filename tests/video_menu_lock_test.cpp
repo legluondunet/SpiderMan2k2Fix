@@ -27,6 +27,7 @@ int main() {
     for(auto at:reveal_timing::offsets)
         std::copy(reveal_timing::original.begin(),reveal_timing::original.end(),native_menu.begin()+at);
     mouse_menu::copy_edits(native_menu.data(),false);
+    vibration_menu::copy_edit(native_menu.data(),false);
     std::copy(controller_reference::original.begin(),controller_reference::original.end(),
               native_menu.begin()+controller_reference::offset);
     constexpr std::array<unsigned char,6> keyboard_call{0x09,0x05,0x0b,0x00,0x07,0x00};
@@ -53,6 +54,7 @@ int main() {
     mouse_menu::copy_edits(expected_menu.data(),true);
     controller_reference::copy_edit(expected_menu.data(),true);
     controller_selector::copy_edits(expected_menu.data(),true);
+    vibration_menu::copy_edit(expected_menu.data(),true);
     if(replacement!=expected_menu)return 39;
     constexpr std::array<std::size_t,7> destinations{
         87858+232,101386+616,101386+652,101386+908,
@@ -69,7 +71,7 @@ int main() {
     for(const auto at:{video_menu_lock::edits[0].offset,reveal_timing::offsets[0]+2,
             mouse_menu::edits[0].offset,controller_reference::offset,
             control_font::operands[0].offset+2,frontend_typography::dialog_operands[0].offset+2,
-            controller_selector::edits[0].offset,std::size_t(0)}) {
+            controller_selector::edits[0].offset,vibration_menu::offset,std::size_t(0)}) {
         auto wrong=expected_menu;wrong[at]^=1;
         if(gm::prepare(wrong,baseline,replacement,native_hash)||
            baseline!=native_menu||replacement!=expected_menu)return 41;
@@ -88,6 +90,7 @@ int main() {
     for(auto at:reveal_timing::offsets)mark(at+2,4);
     for(const auto& e:mouse_menu::edits)mark(e.offset,e.length);
     mark(controller_reference::offset,4);
+    mark(vibration_menu::offset,vibration_menu::original.size());
     for(const auto& e:controller_selector::edits)mark(e.offset,e.length);
     for(std::size_t i=0;i<native_menu.size();++i)
         if(!allowed[i]&&replacement[i]!=native_menu[i])return 47;
@@ -103,6 +106,15 @@ int main() {
     for(const auto& e:frontend_typography::dialog_operands) {
         auto wrong=expected_menu;wrong[e.offset+2]^=1;
         if(gm::prepare(wrong,baseline,replacement,native_hash))return 50;
+    }
+    // The setter comes before enable, then the native preview; the
+    // adjacent Off branch and other instructions are never changed.
+    const auto& v=vibration_menu::trial;
+    if(v[0]!=0x03||v[2]!=0x08||v[12]!=0x0a||v[16]!=0x09||
+       v[18]!=0x0a||v[22]!=0x06||v[36]!=0x0a||v[40]!=0x07)return 51;
+    for(std::size_t i=0;i<v.size();++i) {
+        auto wrong=expected_menu;wrong[vibration_menu::offset+i]^=1;
+        if(gm::prepare(wrong,baseline,replacement,native_hash))return 52;
     }
     return 0;
 }

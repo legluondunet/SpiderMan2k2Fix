@@ -57,6 +57,16 @@ int main() {
     if(state.sent!=motor(0.25f)||state.due(179)||!state.due(180))return 12;
     state.clear();
     if(state.owner||state.desired||state.due(1000))return 13;
+    std::array<std::uint32_t,10> preview{0x520540,0x3f800000,0x3e800000,0,0,1,0};
+    if(!menu_preview(preview))return 14;
+    for(unsigned i=0;i<7;++i) {
+        auto wrong=preview;wrong[i]^=1;
+        if(menu_preview(wrong))return 15;
+    }
+    state.preview=true;state.preview_until=250;
+    if(state.expired(249)||!state.expired(250))return 16;
+    state.clear();
+    if(state.preview||state.expired(250))return 17;
     return 0;
 }
 

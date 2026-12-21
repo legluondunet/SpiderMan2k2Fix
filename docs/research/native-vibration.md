@@ -28,3 +28,36 @@ Test with a connected SDL3 controller: allow the intro scene to play, run/jump, 
 ## Build 303 — first trace result and finer guards
 
 Native Windows log 20261220-181819: the controller is recognized as PS4 (VID 054c, PID 09cc) and selected by SDL3. The trace reports `vibration_probe=0/6`, so no event capture was active. This cannot establish whether the game requests vibration. The next build independently checks each thunk and exact destination signature and reports the observed bytes if there is a mismatch. A matching site can be traced even if another independently guarded site differs. It also reports allocation/protection failures and samples the read-only scheduler state when the preferred image base and SSE checks pass, even if no hooks install. The standard rendering, input and vibration behavior remain unchanged; no SDL rumble calls yet.
+
+## Build 305 — native transport validated on Linux/Wine
+
+The 20261221-152606 session installed all eight observation hooks. The native
+scheduler emitted timed effects at amplitude 0.5 (including 0.4 and 0.6
+second effects); 52 SDL3 output/stop calls reported success. The tester
+confirmed physical vibration. The SDL transport forwards the game's own
+amplitude, timing and stop events to the current SDL3 controller rather than
+constructing new effects.
+
+## Default transport and original controller option
+
+The game already initializes its VIBRATION value (game info +0x14dc) to 1.
+The existing Control Options menu exposes Controller Vibration, and the
+native enable handler honors that same value. Preserve the native setting,
+including an existing Off selection; no second INI setting or trial flag.
+Install only the three required guarded transport hooks by default, with
+all eight observation hooks available via VIBRATION_TRACE=1.
+
+The original MENU.SXL activation branch calls enable_vibrator and requests
+the 1.0 / 0.25 second preview before writing VIBRATION=1. Since enable
+checks the existing option, this order can prevent re-enabling from Off.
+Within the already authenticated global menu edit transaction, move the
+original three setter instructions ahead of enable; preserve byte count,
+instruction operands, branches, original Off callback and persistence path.
+Allow only the verified native 0.25 second preview through the SDL menu
+gate, and bound it even if the native scheduler pauses in the frontend.
+Stop active output on native disable/stop, focus loss or ownership change.
+The native preference is also checked while an effect is active. When no
+effect is active, avoid extra per-Present scheduler reads.
+
+The original menu and physical On/Off behavior require live validation;
+unit tests cover exact byte edits and preview recognition.

@@ -195,6 +195,41 @@ inline void copy_edits(unsigned char* p,bool applied) noexcept {
 }
 } // namespace controller_selector
 
+// Native controller_setup::make_selection_main: enabling the vibrator
+// reads the stored VIBRATION value (game info +0x14dc). In the original
+// script the value was updated *after* enable and the 0.25 s preview,
+// so re-enabling from Off could leave the scheduler disabled.
+// Move the existing setter before enable; preserve all instructions,
+// argument values, jump destinations, widget, callbacks and save path.
+namespace vibration_menu {
+inline constexpr std::size_t offset=107090+82;
+inline constexpr std::array<unsigned char,42> original{{
+    0x0a,0x04,0x03,0x00,0x06,0x00, // enable_vibrator
+    0x01,0x1d,0x80,0x3f,0x00,0x00, // 1.0
+    0x01,0x1d,0x80,0x3e,0x00,0x00, // 0.25
+    0x0a,0x04,0x03,0x00,0x07,0x00, // vibrate_controller
+    0x03,0x1d,0x08,0x00,0x00,0x00, // VIBRATION
+    0x01,0x1d,0x80,0x3f,0x00,0x00,
+    0x0a,0x04,0x03,0x00,0x09,0x00  // set_game_info_num
+}};
+inline constexpr auto reordered() noexcept {
+    auto copy=original;
+    for(std::size_t i=0;i<18;++i)copy[i]=original[24+i];
+    for(std::size_t i=0;i<24;++i)copy[18+i]=original[i];
+    return copy;
+}
+inline constexpr auto trial=reordered();
+inline bool matches(const unsigned char* p,std::size_t n,bool applied) noexcept {
+    if(!p||n!=frontend_typography::script_size)return false;
+    const auto& expected=applied?trial:original;
+    return std::equal(expected.begin(),expected.end(),p+offset);
+}
+inline void copy_edit(unsigned char* p,bool applied) noexcept {
+    const auto& bytes=applied?trial:original;
+    std::copy(bytes.begin(),bytes.end(),p+offset);
+}
+} // namespace vibration_menu
+
 // Global-font integration: the non-font edits are independent of
 // the legacy dialog/control font changes. Authenticate the full original
 // script, or reverse exactly this complete edit set and authenticate it.
@@ -203,7 +238,7 @@ namespace global_font_menu {
 inline bool matches(const unsigned char* p,std::size_t n,bool applied) noexcept {
     return operands_match(p,n,applied)&&reveal_timing::matches(p,n,applied)&&
         mouse_menu::matches(p,n,applied)&&controller_reference::matches(p,n,applied)&&
-        controller_selector::matches(p,n,applied)&&
+        controller_selector::matches(p,n,applied)&&vibration_menu::matches(p,n,applied)&&
         control_font::matches(p,n)&&frontend_typography::dialog_operands_match(p,n);
 }
 inline void copy_edits(unsigned char* p,bool applied) noexcept {
@@ -212,6 +247,7 @@ inline void copy_edits(unsigned char* p,bool applied) noexcept {
     mouse_menu::copy_edits(p,applied);
     controller_reference::copy_edit(p,applied);
     controller_selector::copy_edits(p,applied);
+    vibration_menu::copy_edit(p,applied);
 }
 template<class Hash>
 bool prepare(const std::vector<unsigned char>& input,std::vector<unsigned char>& original,

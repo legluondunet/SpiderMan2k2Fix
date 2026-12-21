@@ -24,7 +24,15 @@ inline constexpr std::array<Site,8> sites{{
     {Kind::output,0x4027e8,0x821620,1,"output",{0x83,0xec,0x5c,0x55,0x8b,0xe9,0x8b,0x45,0x00,0xff,0x50,0x44,0x84,0xc0,0x0f,0x84}},
     {Kind::device_stop,0x4065c8,0x8217b0,0,"device_stop",{0x56,0x8b,0xf1,0x8b,0x06,0xff,0x50,0x44,0x84,0xc0,0x74,0x0c,0x8b,0x86,0x98,0x02}}
 }};
-inline constexpr unsigned transport_mask=(1u<<static_cast<unsigned>(Kind::output))|(1u<<static_cast<unsigned>(Kind::device_stop));
+// The timed entry is also needed to identify the native menu's preview.
+inline constexpr unsigned transport_mask=(1u<<static_cast<unsigned>(Kind::timed))|
+    (1u<<static_cast<unsigned>(Kind::output))|(1u<<static_cast<unsigned>(Kind::device_stop));
+inline bool menu_preview(const std::array<std::uint32_t,10>& words) noexcept {
+    // Verified two-argument script handler return PC; exact original
+    // controller_setup preview operands: 1.0, 0.25, 0, 0, 1, 0.
+    return words[0]==0x520540&&words[1]==0x3f800000&&words[2]==0x3e800000&&
+        words[3]==0&&words[4]==0&&words[5]==1&&words[6]==0;
+}
 inline void put(std::uint8_t* p,std::uint32_t word) noexcept {
     for(unsigned i=0;i<4;++i)p[i]=static_cast<std::uint8_t>(word>>(8*i));
 }

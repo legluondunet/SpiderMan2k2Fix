@@ -622,18 +622,21 @@ void stop_rumble(Session& s) noexcept {
     s.rumble.clear();
     if(id)send_rumble(s,id,0,0);
 }
-Id rumble_owner(const Session& s) noexcept {
+Id rumble_owner(const Session& s,bool preview=false) noexcept {
     // Real-time cinematics can render as gameplay or have no menu evidence.
+    const bool context_ok=s.menu_context==MenuContext::none||
+        (preview?(s.menu_context==MenuContext::frontend||s.menu_context==MenuContext::pause):
+            s.menu_context==MenuContext::gameplay);
     if(!s.api.rumble||!s.focused||!s.window||GetForegroundWindow()!=s.window||!s.sampled||
-       GetTickCount64()>s.next_poll+100||!s.previous.ready||!s.previous.owner||
-       (s.menu_context!=MenuContext::gameplay&&s.menu_context!=MenuContext::none))return 0;
+       GetTickCount64()>s.next_poll+100||!s.previous.ready||!s.previous.owner||!context_ok)return 0;
     const auto it=s.api.pads.find(s.previous.owner);
     return it!=s.api.pads.end()&&s.api.connected(it->second.handle)?s.previous.owner:0;
 }
 void refresh_rumble(Session& s) noexcept {
     if(!s.rumble.owner)return;
-    if(rumble_owner(s)!=s.rumble.owner){stop_rumble(s);return;}
+    if(rumble_owner(s,s.rumble.preview)!=s.rumble.owner){stop_rumble(s);return;}
     const auto now=GetTickCount64();
+    if(s.rumble.expired(now)){stop_rumble(s);return;}
     if(s.rumble.due(now)) {
         s.rumble.mark(now);
         send_rumble(s,s.rumble.owner,s.rumble.desired,sdl3_rumble::duration_ms);
@@ -721,7 +724,7 @@ void sample(Session& s,ULONGLONG now,Reporter report) {
     }
     s.cinematic_south=south;
     s.previous=owner;s.previous_sample=effective;s.sampled=true;
-    if(s.rumble.owner&&rumble_owner(s)!=s.rumble.owner)stop_rumble(s);
+    if(s.rumble.owner&&rumble_owner(s,s.rumble.preview)!=s.rumble.owner)stop_rumble(s);
     const auto normalized=sdl3_normalized::convert(effective);
     s.movement.update(normalized,owner.ready?owner.owner:0,
         s.menu_context==MenuContext::gameplay);
@@ -756,10 +759,8 @@ void observe(bool focused,MenuContext context,Reporter report,bool cinematic_ban
             session=candidate.release();
             report(background?"sdl3_runtime=initialized version=3.4.18 scope=read_only background_hint=1\n":
                 "sdl3_runtime=initialized version=3.4.18 scope=read_only background_hint=0\n");
-            wchar_t rumble_trial[4]{};
-            if(GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_VIBRATION_TRIAL",rumble_trial,4)==1&&rumble_trial[0]==L'1')
-                report(std::string("sdl3_vibration_transport=trial export=")+
-                    (session->api.rumble?"available":"missing")+"\n");
+            report(std::string("sdl3_vibration_transport export=")+
+                (session->api.rumble?"available":"missing")+"\n");
         }
         auto& s=*session;
         if(!focused){reset_focus(s,report);return;}
@@ -786,7 +787,7 @@ void observe(bool focused,MenuContext context,Reporter report,bool cinematic_ban
                 " kind="+context_name(context)+"\n");
         }
         s.menu_context=context;
-        if(s.rumble.owner&&rumble_owner(s)!=s.rumble.owner)stop_rumble(s);
+        if(s.rumble.owner&&rumble_owner(s,s.rumble.preview)!=s.rumble.owner)stop_rumble(s);
         install_menu_hook(report);
         install_movement_hook(report);
         install_button_hook(report);
@@ -810,18 +811,28 @@ void observe(bool focused,MenuContext context,Reporter report,bool cinematic_ban
         report("sdl3_runtime=disabled reason=initialization_or_sampling_failure native_input_unchanged=1\n");
     }
 }
-void vibration_output(float level) noexcept {
+void vibration_output(float level,bool preview) noexcept {
     if(!session||owner_thread!=GetCurrentThreadId()||busy)return;
     auto& s=*session;
+    // In real gameplay the coincidentally identical script effect stays
+    // a normal native vibration; only a menu preview gets the exception.
+    preview=preview&&s.menu_context!=MenuContext::gameplay;
     const auto strength=sdl3_rumble::motor(level);
-    const auto id=rumble_owner(s);
+    const auto id=rumble_owner(s,preview);
     if(!strength||!id){stop_rumble(s);return;}
-    if(s.rumble.owner&&s.rumble.owner!=id)stop_rumble(s);
+    if(s.rumble.owner&&(s.rumble.owner!=id||s.rumble.preview!=preview))stop_rumble(s);
     s.rumble.owner=id;s.rumble.desired=strength;
+    if(preview) {
+        s.rumble.preview=true;
+        s.rumble.preview_until=GetTickCount64()+sdl3_rumble::preview_ms;
+    }
     refresh_rumble(s);
 }
 void vibration_stop() noexcept {
     if(session&&owner_thread==GetCurrentThreadId()&&!busy)stop_rumble(*session);
+}
+bool vibration_active() noexcept {
+    return session&&owner_thread==GetCurrentThreadId()&&!busy&&session->rumble.owner;
 }
 void vibration_refresh(bool native_active) noexcept {
     if(!session||owner_thread!=GetCurrentThreadId()||busy)return;
