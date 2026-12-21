@@ -2030,10 +2030,26 @@ bool install_shadow_pass_observation(std::uint32_t base) noexcept {
     // The stubs remain alive until process exit.
     return true;
 }
-// Opt-in scheduler observation: no effect synthesis, SDL hardware call,
-// native input enable, or engine-state write. Install at first Present.
+// Opt-in scheduler observation and SDL transport. Keep the original scheduler
+// and native device calls intact; no effect synthesis or engine-state writes.
 DWORD vibration_thread=0;
-unsigned vibration_events=0;
+unsigned vibration_events=0,vibration_installed_mask=0;
+bool vibration_env_one(const wchar_t* name) noexcept {
+    wchar_t value[4]{};
+    return GetEnvironmentVariableW(name,value,4)==1&&value[0]==L'1';
+}
+bool vibration_trace_enabled() noexcept {
+    static const bool enabled=vibration_env_one(L"SPIDERMAN2K2FIX_VIBRATION_TRACE");
+    return enabled;
+}
+bool vibration_trial_enabled() noexcept {
+    static const bool enabled=vibration_env_one(L"SPIDERMAN2K2FIX_VIBRATION_TRIAL");
+    return enabled;
+}
+bool vibration_transport_ready() noexcept {
+    return vibration_trial_enabled()&&
+        (vibration_installed_mask&vibration_observation::transport_mask)==vibration_observation::transport_mask;
+}
 struct VibrationState {
     bool manager_known=false,object_known=false;
     std::uint32_t manager=0,object=0,flags=0,slot=0,selected=0,device=0,
@@ -2079,21 +2095,35 @@ void vibration_state_fields(std::ostringstream& line,const VibrationState& state
 }
 void __cdecl vibration_event(std::uint32_t kind,std::uint32_t object,std::uint32_t stack) noexcept {
     using namespace vibration_observation;
-    if(GetCurrentThreadId()!=vibration_thread||kind>=sites.size()||vibration_events>=384)return;
+    if(GetCurrentThreadId()!=vibration_thread||kind>=sites.size())return;
     const auto& site=sites[kind];
+    const bool hardware=site.kind==Kind::output||site.kind==Kind::device_stop;
     std::array<std::uint32_t,10> words{};
     if(!shadow_trial_read(stack,words.data(),(site.arguments+1)*4))return;
+    // At device methods ECX is a device rather than the scheduler object.
+    const auto state=vibration_state(hardware?0:object);
+    const bool matching=hardware&&state.manager_known&&state.object_known&&
+        object&&object==state.device;
+    if(vibration_transport_ready()&&matching) {
+        if(site.kind==Kind::device_stop)sdl3_runtime::vibration_stop();
+        else if(state.selected==object&&state.active&&!(state.flags&2u))
+            sdl3_runtime::vibration_output(as_float(words[1]));
+        else sdl3_runtime::vibration_stop();
+    }
+    // Hundreds of idle stop requests are normal. Do not let them exhaust
+    // the diagnostic budget before the real hardware events are observed.
+    if(!vibration_trace_enabled()||vibration_events>=384||
+       (site.kind==Kind::stop&&!state.active))return;
     ++vibration_events;
     try {
         std::ostringstream line;
         line<<"vibration_event tick_ms="<<GetTickCount64()<<" kind="<<site.name
-            <<" caller=0x"<<std::hex<<words[0]<<std::dec
+            <<" caller=0x"<<std::hex<<words[0]<<" this=0x"<<object<<std::dec
             <<" gameplay="<<combat_geometry_enabled()<<" frontend="<<frontend_geometry_enabled();
-        // Keep both raw and float interpretations until the PC parameter
-        // semantics are confirmed by a real trace, not assumed.
+        if(hardware)line<<" device_match="<<matching<<" transport="<<vibration_transport_ready();
         for(unsigned i=0;i<site.arguments;++i)
             line<<" arg"<<i<<"=0x"<<std::hex<<words[i+1]<<std::dec<<":"<<as_float(words[i+1]);
-        vibration_state_fields(line,vibration_state(object));
+        vibration_state_fields(line,state);
         line<<"\n";log_line(line.str(),true);
     }catch(...){}
 }
@@ -2111,7 +2141,9 @@ unsigned install_vibration_observation() noexcept {
     // unrelated stop/restore entry cannot block a verified timed entry.
     unsigned mask=0;
     for(unsigned i=0;i<sites.size();++i) {
-        const auto& site=sites[i];const auto check=inspect(site,shadow_trial_read);
+        const auto& site=sites[i];
+        if(!vibration_trace_enabled()&&!(transport_mask&(1u<<i)))continue;
+        const auto check=inspect(site,shadow_trial_read);
         if(check.valid())mask|=1u<<i;
         try {
             std::ostringstream line;
@@ -2167,25 +2199,26 @@ unsigned install_vibration_observation() noexcept {
         DWORD ignored=0;
         const bool flushed=FlushInstructionCache(GetCurrentProcess(),place,redirect.size())!=FALSE;
         const bool restored=VirtualProtect(place,redirect.size(),old,&ignored)!=FALSE;
-        ++installed;
+        installed|=1u<<i;
         if(!flushed||!restored)log_line("vibration_probe=warning cache_or_page_restore_failed\n",true);
     }
     if(!installed)VirtualFree(code,0,MEM_RELEASE);
     return installed;
 }
 void observe_native_vibration(ULONGLONG now) noexcept {
-    static const bool enabled=[] {
-        wchar_t value[4]{};
-        return GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_VIBRATION_TRACE",value,4)==1&&value[0]==L'1';
-    }();
-    if(!enabled)return;
+    if(!vibration_trace_enabled()&&!vibration_trial_enabled())return;
     static const unsigned installed=install_vibration_observation();
+    vibration_installed_mask=installed;
     static bool reported=false;
     if(!reported) {
         reported=true;
-        try{log_line("vibration_probe="+std::to_string(installed)+"/6 native_calls_preserved\n",true);}catch(...){}
+        unsigned count=0;
+        for(unsigned mask=installed;mask;mask>>=1)count+=mask&1u;
+        try{log_line("vibration_probe="+std::to_string(count)+"/"+
+            std::to_string(vibration_trace_enabled()?vibration_observation::sites.size():2)+
+            " native_calls_preserved transport="+std::to_string(vibration_transport_ready())+"\n",true);}catch(...){}
     }
-    if(!vibration_thread||GetCurrentThreadId()!=vibration_thread)return;
+    if(!vibration_trace_enabled()||!vibration_thread||GetCurrentThreadId()!=vibration_thread)return;
     static ULONGLONG next=0;
     static unsigned samples=0;
     if(now<next||samples>=150)return;
@@ -2197,6 +2230,14 @@ void observe_native_vibration(ULONGLONG now) noexcept {
         vibration_state_fields(line,vibration_state());
         line<<"\n";log_line(line.str(),true);
     }catch(...){}
+}
+void refresh_native_vibration() noexcept {
+    if(!vibration_transport_ready()||GetCurrentThreadId()!=vibration_thread)return;
+    const auto s=vibration_state();
+    // Refresh only an already observed hardware effect. The scheduler
+    // remains responsible for starting, modulating, repeating and stopping.
+    sdl3_runtime::vibration_refresh(s.manager_known&&s.object_known&&s.active&&
+        !(s.flags&2u)&&s.device&&s.device==s.selected&&s.level>0.f);
 }
 
 // The integrated standard profile uses projected shadows by default.
@@ -2504,6 +2545,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     sdl3_runtime::observe(focused&&result==S_OK,sdl_context,sdl_report,
         cinematic_bands&&kind==Kind::none&&!sdl_frontend&&!sdl_pause&&!sdl_exit&&!sdl_bonus&&
         sdl_context!=sdl3_runtime::MenuContext::movie);
+    refresh_native_vibration();
     try{snapshot.poll(focused,now);}catch(...){}
     if(focused)transition_trace.present(now,result==S_OK,kind==Kind::tip);
     state.evidence.reset();state.submitted_device=nullptr;

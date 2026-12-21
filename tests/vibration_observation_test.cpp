@@ -1,4 +1,6 @@
 #include "vibration_observation.h"
+#include "sdl3_rumble.h"
+#include <limits>
 #include <cstring>
 using namespace vibration_observation;
 static std::uint32_t get(const std::uint8_t* p) {
@@ -24,7 +26,7 @@ int main() {
     };
     if(guarded(0x500000,read)||reads)return 1;
     if(!guarded(0x400000,read)||reads!=2*sites.size())return 2;
-    corrupt=true;if(guarded(0x400000,read)||guard_mask(0x400000,read)!=0x3e)return 3;
+    corrupt=true;if(guarded(0x400000,read)||guard_mask(0x400000,read)!=((1u<<sites.size())-2u))return 3;
     constexpr std::uint32_t address=0x10000000,helper=0x12345678;
     for(const auto& site:sites) {
         const auto j=jump(site.thunk,site.body);
@@ -39,5 +41,22 @@ int main() {
            address+55+get(s.data()+51)!=site.body)return 5;
     }
     if(as_float(0x3f800000)!=1.0f||as_float(0x3f000000)!=0.5f)return 6;
+    using namespace sdl3_rumble;
+    if(motor(-1.f)||motor(0.f)||motor(std::numeric_limits<float>::quiet_NaN())||
+       motor(std::numeric_limits<float>::infinity())||motor(0.5f)!=32768||
+       motor(1.f)!=65535||motor(10.f)!=65535)return 7;
+    State state;
+    if(state.due(100))return 8;
+    state.owner=1;state.desired=motor(0.5f);
+    if(!state.due(100))return 9;
+    state.mark(100);
+    if(state.due(159)||!state.due(160))return 10;
+    state.desired=motor(0.25f);
+    if(state.due(119)||!state.due(120))return 11;
+    state.mark(120);
+    if(state.sent!=motor(0.25f)||state.due(179)||!state.due(180))return 12;
+    state.clear();
+    if(state.owner||state.desired||state.due(1000))return 13;
     return 0;
 }
+

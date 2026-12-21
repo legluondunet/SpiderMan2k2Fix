@@ -47,6 +47,7 @@ struct Api {
     void (__cdecl *close)(void*)=nullptr;
     bool (__cdecl *connected)(void*)=nullptr;
     bool (__cdecl *button)(void*,int)=nullptr;
+    bool (__cdecl *rumble)(void*,std::uint16_t,std::uint16_t,std::uint32_t)=nullptr;
     std::int16_t (__cdecl *axis)(void*,int)=nullptr;
     const char* (__cdecl *name)(Id)=nullptr;
     std::uint16_t (__cdecl *vendor)(Id)=nullptr;
@@ -74,6 +75,7 @@ struct Api {
         load(gamepads,"SDL_GetGamepads");load(joysticks,"SDL_GetJoysticks");
         load(free_ids,"SDL_free");load(open,"SDL_OpenGamepad");load(close,"SDL_CloseGamepad");
         load(connected,"SDL_GamepadConnected");load(button,"SDL_GetGamepadButton");
+        rumble=reinterpret_cast<decltype(rumble)>(GetProcAddress(module,"SDL_RumbleGamepad"));
         load(axis,"SDL_GetGamepadAxis");load(name,"SDL_GetGamepadNameForID");
         load(vendor,"SDL_GetGamepadVendorForID");load(product,"SDL_GetGamepadProductForID");
         if(version()!=3004018)throw std::runtime_error("Unexpected SDL3 runtime version");
@@ -105,3 +107,4 @@ inline std::string safe_name(const char* name) {
     return result;
 }
 }
+
