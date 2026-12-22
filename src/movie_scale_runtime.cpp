@@ -96,6 +96,9 @@ graphics::Aspect movie_aspect() noexcept {
 // supplies its path in the child environment. Never open the public journal
 // or create a persistent side log inside the game.
 void note(const char* operation,HRESULT hr,const Desc& src,const Desc& dst,int w,int h,int y) noexcept {
+    // The launcher fixes this environment value for the entire child lifetime.
+    static const bool tracing=GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_MOVIE_TRACE",nullptr,0)>1;
+    if(!tracing)return;
     static bool first=true;static const char* previous=nullptr;
     static UINT lastw=0,lasth=0;static int lastmw=0,lastmh=0;static HRESULT lastHr=0;
     static unsigned lines=0;

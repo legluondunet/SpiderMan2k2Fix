@@ -204,6 +204,9 @@ struct LoadingFrameState {
 };
 thread_local LoadingFrameState loading_frame;
 void log_line(const std::string& line,bool capture=false,bool focus=false,bool script=false,bool history=false,bool sdl=false) noexcept {
+    // The launcher fixes this environment value for the entire child lifetime.
+    static const bool tracing=GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_MOVIE_TRACE",nullptr,0)>1;
+    if(!tracing)return;
     static unsigned regular_lines=0,capture_lines=0,focus_lines=0,script_lines=0,history_lines=0,sdl_lines=0;
     auto& lines=sdl?sdl_lines:history?history_lines:script?script_lines:focus?focus_lines:capture?capture_lines:regular_lines;
     if(lines>=(sdl?1024u:history?640u:script?160u:focus?256u:capture?2048u:128u))return;

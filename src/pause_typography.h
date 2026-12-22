@@ -56,7 +56,7 @@ struct Guard {
         if(!data||!address||fn>=script_observation::signatures.size()||
            size!=script_observation::signatures[fn].length||size>max_function||
            address>std::numeric_limits<std::uintptr_t>::max()-size)return false;
-        std::copy_n(data,size,bytes.begin());std::fill_n(fixed.begin(),size,1);
+        std::copy_n(data,size,bytes.begin());std::fill_n(fixed.begin(),size,static_cast<unsigned char>(1));
         std::array<bool,rules.size()> found{};
         std::size_t p=0;
         while(p<size) {
@@ -68,16 +68,16 @@ struct Guard {
             const std::size_t width=(mode>=1&&mode<=3)||(mode>=8&&mode<=11)?4:
                 (mode>=4&&mode<=7)||(mode>=15&&mode<=16)?2:0;
             if(width>size-p)return false;
-            if(mode>=8&&mode<=11)std::fill_n(fixed.begin()+p,width,0);
+            if(mode>=8&&mode<=11)std::fill_n(fixed.begin()+p,width,static_cast<unsigned char>(0));
             // Original combat string operands are a 16-bit string-table index
             // followed by a zero word; the VM uses the linked 32-bit value.
             // Do not exempt other mode-3 instructions or base pause functions.
             if(fn>=script_observation::pause_count&&w==0x1d03&&width==4&&word(data+p+2)==0)
-                std::fill_n(fixed.begin()+p,width,0);
+                std::fill_n(fixed.begin()+p,width,static_cast<unsigned char>(0));
             // The one verified string-comparison operand in display_combo
             // is also resolved to an address by the native linker.
             if(fn==9&&at==150&&w==0x2403&&width==4&&mixed(data+p)==0x000a0000)
-                std::fill_n(fixed.begin()+p,width,0);
+                std::fill_n(fixed.begin()+p,width,static_cast<unsigned char>(0));
             for(std::size_t j=0;j<rules.size();++j) {
                 const auto& rule=rules[j];
                 if(rule.fn!=fn||rule.offset!=at)continue;

@@ -56,7 +56,7 @@ Log=0
 | `LoadingTipsDuration` | Minimum display time for recognized tips, in milliseconds (0–30000). |
 | `LoadingWaitDuration` | Minimum display time for recognized illustrated/Please Wait screens, in milliseconds (0–30000). |
 | `Vibration` | `1` on, `0` off. The game's Controller Vibration option updates the INI immediately; its value is authoritative on startup. |
-| `Log` | `0` (default): no new ordinary runtime log. `1`: enable runtime logging. |
+| `Log` | `0` (default): no new ordinary runtime log or temporary HD trace. `1`: enable runtime logging. Explicit diagnostic commands still record their traces. |
 
 Loading-screen holds are best effort and can end early on input, focus/device loss or pending messages. A value of zero disables the corresponding extra hold.
 

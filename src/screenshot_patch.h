@@ -14,6 +14,6 @@ inline void apply(std::vector<unsigned char>& b) {
     if(b.size()!=movie_fix::image_size||
        !std::equal(original.begin(),original.end(),b.begin()+site))
         throw std::runtime_error("US 1.3 screenshot call layout mismatch");
-    std::fill_n(b.begin()+site+25,5,0x90);
+    std::fill_n(b.begin()+site+25,5,static_cast<unsigned char>(0x90));
 }
 }
