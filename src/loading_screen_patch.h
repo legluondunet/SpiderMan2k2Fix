@@ -1,5 +1,6 @@
 #pragma once
 #include "pause_typography_patch.h"
+#include "movie_present_patch.h"
 namespace loading_screen_patch {
 // Exact US 1.3 loading-screen experiment; only on the already verified
 // derived typography image. The final loading refresh still executes once.
@@ -28,6 +29,7 @@ inline void apply(std::vector<unsigned char>& b) {
        !empty(extra+0x134,12,0)||!empty(extra+0x300,0xc0,0)||
        !std::equal(final_original.begin(),final_original.end(),b.begin()+final_at)||
        !std::equal(present_original.begin(),present_original.end(),b.begin()+present_at)||
+       !movie_present_patch::matches(b)||
        !empty(final_cave,final_bridge.size(),0xcc)||!empty(present_cave,present_bridge.size(),0xcc))
         throw std::runtime_error("US 1.3 loading screen trial layout mismatch");
     for(unsigned i=0;i<5;++i)
@@ -52,5 +54,7 @@ inline void apply(std::vector<unsigned char>& b) {
     std::copy(arguments.begin(),arguments.end(),b.begin()+present_at);
     b[present_at+9]=0xe8;
     put32(b,present_at+10,static_cast<std::uint32_t>(present_cave-present_at-14));
+    if(!movie_present_patch::apply(b,present_cave))
+        throw std::runtime_error("US 1.3 movie Present layout mismatch");
 }
 }

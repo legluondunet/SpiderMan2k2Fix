@@ -14,6 +14,7 @@
 #include "transition_history.h"
 #include "compass_layout.h"
 #include "screenshot.h"
+#include "screenshot_toast_runtime.h"
 #include "video_mode_observation.h"
 #include "shadow_observation.h"
 #include "shadow_receiver_observation.h"
@@ -66,6 +67,17 @@ bool frontend_geometry_enabled() noexcept;
 bool script_geometry_enabled() noexcept;
 bool integrated_menu_enabled() noexcept;
 thread_local bool combat_panel_seen=false;
+thread_local screenshot_toast::Notice screenshot_notice;
+thread_local screenshot_toast::d3d8::Font screenshot_font;
+thread_local screenshot_toast::d3d8::Font screenshot_package_font;
+thread_local bool screenshot_package_tried=false;
+thread_local void* screenshot_movie_device=nullptr;
+thread_local screenshot_toast::d3d8::DrawResult screenshot_notice_reported=screenshot_toast::d3d8::DrawResult::none;
+void set_screenshot_notice(screenshot_toast::Result result) noexcept {
+    screenshot_notice.publish(result,GetTickCount64());
+    screenshot_package_tried=false;
+    screenshot_notice_reported=screenshot_toast::d3d8::DrawResult::none;
+}
 // Managed D3D8 texture, owned by this rendering thread. Release when
 // the panel is no longer drawn, on script change, or window teardown.
 // Do not retain native texture references between draws.
@@ -284,8 +296,10 @@ LRESULT CALLBACK observe_focus_message(int code,WPARAM wp,LPARAM lp) {
         const auto& m=*reinterpret_cast<const CWPSTRUCT*>(lp);
         if(m.hwnd==observed_focus_window) {
             if(m.message==WM_KILLFOCUS||(m.message==WM_ACTIVATEAPP&&!m.wParam)||
-               (m.message==WM_ACTIVATE&&LOWORD(m.wParam)==WA_INACTIVE))
+               (m.message==WM_ACTIVATE&&LOWORD(m.wParam)==WA_INACTIVE)) {
+                screenshot_notice.clear();
                 sdl3_runtime::focus_lost(sdl_report);
+            }
             if(const auto name=focus_message(m.message)) {
                 if(focus_events<240) {
                     ++focus_events;
@@ -309,6 +323,8 @@ LRESULT CALLBACK observe_focus_message(int code,WPARAM wp,LPARAM lp) {
                     }catch(...) {}
                 }
                 if(m.message==WM_NCDESTROY) {
+                    screenshot_notice.clear();screenshot_font.reset();screenshot_package_font.reset();
+                    screenshot_movie_device=nullptr;
                     release_combo_atlas();
                     sdl3_runtime::shutdown(sdl_report);
                     const HHOOK old=focus_hook;
@@ -692,6 +708,14 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             std::memcpy(in.data(),vertices,sizeof(in));
             ui_quad::Bounds bounds{};
             const bool valid=ui_quad::bounds(in,bounds);
+            // Capture a private native font texture while the game itself
+            // submits a verified frontend glyph, before any UI remapping.
+            if(valid&&integrated_menu_enabled()&&frontend_geometry_enabled()&&
+               screenshot_font.observe(d,in)) {
+                screenshot_package_font.reset();
+                try{log_line("screenshot_toast_font=ready format="+
+                    std::to_string(screenshot_font.format)+" native_atlas=1 cache=cpu_only\n",true);}catch(...){}
+            }
             if(valid&&video_lock_trial_enabled()&&video_locked_script&&frontend_geometry_enabled())
                  menu_title_evidence.observe(in,bounds,int(v.width),int(v.height));
              const bool mapped=enabled&&ui_quad::map(in,corrected,int(v.width),int(v.height));
@@ -1137,9 +1161,14 @@ void capture_backbuffer_png(void* d,const wchar_t* root) {
         const bool ok=WriteFile(out,png.data(),static_cast<DWORD>(png.size()),&written,nullptr)&&written==png.size();
         CloseHandle(out);
         if(!ok){DeleteFileW(path.c_str());throw std::runtime_error("write_png");}
-        std::string ascii;for(const wchar_t* p=name;*p;++p)ascii+=char(*p);
-        log_line("screenshot=saved file=screenshots/"+ascii+" size="+std::to_string(desc.width)+
-            "x"+std::to_string(desc.height)+" source=d3d8_backbuffer\n",true);
+        set_screenshot_notice(screenshot_toast::Result::saved);
+        // Diagnostics must not turn a successfully written file into an
+        // error notification if logging itself runs out of memory.
+        try {
+            std::string ascii;for(const wchar_t* p=name;*p;++p)ascii+=char(*p);
+            log_line("screenshot=saved file=screenshots/"+ascii+" size="+std::to_string(desc.width)+
+                "x"+std::to_string(desc.height)+" source=d3d8_backbuffer\n",true);
+        }catch(...){}
         return;
     }
     throw std::runtime_error("filename_collision");
@@ -1153,8 +1182,13 @@ void poll_backbuffer_screenshot(void* d,bool focused) noexcept {
         const DWORD n=GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_SCREENSHOT_ROOT",root,32768);
         if(!n||n>=32768)throw std::runtime_error("missing_screenshot_root");
         capture_backbuffer_png(d,root);
-    }catch(const std::exception& e){try{log_line("screenshot=failed reason="+std::string(e.what())+" source=d3d8_backbuffer\n",true);}catch(...){}}
-    catch(...){try{log_line("screenshot=failed reason=unknown source=d3d8_backbuffer\n",true);}catch(...){}}
+    }catch(const std::exception& e){
+        set_screenshot_notice(screenshot_toast::Result::failed);
+        try{log_line("screenshot=failed reason="+std::string(e.what())+" source=d3d8_backbuffer\n",true);}catch(...){}
+    }catch(...){
+        set_screenshot_notice(screenshot_toast::Result::failed);
+        try{log_line("screenshot=failed reason=unknown source=d3d8_backbuffer\n",true);}catch(...){}
+    }
 }
 // The trace is installed during startup before a gameplay script is armed.
 // All four sites are verified before any write. Stub code is RX, counters
@@ -2612,18 +2646,71 @@ bool loading_window_focused(HWND window) noexcept {
 }
 // Movie-specific draws may precede the ordinary UI Present observer.
 void sdl3_runtime::observe_movie_draw(void* device) noexcept {
-    if(!device||!movie_active())return;
+    if(!device)return;
+    const bool active=movie_active();
+    const bool integrated=integrated_menu_enabled();
+    if(integrated) {
+        // This draw is followed by the separate Bink Present thunk.
+        screenshot_movie_device=device;
+    }
+    if(!active&&!integrated)return;
     ensure_focus_observer(device,GetTickCount64());
-    observe(loading_window_focused(observed_focus_window),MenuContext::movie,sdl_report);
+    if(active)observe(loading_window_focused(observed_focus_window),MenuContext::movie,sdl_report);
 }
 extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* source,
     const RECT* dest,HWND override_window,const RGNDATA* dirty) {
     if(!d)return E_POINTER;
-    observe_native_vibration(GetTickCount64());
-    observe_native_shadows(d,GetTickCount64());
-    poll_backbuffer_screenshot(d,loading_window_focused(observed_focus_window)&&
-        (!override_window||override_window==observed_focus_window));
-    const HRESULT result=method<LoadingPresent>(d,15)(d,source,dest,override_window,dirty);
+    const bool movie_frame=screenshot_movie_device==d;
+    screenshot_movie_device=nullptr;
+    static thread_local bool movie_present_reported=false;
+    if(movie_frame&&!movie_present_reported) {
+        movie_present_reported=true;
+        try{log_line("screenshot_present_path=movie atlas_lifetime=frame_local\n",true);}catch(...){}
+    }
+    // The movie draw already owns input observation. Do not feed Bink
+    // frames into the loading timer, shadow or normal menu observers.
+    if(!movie_frame) {
+        observe_native_vibration(GetTickCount64());
+        observe_native_shadows(d,GetTickCount64());
+    }
+    const bool screenshot_focused=loading_window_focused(observed_focus_window)&&
+        (!override_window||override_window==observed_focus_window);
+    poll_backbuffer_screenshot(d,screenshot_focused);
+    HRESULT result;
+    {
+        // Capture PNG first, then composite only for native Present.
+        // Restore the pristine region before the next game frame.
+        using namespace screenshot_toast;
+        screenshot_font.on_device(d);
+        screenshot_font.end_frame();
+        const auto visible=screenshot_notice.visible(GetTickCount64(),screenshot_focused);
+        auto* font=&screenshot_font;
+        if(visible!=Result::none&&!font->ready()) {
+            if(screenshot_package_font.device!=d)screenshot_package_tried=false;
+            screenshot_package_font.on_device(d);
+            if(!screenshot_package_font.ready()&&!screenshot_package_tried) {
+                screenshot_package_tried=true;
+                const bool loaded=screenshot_package_font.load_installed(d);
+                try{log_line(std::string("screenshot_toast_package_font=")+(loaded?"ready":"unavailable")+
+                    " source=installed_menu_package cache=cpu_only\n",true);}catch(...){}
+            }
+            font=&screenshot_package_font;
+        }
+        d3d8::Frame toast;
+        const auto drawn=toast.render(d,*font,visible,source,movie_frame);
+        result=method<LoadingPresent>(d,15)(d,source,dest,override_window,dirty);
+        const auto status=toast.finish()?drawn:d3d8::DrawResult::restore_failed;
+        if(status!=d3d8::DrawResult::none&&status!=screenshot_notice_reported) {
+            screenshot_notice_reported=status;
+            try{log_line(std::string("screenshot_toast=")+d3d8::name(status)+
+                " result="+std::string(message(visible))+" duration_ms=2000 path="+(movie_frame?"movie":"normal")+"\n",true);}catch(...){}
+        }
+        if(FAILED(result)||status==d3d8::DrawResult::restore_failed)screenshot_notice.clear();
+    }
+    if(movie_frame) {
+        if(cursor_policy_window&&result==S_OK)hide_game_cursor(cursor_policy_window);
+        return result;
+    }
     last_carousel_device=result==S_OK&&frontend_geometry_enabled()&&sdl_menu_frame.seen()?d:nullptr;
     observe_presented_menu_title(result==S_OK);
     if(!combo_atlas_used||result!=S_OK||combo_atlas_device!=d)release_combo_atlas();

@@ -259,3 +259,18 @@ add_executable(keyboard_capture_test tests/keyboard_capture_test.cpp)
 target_compile_features(keyboard_capture_test PRIVATE cxx_std_17)
 target_include_directories(keyboard_capture_test PRIVATE src)
 add_test(NAME keyboard_capture COMMAND keyboard_capture_test)
+
+add_executable(screenshot_toast_test tests/screenshot_toast_test.cpp)
+target_compile_features(screenshot_toast_test PRIVATE cxx_std_17)
+target_include_directories(screenshot_toast_test PRIVATE src)
+add_test(NAME screenshot_toast COMMAND screenshot_toast_test)
+
+add_executable(screenshot_movie_test tests/screenshot_movie_test.cpp)
+target_compile_features(screenshot_movie_test PRIVATE cxx_std_17)
+target_include_directories(screenshot_movie_test PRIVATE src)
+add_test(NAME screenshot_movie COMMAND screenshot_movie_test)
+
+add_executable(screenshot_font_lifetime_test tests/screenshot_font_lifetime_test.cpp)
+target_compile_features(screenshot_font_lifetime_test PRIVATE cxx_std_17)
+target_include_directories(screenshot_font_lifetime_test PRIVATE src)
+add_test(NAME screenshot_font_lifetime COMMAND screenshot_font_lifetime_test)
