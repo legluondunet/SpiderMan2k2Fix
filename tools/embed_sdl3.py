@@ -1,4 +1,4 @@
-"""Embed the verified SDL3 DLL and its unmodified upstream license."""
+"""Embed the verified SDL3 DLL and its upstream license and notices."""
 import pathlib
 import sys
 

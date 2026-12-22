@@ -1,4 +1,6 @@
 // Portable installer, verified runtime launcher and diagnostics.
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "license_text.h"
 #ifndef SPIDERMAN2K2FIX_VERSION
 #define SPIDERMAN2K2FIX_VERSION "development"
 #endif
@@ -3157,8 +3159,12 @@ static int run(const std::vector<fs::path>& args) {
         if(args.size()==2 && args[1]=="--version") {
             std::cout<<"SpiderMan2k2Fix "<<SPIDERMAN2K2FIX_VERSION<<"\n";return 0;
         }
+        if(args.size()==2 && args[1]=="--license") {
+            for (const char* chunk : project_license::chunks) std::cout << chunk;
+            return 0;
+        }
         if(args.size()==2 && args[1]=="--help") {
-            std::cout<<"SpiderMan2k2Fix "<<SPIDERMAN2K2FIX_VERSION<<"\n--version\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--audit-cd2-resources [image]\n--launch-windowed\n--launch-borderless\n--launch-standard-test\n--launch-movie-fix\n--launch-original\n--launch-hd\n--launch-classic\n--diagnose-font-reference [--classic]\n--launch-global-font-test [--classic]\n--launch-global-font-ui-test\n--launch-global-font-gameplay-test\n--launch-global-font-sdl3-test\n--launch-ui-test [--original-ui]\n--launch-fov-test [--original-ui]\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--inspect-menu-resources [package]\n--inspect-script-index\n--probe-controller-hotplug\n--probe-sdl3\n--runtime-check\n(no arguments: install if absent, verify, select standard borderless profile)\n";return 0;
+            std::cout<<"SpiderMan2k2Fix "<<SPIDERMAN2K2FIX_VERSION<<"\n--version\n--license\n--inspect-cd [image-or-directory ...]\n--inspect-disc <image>\n--list-disc <image>\n--plan-install [image1 image2]\n--identify-exe <file>\n--inspect-imports [file]\n--install-only [image1 image2 new-directory]\n--verify\n--diagnose-launch\n--diagnose-media\n--audit-cd2-resources [image]\n--launch-windowed\n--launch-borderless\n--launch-standard-test\n--launch-movie-fix\n--launch-original\n--launch-hd\n--launch-classic\n--diagnose-font-reference [--classic]\n--launch-global-font-test [--classic]\n--launch-global-font-ui-test\n--launch-global-font-gameplay-test\n--launch-global-font-sdl3-test\n--launch-ui-test [--original-ui]\n--launch-fov-test [--original-ui]\n--diagnose-graphics\n--probe-d3d8\n--probe-bink-cpu\n--probe-movie-copy\n--probe-movie-scale\n--probe-audio-focus\n--diagnose-audio [--hd]\n--launch-audio-fix [--hd]\n--inspect-audio-calls\n--inspect-menu-resources [package]\n--inspect-script-index\n--probe-controller-hotplug\n--probe-sdl3\n--runtime-check\n(no arguments: install if absent, verify, select standard borderless profile)\n";return 0;
         }
         if(args.size()==3 && args[1]=="--inspect-disc") inspect(args[2]);
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);

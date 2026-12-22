@@ -14,7 +14,6 @@ from __future__ import annotations
 import hashlib
 import io
 import pathlib
-import shutil
 import struct
 import sys
 import urllib.request
@@ -26,7 +25,9 @@ URL = f"https://github.com/libsdl-org/SDL/releases/download/release-{VERSION}/{A
 SHA256 = "99f2ee6e126d828c5e5b3d20201930f3d16a8c6e147d1de90a59f4ae6df138c9"
 ASSET_SIZE = 994224
 MAX_DLL_SIZE = 16 * 1024 * 1024
-LICENSE = pathlib.Path(__file__).resolve().parents[1] / "third_party/SDL3-LICENSE.txt"
+THIRD_PARTY = pathlib.Path(__file__).resolve().parents[1] / "third_party"
+LICENSE = THIRD_PARTY / "SDL3-LICENSE.txt"
+ADDITIONAL_NOTICES = THIRD_PARTY / "SDL3-THIRD-PARTY-LICENSE.txt"
 
 
 def check_pe32_x86(data: bytes) -> None:
@@ -77,19 +78,26 @@ def package(directory: pathlib.Path, archive: bytes) -> None:
     text = LICENSE.read_bytes()
     if b"Sam Lantinga" not in text or b"redistribute it" not in text:
         raise ValueError("SDL3 license file is not the expected upstream notice")
+    additional = ADDITIONAL_NOTICES.read_bytes()
+    if not additional.strip():
+        raise ValueError("SDL3 additional third-party notices missing")
     directory.mkdir(parents=True, exist_ok=True)
     if not directory.is_dir():
         raise ValueError("not an output directory")
     output = directory / "SDL3.dll"
     temp = directory / "SDL3.dll.tmp"
-    if temp.is_symlink() or output.is_symlink():
-        raise ValueError("refusing symlink for SDL3.dll")
+    notices = directory / "SDL3-LICENSE.txt"
+    notices_temp = directory / "SDL3-LICENSE.txt.tmp"
+    if any(p.is_symlink() for p in (temp, output, notices, notices_temp)):
+        raise ValueError("refusing symlink for SDL3 payload or notices")
     temp.write_bytes(dll)
+    # Preserve the complete upstream license verbatim, then add notices.
+    notices_temp.write_bytes(text + b"\n" + additional)
+    notices_temp.replace(notices)
     temp.replace(output)
-    shutil.copyfile(LICENSE, directory / "SDL3-LICENSE.txt")
     print(
         f"SDL3: bundled official {VERSION} Windows x86 DLL "
-        f"({len(dll)} bytes, PE32) + unmodified zlib license"
+        f"({len(dll)} bytes, PE32) + upstream license and third-party notices"
     )
     print(f"SDL3: verified upstream asset SHA-256 {SHA256}")
 

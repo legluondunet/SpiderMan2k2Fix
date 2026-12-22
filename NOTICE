@@ -1,0 +1,31 @@
+SpiderMan2k2Fix
+Copyright (C) 2026 Le Gluon Du Net and contributors
+
+The original SpiderMan2k2Fix source code, including its build and test
+scripts, is licensed under the GNU General Public License, version 3
+or (at your option) any later version (SPDX: GPL-3.0-or-later).
+It is distributed without any warranty; see LICENSE for the full terms.
+
+The original Spider-Man (2002) game, its executable, resources, official
+update and trademarks belong to their respective rights holders. This
+project does not grant rights to the game or distribute the original game
+files. Users supply their own game media and official update.
+
+Corresponding source and build instructions:
+https://github.com/legluondunet/SpiderMan2k2Fix
+For a release, use the source archive accompanying its executable:
+https://github.com/legluondunet/SpiderMan2k2Fix/releases
+
+Third-party components retain their own licenses:
+
+SDL3 3.4.18 (unmodified Windows x86 runtime; Zlib license)
+https://github.com/libsdl-org/SDL/releases/tag/release-3.4.18
+https://github.com/libsdl-org/SDL/tree/829a65d769d935c4852f8159e964312c0957260a
+Source archive: https://github.com/libsdl-org/SDL/archive/829a65d769d935c4852f8159e964312c0957260a.tar.gz
+See third_party/SDL3-LICENSE.txt and third_party/SDL3-THIRD-PARTY-LICENSE.txt.
+
+zlib (statically linked; Zlib license)
+https://github.com/madler/zlib/tree/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf
+Source archive: https://github.com/madler/zlib/archive/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf.tar.gz
+See third_party/zlib-LICENSE.txt.
+

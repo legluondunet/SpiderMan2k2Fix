@@ -1,0 +1,16 @@
+# Assert the portable executable exposes all notices, not just a label.
+execute_process(COMMAND "${EXE}" --license
+  RESULT_VARIABLE status OUTPUT_VARIABLE actual ERROR_VARIABLE errors)
+if(NOT status EQUAL 0 OR NOT errors STREQUAL "")
+  message(FATAL_ERROR "--license failed: ${status} ${errors}")
+endif()
+set(expected "")
+foreach(path IN ITEMS NOTICE LICENSE third_party/SDL3-LICENSE.txt third_party/SDL3-THIRD-PARTY-LICENSE.txt third_party/zlib-LICENSE.txt)
+  file(READ "${ROOT}/${path}" contents)
+  string(APPEND expected "${contents}\n")
+endforeach()
+string(REPLACE "\r\n" "\n" actual "${actual}")
+string(REPLACE "\r\n" "\n" expected "${expected}")
+if(NOT actual STREQUAL expected)
+  message(FATAL_ERROR "--license differs from the canonical project and dependency notices")
+endif()
