@@ -312,6 +312,8 @@ int main() {
     using namespace loading_screen_patch;
     std::copy(final_original.begin(),final_original.end(),audio_ui.begin()+final_at);
     std::copy(present_original.begin(),present_original.end(),audio_ui.begin()+present_at);
+    std::copy(movie_present_patch::original.begin(),movie_present_patch::original.end(),
+              audio_ui.begin()+movie_present_patch::at);
     std::fill_n(audio_ui.begin()+final_cave,final_bridge.size(),0xcc);
     std::fill_n(audio_ui.begin()+present_cave,present_bridge.size(),0xcc);
     auto invalid_loading=audio_ui;
@@ -319,6 +321,11 @@ int main() {
     auto unchanged_loading=invalid_loading;
     try{loading_screen_patch::apply(invalid_loading);return 43;}catch(const std::runtime_error&){}
     if(invalid_loading!=unchanged_loading)return 44;
+    auto invalid_movie_present=audio_ui;
+    invalid_movie_present[movie_present_patch::at]^=1;
+    const auto unchanged_movie_present=invalid_movie_present;
+    try{loading_screen_patch::apply(invalid_movie_present);return 263;}catch(const std::runtime_error&){}
+    if(invalid_movie_present!=unchanged_movie_present)return 264;
     auto before_loading=audio_ui;
     loading_screen_patch::apply(audio_ui);
     if(audio_ui[0x509300]!=0x5a||
@@ -332,6 +339,11 @@ int main() {
        present_at+14+get32(audio_ui,present_at+10)!=present_cave||
        final_cave+6+get32(audio_ui,final_cave+9)!=extra_rva+0x134||
        present_cave+25+get32(audio_ui,present_cave+28)!=extra_rva+0x138)return 45;
+    if(!std::equal(movie_present_patch::arguments.begin(),movie_present_patch::arguments.end(),
+                  audio_ui.begin()+movie_present_patch::at)||
+       audio_ui[movie_present_patch::at+9]!=0xe8||
+       movie_present_patch::at+14+get32(audio_ui,movie_present_patch::at+10)!=present_cave||
+       audio_ui[movie_present_patch::at+14]!=before_loading[movie_present_patch::at+14])return 265;
     try{loading_screen_patch::apply(audio_ui);return 46;}catch(const std::runtime_error&){}
     // Mouse-only patch: all guards are checked before any write.
     namespace mi=mouse_input_patch;
