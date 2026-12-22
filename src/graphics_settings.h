@@ -15,12 +15,6 @@ struct Settings {Aspect aspect=Aspect::automatic; unsigned fps=60;};
 // 3440x1440 validated under Wine/Gamescope. Other commercial
 // 21:9 modes remain untested; 32:9 was rejected on visual quality.
 enum class LaunchProfile { combined_widescreen, classic_requested, classic_native, classic_fallback };
-// Allow the first integer pixel at or above the ideal 16:9 width.
-// 1366x768 is a common rounded 16:9 mode, not an ultrawide mode.
-// Use the actual dimensions for projection and HUD mapping.
-inline constexpr bool at_most_rounded_16_9(unsigned w,unsigned h) noexcept {
-    return h!=0&&std::uint64_t(w)<=(16ull*h+8)/9;
-}
 // Commercial 21:9 modes are not all exactly 7:3: 2560x1080,
 // 3440x1440, 3840x1600 and 5120x2160 all fit this envelope.
 // Keep 32:9 and wider formats out: visual quality was rejected.

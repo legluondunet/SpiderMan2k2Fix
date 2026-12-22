@@ -154,11 +154,6 @@ target_compile_features(compass_layout_test PRIVATE cxx_std_17)
 target_include_directories(compass_layout_test PRIVATE src)
 add_test(NAME compass_layout COMMAND compass_layout_test)
 
-add_executable(native_loading_messages_test tests/native_loading_messages_test.cpp)
-target_compile_features(native_loading_messages_test PRIVATE cxx_std_17)
-target_include_directories(native_loading_messages_test PRIVATE src)
-add_test(NAME native_loading_messages COMMAND native_loading_messages_test)
-
 add_executable(transition_history_test tests/transition_history_test.cpp)
 target_compile_features(transition_history_test PRIVATE cxx_std_17)
 target_include_directories(transition_history_test PRIVATE src)

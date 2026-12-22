@@ -60,7 +60,6 @@
 #include "script_index.h"
 #include "screenshot.h"
 #include "screenshot_patch.h"
-#include "native_loading_trace.h"
 #include <thread>
 #include <exception>
 #include <cwchar>
@@ -1360,8 +1359,6 @@ static void deploy_runtime(const fs::path& game,bool separate_update_log=true) {
         std::cout<<"runtime_dll=installed_or_updated\nruntime_abi=1\nruntime_sha256="<<expected<<"\n";
     }else update();
 }
-// The first SDL3 trial runs entirely in the launcher. Stage and verify
-// the bundled DLL + license beside each other, then delete on exit.
 // Publish only managed SDL3 files, with exact embedded bytes and
 // read-back verification. No system DLL lookup or user downloads.
 static void deploy_sdl3(const fs::path& game) {
@@ -2541,8 +2538,8 @@ static int native_launch(launch_profiles::Profile profile,
         },true);
         if(status!=0)return status;
         std::cout<<"automatic_install=completed\n";
-    }
-    if(verify_installation(root,true,true)!=0)return 1;
+    } else if(verify_installation(root,true,true)!=0)return 1;
+    // Fresh installations were already fully verified before deploy_runtime.
     auto settings=read_graphics_settings(root);
     std::optional<hd_test::Size> desktop,modern_classic_target;
     if(options.standard) {

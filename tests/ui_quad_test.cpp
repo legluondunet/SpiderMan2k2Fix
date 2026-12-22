@@ -103,15 +103,6 @@ int main() {
        std::fabs(before.l-24.f)>.01f)return 55;
     for(auto& v:edge){v.x=(v.x==-288?-288.f:2208.f);v.y=(v.y==-54?594.f:596.f);}
     if(!bounds(edge,bb)||!map(edge,out,1920,1080))return 56;
-    for(auto& v:edge){v.y=(v.y==594?-54.f:594.f);v.z=.0003325f;v.rhw=332500.f;}
-    if(!bounds(edge,bb)||frontend_capture_anchor(edge,bb,1920,1080)!=3)return 57;
-    if(frontend_capture_anchor(edge,bb,1440,1080)!=0)return 58;
-    for(auto& v:edge){v.x=v.x<0?0.f:384.f;v.y=v.y<0?0.f:576.f;v.z=.0000999149f;v.rhw=999167.f;}
-    if(!bounds(edge,bb)||frontend_capture_anchor(edge,bb,1920,1080)!=1)return 59;
-    for(auto& v:edge){v.z=.0000582481f;v.rhw=582500.f;}
-    if(frontend_capture_anchor(edge,bb,1920,1080)!=2)return 60;
-    edge[0].z=.001f;
-    if(frontend_capture_anchor(edge,bb,1920,1080)!=0)return 61;
     Quad seam{{{-288,592,.000329175f,329175.f,0xffb2b2b2u,0,0},
                 {2208,592,.000329175f,329175.f,0xffb2b2b2u,1,0},
                 {-288,594,.000329175f,329175.f,0xffb2b2b2u,0,1},
@@ -191,10 +182,6 @@ int main() {
     for(auto& v:modal_sample)v.z=.000498333f;
     if(!bounds(modal_sample,bb)||pause_confirmation_atlas(modal_sample,bb,1920,1200))return 142;
     if(!bounds(pause_left,bb)||pause_confirmation_atlas(pause_left,bb,1920,1200))return 143;
-    // Build 102 measured black modal panel and the 0x165000 atlas row.
-    auto modal_panel=make_build99_quad(655.26f,465.52f,1264.74f,734.48f,.000249167f,249167.f,.5f,.5f,.5f,.5f);
-    for(auto& v:modal_panel)v.diffuse=0xff000000u;
-    if(!bounds(modal_panel,bb)||!pause_confirmation_panel(modal_panel,bb,1920,1200))return 144;
     // Exit modal evidence is independent of aspect correction.
     auto exit_upper=make_build99_quad(-288,-54,2208,594,.0003325f,332500.f,.5f,.5f,.5f,.5f);
     auto exit_lower=make_build99_quad(-288,594,2208,1242,.0003325f,332500.f,.5f,.5f,.5f,.5f);

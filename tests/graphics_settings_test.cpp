@@ -74,7 +74,6 @@ int main() {
     check(standard_profile(Aspect::automatic,1366,768)==Profile::combined_widescreen); // rounded 16:9
     check(standard_profile(Aspect::automatic,1365,768)==Profile::combined_widescreen);
     check(standard_profile(Aspect::automatic,1367,768)==Profile::combined_widescreen);
-    check(!at_most_rounded_16_9(1367,768));
     check(standard_profile(Aspect::automatic,1281,720)==Profile::combined_widescreen);
     check(standard_profile(Aspect::automatic,1366,767)==Profile::combined_widescreen);
     check(standard_profile(Aspect::classic,1366,768)==Profile::classic_requested);

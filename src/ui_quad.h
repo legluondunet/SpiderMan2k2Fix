@@ -156,24 +156,6 @@ inline bool overscan_matte_outline(const Quad& q,const Bounds& b,int w,int h) {
          (within_tolerance(b.t,.8f*h)&&within_tolerance(b.b,1.4f*h)));
     return horizontal||vertical;
 }
-// Observed automatic capture anchors. These identify draw families,
-// not semantic ownership of a legal screen or dialog font.
-inline unsigned frontend_capture_anchor(const Quad& q,const Bounds& b,int w,int h) {
-    if(w<640||h<480||!graphics::standard_canvas(unsigned(w),unsigned(h))||3*w<=4*h)return 0;
-    const auto close=[](float a,float b){return std::fabs(a-b)<=3.f;};
-    auto depth=[&](float z,float rhw){
-        for(const auto& v:q)if(std::fabs(v.z-z)>.0000001f||std::fabs(v.rhw-rhw)>100.f)return false;
-        return true;
-    };
-    if(close(b.l,0)&&close(b.t,0)&&close(b.r,.2f*w)&&close(b.b,(8.f/15.f)*h)) {
-        if(depth(.0000999149f,999167.f))return 1;
-        if(depth(.0000582481f,582500.f))return 2;
-    }
-    if(depth(.0003325f,332500.f)&&close(b.l,-.15f*w)&&close(b.r,1.15f*w)&&
-       ((close(b.t,-.05f*h)&&close(b.b,.55f*h))||
-        (close(b.t,.55f*h)&&close(b.b,1.15f*h))))return 3;
-    return 0;
-}
 // Build 79 F7 identifies a distinct button atlas family in the combat
 // panel. Capture-local texture numbers are NOT persistent identifiers.
 // Restrict the experiment to the five observed circular atlas cells and
@@ -316,19 +298,6 @@ public:
         seen_=true;
     }
 };
-// Identify the two-part height-meter artwork for one automatic
-// gameplay capture. This anchor never changes the meter geometry.
-inline bool gameplay_capture_anchor(const Quad& q,const Bounds& b,int w,int h) {
-    if(!combat_layout_size(w,h)||!combat_depth(q,.000998333f,998333.f))return false;
-    const auto close=[](float a,float target){return std::fabs(a-target)<=3.f;};
-    if(!close(b.l,.809375f*w)||!close(b.r,.909375f*w)||
-       !close(b.t,.50625f*h)||!close(b.b,(.50625f+4.f/15.f)*h))return false;
-    for(const auto& v:q)
-        if(!std::isfinite(v.u)||!std::isfinite(v.v)||
-           (std::fabs(v.u-.0078125f)>.0002f&&std::fabs(v.u-.9921875f)>.0002f)||
-           (std::fabs(v.v-.00390625f)>.0002f&&std::fabs(v.v-.99609375f)>.0002f))return false;
-    return true;
-}
 // The mixed-case text uses a different atlas row from the uppercase
 // menu labels. Check actual glyph geometry, never large artwork.
 inline bool detail_glyph(const Quad& in,const Bounds& b,float row,bool allow_fade=false) {
@@ -434,18 +403,6 @@ inline bool frontend_vertical_pixel_border(const Quad& in,Quad& out,const Bounds
     // Keep the center within half a pixel of its mapped position.
     const float l=std::round((mapped.l+mapped.r)*.5f-1.f);
     for(auto& v:out)v.x=l+(v.x-mapped.l)*2.f/(mapped.r-mapped.l);
-    return true;
-}
-// Build 102 dedicated modal capture: the four explanatory rows have
-// 26.88px native cells and 32.04px row advance at 1920x1200. Keep
-// their vertical centers and restore native horizontal advance.
-// Only the measured modal foreground, never the underlying pause labels.
-inline bool pause_confirmation_panel(const Quad& q,const Bounds& b,int w,int h) {
-    if(!combat_layout_size(w,h)||!combat_depth(q,.000249167f,249167.f))return false;
-    const auto close=[](float a,float target){return std::fabs(a-target)<=2.f;};
-    if(!close(b.l,.5f*w-.25395f*h)||!close(b.r,.5f*w+.25395f*h)||
-       !close(b.t,.3879333f*h)||!close(b.b,.6120667f*h))return false;
-    for(const auto& v:q)if(v.diffuse!=0xff000000u||v.u!=.5f||v.v!=.5f)return false;
     return true;
 }
 inline bool pause_confirmation_atlas(const Quad& in,const Bounds& b,int w,int h) {

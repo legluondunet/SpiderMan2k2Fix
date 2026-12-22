@@ -149,9 +149,6 @@ inline bool surface_stream(shadow_draw_trial::Stream& stream,Point hit,Point nor
     }
     return true;
 }
-inline bool ground_stream(shadow_draw_trial::Stream& stream,Point hit,Point normal) noexcept {
-    return surface_stream(stream,hit,normal,false);
-}
 inline bool replaces_blob(std::uint32_t root,std::uint32_t plan_root,bool ready,bool applied) noexcept {
     return root&&root==plan_root&&(ready||applied);
 }

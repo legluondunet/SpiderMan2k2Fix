@@ -548,7 +548,7 @@ struct Snapshot {
     ui_quad::CaptureSet<48> pause_confirmation_lower;
     ui_quad::CaptureSet<32> widget_samples;
     ui_quad::TextureTokens widget_tokens;
-    unsigned number=0,manual_count=0,automatic_seen=0;
+    unsigned number=0,manual_count=0;
     ULONGLONG until=0;
     void finish() {
         if(!until)return;
@@ -578,13 +578,6 @@ struct Snapshot {
             ++manual_count;start(now,"F7");
             if(loading_trial_enabled())transition_trace.mark(now);
         }
-    }
-    void auto_capture(unsigned anchor,bool focused,ULONGLONG now) {
-        if(!focused||active(now)||anchor<1||anchor>4)return;
-        const unsigned bit=1u<<(anchor-1);
-        if(automatic_seen&bit)return;
-        automatic_seen|=bit;
-        start(now,anchor==1?"startup_tile_1":anchor==2?"startup_tile_2":anchor==3?"frontend_dialog_backdrop":"gameplay_height_meter");
     }
     bool active(ULONGLONG now) const {return until&&now<until;}
     int texture_token(void* d) noexcept {

@@ -88,12 +88,12 @@ int main() {
     shadow_draw_trial::Stream stream{};
     const float tilted[4][3]{{-1,-1,-1},{-1,1,1},{1,-1,-1},{1,1,1}};
     for(unsigned i=0;i<4;++i)std::memcpy(stream.data()+6*i,tilted[i],12);
-    if(!ground_stream(stream,{0,0,0},{0,1,0}))return 28;
+    if(!surface_stream(stream,{0,0,0},{0,1,0},false))return 28;
     const auto aligned=shadow_draw_trial::receiver(shadow_draw_trial::capture(stream));
     if(std::abs(aligned.origin.y-0.005)>0.00001||
         std::abs(aligned.edge_u.y)>0.00001||std::abs(aligned.edge_v.y)>0.00001||
         shadow_projection::cross(aligned.edge_u,aligned.edge_v).y>=0)return 29;
-    if(ground_stream(stream,{0,0,0},{1,0,0})||ground_stream(stream,{0,10,0},{0,1,0}))return 30;
+    if(surface_stream(stream,{0,0,0},{1,0,0},false)||surface_stream(stream,{0,10,0},{0,1,0},false))return 30;
     // Real intro geometry: the near-vertical native cast misses the
     // wall at Z=118.265; the horizontal recast must hit at Peter's height.
     const Point start{140.393f,85.1085f,117.808f},end{140.393f,81.1236f,118.155f};
