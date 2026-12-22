@@ -74,7 +74,13 @@ jobs:
           retention-days: 7
 
   release_draft:
-    if: github.event_name == 'workflow_dispatch' && inputs.prepare_release && github.ref == 'refs/heads/main'
+    # Manual dispatch remains available. A deliberately titled commit on main
+    # can also request a draft refresh without access to workflow_dispatch.
+    # This never runs on a feature branch and never publishes a release.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.prepare_release) ||
+       (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[prepare-release-draft] ')))
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -89,7 +95,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
-          REFRESH_DRAFT: ${{ inputs.refresh_draft }}
+          REFRESH_DRAFT: ${{ github.event_name == 'push' || inputs.refresh_draft }}
         run: |
           set -euo pipefail
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
