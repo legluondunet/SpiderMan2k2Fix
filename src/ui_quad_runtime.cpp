@@ -69,9 +69,13 @@ bool integrated_menu_enabled() noexcept;
 thread_local bool combat_panel_seen=false;
 thread_local screenshot_toast::Notice screenshot_notice;
 thread_local screenshot_toast::d3d8::Font screenshot_font;
+thread_local screenshot_toast::d3d8::Font screenshot_movie_font;
+thread_local bool screenshot_package_tried=false;
+thread_local void* screenshot_movie_device=nullptr;
 thread_local screenshot_toast::d3d8::DrawResult screenshot_notice_reported=screenshot_toast::d3d8::DrawResult::none;
 void set_screenshot_notice(screenshot_toast::Result result) noexcept {
     screenshot_notice.publish(result,GetTickCount64());
+    screenshot_package_tried=false;
     screenshot_notice_reported=screenshot_toast::d3d8::DrawResult::none;
 }
 // Managed D3D8 texture, owned by this rendering thread. Release when
@@ -319,7 +323,8 @@ LRESULT CALLBACK observe_focus_message(int code,WPARAM wp,LPARAM lp) {
                     }catch(...) {}
                 }
                 if(m.message==WM_NCDESTROY) {
-                    screenshot_notice.clear();screenshot_font.reset();
+                    screenshot_notice.clear();screenshot_font.reset();screenshot_movie_font.reset();
+                    screenshot_movie_device=nullptr;
                     release_combo_atlas();
                     sdl3_runtime::shutdown(sdl_report);
                     const HHOOK old=focus_hook;
@@ -707,6 +712,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             // submits a verified frontend glyph, before any UI remapping.
             if(valid&&integrated_menu_enabled()&&frontend_geometry_enabled()&&
                screenshot_font.observe(d,in)) {
+                screenshot_movie_font.reset();
                 try{log_line("screenshot_toast_font=ready format="+
                     std::to_string(screenshot_font.format)+" native_atlas=1\n",true);}catch(...){}
             }
@@ -2640,15 +2646,28 @@ bool loading_window_focused(HWND window) noexcept {
 }
 // Movie-specific draws may precede the ordinary UI Present observer.
 void sdl3_runtime::observe_movie_draw(void* device) noexcept {
-    if(!device||!movie_active())return;
+    if(!device)return;
+    const bool active=movie_active();
+    const bool integrated=integrated_menu_enabled();
+    if(integrated) {
+        // This draw is followed by the separate Bink Present thunk.
+        screenshot_movie_device=device;
+    }
+    if(!active&&!integrated)return;
     ensure_focus_observer(device,GetTickCount64());
-    observe(loading_window_focused(observed_focus_window),MenuContext::movie,sdl_report);
+    if(active)observe(loading_window_focused(observed_focus_window),MenuContext::movie,sdl_report);
 }
 extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* source,
     const RECT* dest,HWND override_window,const RGNDATA* dirty) {
     if(!d)return E_POINTER;
-    observe_native_vibration(GetTickCount64());
-    observe_native_shadows(d,GetTickCount64());
+    const bool movie_frame=screenshot_movie_device==d;
+    screenshot_movie_device=nullptr;
+    // The movie draw already owns input observation. Do not feed Bink
+    // frames into the loading timer, shadow or normal menu observers.
+    if(!movie_frame) {
+        observe_native_vibration(GetTickCount64());
+        observe_native_shadows(d,GetTickCount64());
+    }
     const bool screenshot_focused=loading_window_focused(observed_focus_window)&&
         (!override_window||override_window==observed_focus_window);
     poll_backbuffer_screenshot(d,screenshot_focused);
@@ -2660,8 +2679,20 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
         screenshot_font.on_device(d);
         screenshot_font.end_frame();
         const auto visible=screenshot_notice.visible(GetTickCount64(),screenshot_focused);
+        auto* font=&screenshot_font;
+        if(movie_frame&&visible!=Result::none&&!font->atlas.p) {
+            if(screenshot_movie_font.device!=d)screenshot_package_tried=false;
+            screenshot_movie_font.on_device(d);
+            if(!screenshot_movie_font.atlas.p&&!screenshot_package_tried) {
+                screenshot_package_tried=true;
+                const bool loaded=screenshot_movie_font.load_installed(d);
+                try{log_line(std::string("screenshot_toast_movie_font=")+(loaded?"ready":"unavailable")+
+                    " source=installed_menu_package\n",true);}catch(...){}
+            }
+            font=&screenshot_movie_font;
+        }
         d3d8::Frame toast;
-        const auto drawn=toast.render(d,screenshot_font,visible,source);
+        const auto drawn=toast.render(d,*font,visible,source,movie_frame);
         result=method<LoadingPresent>(d,15)(d,source,dest,override_window,dirty);
         const auto status=toast.finish()?drawn:d3d8::DrawResult::restore_failed;
         if(status!=d3d8::DrawResult::none&&status!=screenshot_notice_reported) {
@@ -2670,6 +2701,10 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
                 " result="+std::string(message(visible))+" duration_ms=2000\n",true);}catch(...){}
         }
         if(FAILED(result)||status==d3d8::DrawResult::restore_failed)screenshot_notice.clear();
+    }
+    if(movie_frame) {
+        if(cursor_policy_window&&result==S_OK)hide_game_cursor(cursor_policy_window);
+        return result;
     }
     last_carousel_device=result==S_OK&&frontend_geometry_enabled()&&sdl_menu_frame.seen()?d:nullptr;
     observe_presented_menu_title(result==S_OK);

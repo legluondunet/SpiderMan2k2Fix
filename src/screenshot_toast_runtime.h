@@ -1,9 +1,13 @@
 #pragma once
 #include "screenshot_toast.h"
 #include "video_mode_observation.h"
+#include "screenshot_font_asset.h"
+#include "movie_scene.h"
 #include <windows.h>
 #include <cstring>
 #include <utility>
+#include <filesystem>
+#include <fstream>
 
 namespace screenshot_toast {
 namespace d3d8 {
@@ -68,6 +72,34 @@ struct Font {
     void end_frame() noexcept {candidate=nullptr;glyphs=0;}
     void reset() noexcept {atlas.reset();device=nullptr;format=0;end_frame();}
     void on_device(void* d) noexcept {if(device!=d){reset();device=d;}}
+    // Early Bink videos precede frontend texture creation. Reuse the
+    // locally installed atlas, in memory only, with the same UV metrics.
+    bool load_installed(void* d) noexcept {
+        on_device(d);
+        if(atlas.p)return true;
+        try {
+            wchar_t path[32768]{};
+            const DWORD n=GetModuleFileNameW(nullptr,path,32768);
+            if(!n||n>=32768)return false;
+            const auto file=std::filesystem::path(path).parent_path()/L"data"/L"bonus"/L"MENU.pkg";
+            std::ifstream in(file,std::ios::binary|std::ios::ate);
+            if(!in)return false;
+            const auto end=in.tellg();
+            if(end<0)return false;
+            const auto pixels=screenshot_font_asset::read_atlas(in,static_cast<std::uint64_t>(end));
+            if(pixels.size()!=screenshot_font_asset::pixel_bytes)return false;
+            Ref copy;
+            if(FAILED(method<CreateTexture>(d,20)(d,512,512,1,0,21,1,&copy.p))||!copy.p)return false;
+            Locked to{};
+            if(FAILED(method<LockTexture>(copy.p,16)(copy.p,0,&to,nullptr,0)))return false;
+            const bool ok=to.bits&&to.pitch>=INT(screenshot_font_asset::row_bytes);
+            if(ok)for(unsigned y=0;y<screenshot_font_asset::extent;++y)
+                std::memcpy(static_cast<unsigned char*>(to.bits)+std::size_t(y)*to.pitch,
+                    pixels.data()+std::size_t(y)*screenshot_font_asset::row_bytes,screenshot_font_asset::row_bytes);
+            if(FAILED(method<UnlockTexture>(copy.p,17)(copy.p,0))||!ok)return false;
+            atlas.p=copy.detach();format=21;return true;
+        }catch(...){return false;}
+    }
     bool observe(void* d,const ui_quad::Quad& q) noexcept {
         on_device(d);
         if(atlas.p)return false;
@@ -118,13 +150,20 @@ struct StateGuard {
     UINT stride=0;
     bool saved=false,scene=false;
     explicit StateGuard(void* device):d(device) {}
-    bool begin() noexcept {
+    bool begin(bool movie_frame) noexcept {
         if(FAILED(method<GetView>(d,41)(d,&viewport))||
            FAILED(method<GetStream>(d,84)(d,0,&stream.p,&stride)))return false;
         if(FAILED(method<CreateStateBlock>(d,57)(d,1,&token)))return false; // ALL
         saved=true;
-        scene=SUCCEEDED(method<Scene>(d,34)(d)); // BeginScene after native EndScene
-        return scene;
+        const auto hr=method<Scene>(d,34)(d);
+        scene=SUCCEEDED(hr);
+        if(scene)return true;
+        // Bink draws into the engine's active scene. Never EndScene
+        // unless our own BeginScene succeeded.
+        if(!movie_frame||static_cast<std::uint32_t>(hr)!=movie_scene::invalid_call)return false;
+        return movie_scene::classify(static_cast<std::uint32_t>(hr),
+            static_cast<std::uint32_t>(method<Scene>(d,3)(d)))==
+            movie_scene::Ownership::existing_candidate;
     }
     bool finish() noexcept {
         bool ok=true;
@@ -143,13 +182,13 @@ struct StateGuard {
     ~StateGuard(){finish();}
 };
 inline bool draw_panel(void* d,void* atlas,const Layout& p,Result result,
-                       DWORD width,DWORD height) {
+                       DWORD width,DWORD height,bool movie_frame) {
     std::vector<ui_quad::Quad> glyphs;
     const ui_quad::Vertex basis{0,0,0,1,0xffffffff,0,0};
     video_information_render::text(glyphs,message(result),float(p.left+p.padding+p.border),
         (p.top+p.bottom)*.5f,p.scale,basis);
     StateGuard guard(d);
-    if(!guard.begin())return false;
+    if(!guard.begin(movie_frame))return false;
     const View full{0,0,width,height,0,1};
     const auto rs=method<SetState>(d,50);
     const auto stage=method<SetStage>(d,63);
@@ -194,7 +233,7 @@ struct Frame {
     Ref back,backup;
     RECT rect{};
     bool changed=false;
-    DrawResult render(void* d,Font& font,Result result,const RECT* source) noexcept {
+    DrawResult render(void* d,Font& font,Result result,const RECT* source,bool movie_frame=false) noexcept {
         if(result==Result::none)return DrawResult::none;
         font.on_device(d);
         if(!font.atlas.p)return DrawResult::no_font;
@@ -222,7 +261,7 @@ struct Frame {
            FAILED(copy(d,back.p,&rect,1,backup.p,&origin)))return DrawResult::backup_failed;
         changed=true;
         try {
-            if(draw_panel(d,font.atlas.p,p,result,desc.width,desc.height))return DrawResult::drawn;
+            if(draw_panel(d,font.atlas.p,p,result,desc.width,desc.height,movie_frame))return DrawResult::drawn;
         }catch(...) {}
         // Undo a partial draw before native Present.
         if(!restore_back(back.p))return DrawResult::restore_failed;
