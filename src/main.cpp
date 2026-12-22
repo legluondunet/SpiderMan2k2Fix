@@ -1116,9 +1116,8 @@ static bool interactive_install_dialog() {
     }
     return installer_dialog::should_show(c);
 }
-static void show_install_failure(const std::string& reason,bool log_published) {
+static void show_install_failure(const std::string& reason) {
     std::string message="Installation failed.\n\n"+reason;
-    if(log_published)message+="\n\nSee SpiderMan2k2Fix_installer.log for details.";
     const int size=MultiByteToWideChar(CP_UTF8,0,message.c_str(),-1,nullptr,0);
     if(size<=0)return;
     std::wstring wide(static_cast<size_t>(size),L'\0');
@@ -1127,7 +1126,7 @@ static void show_install_failure(const std::string& reason,bool log_published) {
                 MB_OK|MB_ICONERROR|MB_SETFOREGROUND);
 }
 static int logged_action(const char* action,const std::function<int()>& fn,bool installer=false,
-                         bool enabled=true,std::string* failure=nullptr,bool* log_published=nullptr) {
+                         bool enabled=true,std::string* failure=nullptr) {
     if(!enabled)return fn();
     auto dir=executable_dir(), final=dir/(installer?L"SpiderMan2k2Fix_installer.log":L"SpiderMan2k2Fix.log");
     auto attrs=GetFileAttributesW(final.c_str());
@@ -1154,7 +1153,6 @@ static int logged_action(const char* action,const std::function<int()>& fn,bool 
     }
     log.close();
     const bool published=bool(log) && MoveFileExW(temporary.c_str(),final.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
-    if(log_published)*log_published=published;
     if(!published)
         std::cerr<<"Warning: could not publish action log; action exit code remains "<<status<<"\n";
     return status;
@@ -2638,7 +2636,6 @@ static int native_launch(launch_profiles::Profile profile,
     const bool fresh=!occupied(game);
     if(fresh) {
         std::string reason;
-        bool log_published=false;
         int status=1;
         try {
             status=logged_action("automatic-install",[&]{
@@ -2646,16 +2643,16 @@ static int native_launch(launch_profiles::Profile profile,
                 if(verify_installation(root,true,true)!=0)return 1;
                 deploy_runtime(game,false);
                 return 0;
-            },true,true,notify_install_failure?&reason:nullptr,&log_published);
+            },true,true,notify_install_failure?&reason:nullptr);
         } catch(const std::exception& ex) {
             if(notify_install_failure)
                 show_install_failure(dynamic_cast<const fs::filesystem_error*>(&ex)?
-                    "Cannot create or write installation files. Check folder permissions.":ex.what(),false);
+                    "Cannot create or write installation files. Check folder permissions.":ex.what());
             throw;
         }
         if(status!=0) {
             if(notify_install_failure)
-                show_install_failure(reason.empty()?"Installation could not be completed.":reason,log_published);
+                show_install_failure(reason.empty()?"Installation could not be completed.":reason);
             return status;
         }
         std::cout<<"automatic_install=completed\n";
