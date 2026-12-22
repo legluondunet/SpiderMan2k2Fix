@@ -1,4 +1,5 @@
 """Synthetic fixtures only: no game files needed."""
+import os
 import pathlib
 import struct
 import subprocess
@@ -321,9 +322,79 @@ if sys.platform=='win32':
         (launcher/'broken.iso').write_bytes(b'bad')
         local_run('--plan-install',ok=False)
         (launcher/'broken.iso').unlink()
-        local_run('--install-only',ok=False)
         dest=launcher/'game';state=launcher/'state';docs=launcher/'docs';ini=launcher/'SpiderMan2k2Fix.ini'
-        assert not dest.exists() and not state.exists() and not docs.exists() and not ini.exists()
+        update=launcher/'stm_patch_v1.3.exe'
+        backup=update.with_suffix('.bak')
+        backup.write_bytes(b'backup')
+        def check_requirements(report):
+            for expected in (
+                'SpiderMan2k2Fix requires the following files for a first-time installation:',
+                'Spider-Man (2002), original US English PC edition: CD 1 and CD 2 disc images (CUE/BIN or ISO format).',
+                'Official, unmodified US 1.3 update: stm_patch_v1.3.exe.',
+                'Place all these files in the same folder as SpiderMan2k2Fix.exe, then run SpiderMan2k2Fix again.',
+            ):
+                assert expected in report,report
+        # CI exercises the same installer without showing a blocking desktop dialog.
+        env={**os.environ,'SPIDERMAN2K2FIX_NO_ERROR_DIALOG':'1'}
+        # Both absent discs and a missing update must display the entire input guide.
+        a_backup=a.with_suffix('.bak')
+        b_backup=b.with_suffix('.bak')
+        a.rename(a_backup);b.rename(b_backup)
+        p=subprocess.run([str(local)],cwd=root,capture_output=True,env=env,timeout=30)
+        assert p.returncode==1,(p.stdout,p.stderr)
+        log=(launcher/'SpiderMan2k2Fix_installer.log').read_text()
+        for report in (p.stderr.decode('utf-8'),log):
+            assert 'No compatible game disc images found.' in report,report
+            check_requirements(report)
+        assert 'exit_code=1' in log
+        assert not any(path.exists() for path in (dest,state,docs,ini))
+        a_backup.rename(a);b_backup.rename(b)
+        for missing,expected in ((a,'Could not identify the CD 1 disc image.'),
+                                 (b,'Could not identify the CD 2 disc image.')):
+            renamed=missing.with_suffix('.bak')
+            missing.rename(renamed)
+            p=subprocess.run([str(local)],cwd=root,capture_output=True,env=env,timeout=30)
+            assert p.returncode==1,(p.stdout,p.stderr)
+            report=(launcher/'SpiderMan2k2Fix_installer.log').read_text()
+            assert expected in report and expected in p.stderr.decode('utf-8'),report
+            check_requirements(report)
+            assert 'exit_code=1' in report
+            assert not any(path.exists() for path in (dest,state,docs,ini))
+            renamed.rename(missing)
+        def check_update_error(message,*args):
+            p=subprocess.run([str(local),*map(str,args)],cwd=root,capture_output=True,env=env,timeout=30)
+            assert p.returncode==1,(args,p.returncode,p.stdout,p.stderr)
+            error=p.stderr.decode('utf-8')
+            log=(launcher/'SpiderMan2k2Fix_installer.log').read_text()
+            for report in (error,log):
+                assert message+': stm_patch_v1.3.exe.' in report,report
+                check_requirements(report)
+            assert 'exit_code=1' in log and 'executable_sha256=' not in log,log
+            assert not any(path.exists() for path in (dest,state,docs,ini))
+            assert backup.read_bytes()==b'backup'
+            assert not list(launcher.glob('.spiderman2k2fix-stage-*'))
+        check_update_error('Missing required official US 1.3 update')
+        # A detached/captured launch must still publish the complete installer log.
+        result=subprocess.run([str(local)],cwd=root,stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                              env=env,timeout=30)
+        assert result.returncode==1
+        log=(launcher/'SpiderMan2k2Fix_installer.log').read_text()
+        assert 'Missing required official US 1.3 update: stm_patch_v1.3.exe.' in log
+        check_requirements(log)
+        assert 'exit_code=1' in log
+        assert not any(path.exists() for path in (dest,state,docs,ini))
+        check_update_error('Missing required official US 1.3 update','--install-only')
+        check_update_error('Missing required official US 1.3 update','--install-only',a,b,dest)
+        update.mkdir()
+        check_update_error('Not a regular update file','--install-only')
+        update.rmdir()
+        update.write_bytes(b'invalid')
+        check_update_error('Incorrect update file size','--install-only')
+        update.write_bytes(bytes(3115657))
+        check_update_error('Incorrect update checksum (SHA-256)','--install-only')
+        update.unlink()
+        backup.unlink()
         ini.write_text('preserve me')
         local_run('--research-extract',a,b,dest,digest,'--portable',ok=False)
         assert ini.read_text()=='preserve me' and not dest.exists() and not state.exists() and not docs.exists()

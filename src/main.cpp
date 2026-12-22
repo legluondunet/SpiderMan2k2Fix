@@ -1,6 +1,7 @@
 // Portable installer, verified runtime launcher and diagnostics.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "license_text.h"
+#include "installer_dialog_policy.h"
 #ifndef SPIDERMAN2K2FIX_VERSION
 #define SPIDERMAN2K2FIX_VERSION "development"
 #endif
@@ -24,6 +25,13 @@
 #endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <commctrl.h>
+#include <shellapi.h>
+#ifdef _MSC_VER
+// Enable the v6 common controls implementation (including task dialogs).
+#pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
+#pragma comment(lib, "shell32.lib")
+#endif
 #include <bcrypt.h>
 #ifndef DIRECTINPUT_VERSION
 #define DIRECTINPUT_VERSION 0x0800
@@ -625,17 +633,63 @@ static std::vector<unsigned char> read_exact(const fs::path& path,unsigned size)
 static std::string bytes_sha(std::vector<unsigned char>& data) {
     Sha256 hash;hash.add(data.data(),static_cast<unsigned>(data.size()));return hash.finish();
 }
+// Give missing or invalid source media errors one consistent recovery guide.
+static std::string installation_input_message(std::string reason) {
+    if(!reason.empty() && reason.back()!='.')reason+='.';
+    return reason+
+        "\n\nSpiderMan2k2Fix requires the following files for a first-time installation:"
+        "\n\n- Spider-Man (2002), original US English PC edition: CD 1 and CD 2 disc images"
+        " (CUE/BIN or ISO format)."
+        "\n- Official, unmodified US 1.3 update: stm_patch_v1.3.exe."
+        "\n\nPlace all these files in the same folder as SpiderMan2k2Fix.exe, then run SpiderMan2k2Fix again.";
+}
+// Check the official update before examining or extracting the disc contents.
+static std::vector<unsigned char> load_official_update() {
+    const auto path=executable_dir()/L"stm_patch_v1.3.exe";
+    const std::string name="stm_patch_v1.3.exe";
+    const auto update_error=[&](const std::string& reason) {
+        return installation_input_message(reason+": "+name);
+    };
+    const auto attr=GetFileAttributesW(path.c_str());
+    if(attr==INVALID_FILE_ATTRIBUTES) {
+        const auto error=GetLastError();
+        if(error==ERROR_FILE_NOT_FOUND || error==ERROR_PATH_NOT_FOUND)
+            throw std::runtime_error(update_error("Missing required official US 1.3 update"));
+        throw std::runtime_error(update_error("Cannot access required official US 1.3 update"));
+    }
+    require_detail(!(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DEVICE)),
+                   update_error("Not a regular update file"));
+    std::error_code ec;
+    const auto size=fs::file_size(path,ec);
+    require_detail(!ec,update_error("Cannot read update size"));
+    require_detail(size==patch13::installer_size,
+                   update_error("Incorrect update file size"));
+    std::vector<unsigned char> patch;
+    try {
+        patch=read_exact(path,patch13::installer_size);
+    } catch(const std::runtime_error&) {
+        throw std::runtime_error(update_error("Cannot safely read update file"));
+    }
+    require_detail(bytes_sha(patch)==patch13::installer_sha,
+                   update_error("Incorrect update checksum (SHA-256)"));
+    return patch;
+}
 static void extract(const fs::path& first,const fs::path& second,const fs::path& requested,
                     const std::string& expected,bool research,bool portable=false) {
     require(expected.size()==64 && std::all_of(expected.begin(),expected.end(),[](char c){
         return (c>='0'&&c<='9')||(c>='a'&&c<='f');}),"Expected lowercase SHA-256");
+    const auto patch=research?std::vector<unsigned char>{}:load_official_update();
     MergePlan p(first,second);
     const auto& exe=p.x.at("SPIDERMAN.EXE");
     const auto digest=disc_sha(*p.cd1,exe);
     std::cout<<"executable_sha256="<<digest<<"\nexecutable_profile="<<profile(digest)<<"\n";
-    require(digest==expected,"Executable SHA-256 does not match expected reference");
+    if(research)require(digest==expected,"Executable SHA-256 does not match expected reference");
+    else {
+        require_detail(digest==expected,installation_input_message(
+            "The game executable does not match the supported US English PC edition (SHA-256 mismatch)"));
+    }
     if(!research) {
-        require(profile(digest)=="PC-20020410-A","Executable is not supported");
+        require_detail(profile(digest)=="PC-20020410-A",installation_input_message("Executable is not supported"));
         // Preserve the initial A-specific installation requirements; disc role alone does not establish a matched pair.
         require(p.x.count("TEXTURE.DAT") && p.y.count("SPIDERMAN.EXE"),
                 "Reference A disc layout not verified; inspect the original pair first");
@@ -669,11 +723,8 @@ static void extract(const fs::path& first,const fs::path& second,const fs::path&
     require(fs::is_directory(parent),"Destination parent is not a directory");
     auto dest=parent/absolute.filename();
     require(!occupied(dest),"Destination already exists; no files changed");
-    std::vector<unsigned char> patch;
     std::map<std::string,std::string> patch_paths;
     if(!research) {
-        patch=read_exact(executable_dir()/L"stm_patch_v1.3.exe",patch13::installer_size);
-        require(bytes_sha(patch)==patch13::installer_sha,"Official US patch 1.3 SHA-256 mismatch");
         std::map<std::string,std::string> original_paths;
         for(const auto& f:p.x) original_paths.emplace(f.first,f.second.path);
         for(const auto& f:p.y) original_paths.emplace(f.first,f.second.path);
@@ -869,9 +920,12 @@ static std::pair<fs::path,fs::path> discover_pair(const fs::path& dir) {
         else if(cd==2) two.push_back(image);
         else std::cout<<"Ignored non-candidate image: "<<field(image.filename().u8string())<<"\n";
     }
-    require(unreadable==0,"Cannot safely identify all images; see reasons above or use --inspect-cd");
+    require(unreadable==0,"One or more disc images could not be read; check the images and their referenced files");
+    require(!one.empty() || !two.empty(),"No compatible game disc images found");
+    require(!one.empty(),"Could not identify the CD 1 disc image");
+    require(!two.empty(),"Could not identify the CD 2 disc image");
     require(one.size()==1 && two.size()==1,
-            "Expected exactly one candidate CD1 and one candidate CD2 beside the executable; separate editions");
+            "Multiple candidate game disc images found; keep only the matching CD 1 and CD 2 in the folder");
     std::cout<<"cd1="<<field(one.front().filename().u8string())<<"\ncd2="<<field(two.front().filename().u8string())<<"\n";
     return {one.front(),two.front()};
 }
@@ -885,7 +939,14 @@ static void automatic_install() {
             !occupied(dir/L"spiderman2002") && !occupied(dir/L"spiderman2k2fix") &&
             !occupied(dir/L"SpiderMan2k2Fix.ini"),
             "Existing or incomplete installation; no files changed");
-    auto p=discover_pair(dir);
+    std::pair<fs::path,fs::path> p;
+    try {
+        p=discover_pair(dir);
+    } catch(const fs::filesystem_error&) {
+        throw; // keep filesystem access failures distinct
+    } catch(const std::runtime_error& ex) {
+        throw std::runtime_error(installation_input_message(ex.what()));
+    }
     extract(p.first,p.second,dir/L"game",reference_sha,false,true);
 }
 
@@ -1007,13 +1068,14 @@ class TeeBuffer:public std::streambuf {
 protected:
     int_type overflow(int_type c) override {
         if(traits_type::eq_int_type(c,traits_type::eof())) return traits_type::not_eof(c);
-        auto x=a->sputc(traits_type::to_char_type(c)),y=b->sputc(traits_type::to_char_type(c));
-        return traits_type::eq_int_type(x,traits_type::eof())||traits_type::eq_int_type(y,traits_type::eof())?traits_type::eof():c;
+        auto y=b->sputc(traits_type::to_char_type(c));
+        a->sputc(traits_type::to_char_type(c)); // console mirror is best effort
+        return traits_type::eq_int_type(y,traits_type::eof())?traits_type::eof():c;
     }
     std::streamsize xsputn(const char* s,std::streamsize n) override {
-        auto x=a->sputn(s,n),y=b->sputn(s,n);return std::min(x,y);
+        auto y=b->sputn(s,n);a->sputn(s,n);return y;
     }
-    int sync() override {int x=a->pubsync(),y=b->pubsync();return x||y?-1:0;}
+    int sync() override {a->pubsync();return b->pubsync();}
 public:
     TeeBuffer(std::streambuf* x,std::streambuf* y):a(x),b(y){}
 };
@@ -1034,7 +1096,76 @@ public:
         std::cout.rdbuf(oldout);std::cerr.rdbuf(olderr);
     }
 };
-static int logged_action(const char* action,const std::function<int()>& fn,bool installer=false,bool enabled=true) {
+// Normal launches always display an installation error, regardless of how
+// Windows or Wine was started. Automation must explicitly opt out.
+static bool install_error_dialog_enabled() {
+    wchar_t disabled[2]{};
+    const auto length=GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_NO_ERROR_DIALOG",disabled,2);
+    return installer_dialog::should_show(disabled[0],length);
+}
+static constexpr wchar_t project_url[]=L"https://github.com/legluondunet/SpiderMan2k2Fix";
+static constexpr wchar_t install_error_title[]=L"SpiderMan2k2Fix - Installation error";
+static constexpr wchar_t support_message[]=
+    L"If you encounter a problem with SpiderMan2k2Fix, please report it on the project's GitHub page:";
+static void open_project_page(HWND parent) {
+    // Open only the fixed project URL, never a URL supplied by an error message.
+    const auto result=ShellExecuteW(parent,L"open",project_url,nullptr,nullptr,SW_SHOWNORMAL);
+    if(reinterpret_cast<INT_PTR>(result)<=32) {
+        const auto text=std::wstring(L"Could not open the default browser.\n\n")+project_url;
+        MessageBoxW(parent,text.c_str(),L"SpiderMan2k2Fix",MB_OK|MB_ICONWARNING);
+    }
+}
+static HRESULT CALLBACK install_failure_callback(HWND hwnd,UINT notification,WPARAM,LPARAM data,LONG_PTR) {
+    if(notification==TDN_CREATED)SetForegroundWindow(hwnd);
+    if(notification==TDN_HYPERLINK_CLICKED && data &&
+       std::wcscmp(reinterpret_cast<const wchar_t*>(data),project_url)==0) {
+        open_project_page(hwnd);
+    }
+    return S_OK;
+}
+static void show_install_failure(const std::string& reason) {
+    const int size=MultiByteToWideChar(CP_UTF8,0,reason.c_str(),-1,nullptr,0);
+    std::wstring wide=L"Installation could not be completed.";
+    if(size>0) {
+        std::wstring converted(static_cast<size_t>(size),L'\0');
+        if(MultiByteToWideChar(CP_UTF8,0,reason.c_str(),-1,converted.data(),size)==size) {
+            converted.resize(static_cast<size_t>(size-1));
+            wide=std::move(converted);
+        }
+    }
+    const auto footer=std::wstring(support_message)+L"\n<A HREF=\""+project_url+L"\">"+project_url+L"</A>";
+    // Task dialogs provide a real, keyboard-accessible hyperlink. Resolve the
+    // API dynamically so older common controls or Wine can still show errors.
+    HMODULE controls=LoadLibraryW(L"comctl32.dll");
+    if(controls) {
+        const auto task_dialog=reinterpret_cast<decltype(&TaskDialogIndirect)>(
+            GetProcAddress(controls,"TaskDialogIndirect"));
+        if(task_dialog) {
+            TASKDIALOGCONFIG dialog{};
+            dialog.cbSize=sizeof(dialog);
+            dialog.dwFlags=TDF_ENABLE_HYPERLINKS|TDF_ALLOW_DIALOG_CANCELLATION;
+            dialog.dwCommonButtons=TDCBF_OK_BUTTON;
+            dialog.pszWindowTitle=install_error_title;
+            dialog.pszMainIcon=TD_ERROR_ICON;
+            dialog.pszMainInstruction=L"Installation failed.";
+            dialog.pszContent=wide.c_str();
+            dialog.pszFooter=footer.c_str();
+            dialog.pfCallback=install_failure_callback;
+            const auto result=task_dialog(&dialog,nullptr,nullptr,nullptr);
+            FreeLibrary(controls);
+            if(SUCCEEDED(result))return;
+        }else FreeLibrary(controls);
+    }
+    // Preserve the installation error and a browser-opening action even if
+    // the host cannot display a task dialog. Never open it automatically.
+    const auto fallback=std::wstring(L"Installation failed.\n\n")+wide+L"\n\n"+
+        support_message+L"\n"+project_url+L"\n\nOpen the project's GitHub page now?";
+    if(MessageBoxW(nullptr,fallback.c_str(),install_error_title,
+                   MB_YESNO|MB_DEFBUTTON2|MB_ICONERROR|MB_SETFOREGROUND)==IDYES)
+        open_project_page(nullptr);
+}
+static int logged_action(const char* action,const std::function<int()>& fn,bool installer=false,
+                         bool enabled=true,std::string* failure=nullptr) {
     if(!enabled)return fn();
     auto dir=executable_dir(), final=dir/(installer?L"SpiderMan2k2Fix_installer.log":L"SpiderMan2k2Fix.log");
     auto attrs=GetFileAttributesW(final.c_str());
@@ -1053,12 +1184,15 @@ static int logged_action(const char* action,const std::function<int()>& fn,bool 
                  <<"launcher_version="<<SPIDERMAN2K2FIX_VERSION<<"\n";
         try {status=fn();}
         catch(const std::exception& ex) {
-            std::cerr<<"SpiderMan2k2Fix: "<<(dynamic_cast<const fs::filesystem_error*>(&ex)?"filesystem operation failed":ex.what())<<"\n";
+            const auto* reason=dynamic_cast<const fs::filesystem_error*>(&ex)?"filesystem operation failed":ex.what();
+            std::cerr<<"SpiderMan2k2Fix: "<<reason<<"\n";
+            if(failure)*failure=reason;
         }
         std::cout<<"exit_code="<<status<<"\n";
     }
     log.close();
-    if(!log || !MoveFileExW(temporary.c_str(),final.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
+    const bool published=bool(log) && MoveFileExW(temporary.c_str(),final.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
+    if(!published)
         std::cerr<<"Warning: could not publish action log; action exit code remains "<<status<<"\n";
     return status;
 }
@@ -2530,7 +2664,7 @@ static void migrate_legacy_keyboard(const fs::path& game) {
 }
 static int native_launch(launch_profiles::Profile profile,
                          launch_profiles::Variant variant=launch_profiles::Variant::normal,
-                         bool diagnostics=true) {
+                         bool diagnostics=true,bool notify_install_failure=false) {
     auto options=launch_profiles::make(profile,variant);
     const auto root=executable_dir(), game=root/L"game";
     bool global_font_gameplay=options.global_font_gameplay();
@@ -2540,13 +2674,26 @@ static int native_launch(launch_profiles::Profile profile,
     require(!options.integrated||global_font_gameplay,"Loading holds require the combined global font profile");
     const bool fresh=!occupied(game);
     if(fresh) {
-        const int status=logged_action("automatic-install",[&]{
-            automatic_install();
-            if(verify_installation(root,true,true)!=0)return 1;
-            deploy_runtime(game,false);
-            return 0;
-        },true);
-        if(status!=0)return status;
+        std::string reason;
+        int status=1;
+        try {
+            status=logged_action("automatic-install",[&]{
+                automatic_install();
+                if(verify_installation(root,true,true)!=0)return 1;
+                deploy_runtime(game,false);
+                return 0;
+            },true,true,notify_install_failure?&reason:nullptr);
+        } catch(const std::exception& ex) {
+            if(notify_install_failure)
+                show_install_failure(dynamic_cast<const fs::filesystem_error*>(&ex)?
+                    "Cannot create or write installation files. Check folder permissions.":ex.what());
+            throw;
+        }
+        if(status!=0) {
+            if(notify_install_failure)
+                show_install_failure(reason.empty()?"Installation could not be completed.":reason);
+            return status;
+        }
         std::cout<<"automatic_install=completed\n";
     } else if(verify_installation(root,true,true)!=0)return 1;
     // Fresh installations were already fully verified before deploy_runtime.
@@ -2703,9 +2850,9 @@ static int native_launch(launch_profiles::Profile profile,
 // The standard entry point selects its profile after installation and
 // reading the user's INI. Explicit research commands retain their exact
 // previous behavior. Standard launch does not enable the audio probe.
-static int standard_launch(bool keyboard_probe=false,bool diagnostics=true) {
+static int standard_launch(bool keyboard_probe=false,bool diagnostics=true,bool notify_install_failure=false) {
     ChildTraceEnvironment probe(L"SPIDERMAN2K2FIX_MENU_KEYBOARD_PROBE",keyboard_probe?L"on":L"off");
-    return native_launch(launch_profiles::Profile::standard,launch_profiles::Variant::normal,diagnostics);
+    return native_launch(launch_profiles::Profile::standard,launch_profiles::Variant::normal,diagnostics,notify_install_failure);
 }
 
 // Static PE32 import report. Never maps, loads or executes the inspected image.
@@ -3172,7 +3319,8 @@ static int run(const std::vector<fs::path>& args) {
 #ifdef _WIN32
         else if(args.size()==1) {
             const bool diagnostics=runtime_log_enabled();
-            return logged_action("native-launch",[=]{return standard_launch(false,diagnostics);},false,diagnostics);
+            const bool notify_install_failure=install_error_dialog_enabled();
+            return logged_action("native-launch",[=]{return standard_launch(false,diagnostics,notify_install_failure);},false,diagnostics);
         }
         else if((args.size()==2 || args.size()==3) && args[1]=="--inspect-imports") return logged_action("inspect-imports",[&]{return inspect_imports(args.size()==3?args[2]:executable_dir()/L"game"/L"SpiderMan.exe");});
         else if(args.size()==2&&args[1]=="--inspect-script-index") return logged_action("inspect-script-index",[]{return inspect_script_index(executable_dir()/L"game"/L"data");});
