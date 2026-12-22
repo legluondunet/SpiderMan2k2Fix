@@ -5,7 +5,7 @@
 #include <cstring>
 #include <limits>
 
-namespace native_fps_trial {
+namespace native_fps_patch {
 // US 1.3 native outer-loop wait: timeGetTime elapsed seconds are
 // compared to the minimum frame duration. Do not change FRAME_LOCK,
 // which instead overrides the engine's simulation delta.
@@ -72,11 +72,13 @@ inline bool matches(const std::vector<unsigned char>& b) {
            get32(b,extra+0x300+4*i)!=extra_rva+names[i])return false;
     return true;
 }
-inline void apply(std::vector<unsigned char>& b,unsigned fps) {
+// Zero means the launcher must not touch any pacing bytes or imports.
+inline bool apply(std::vector<unsigned char>& b,unsigned fps) {
+    if(!fps)return false;
     using namespace movie_scale_patch;
     static_assert(sizeof(float)==4&&std::numeric_limits<float>::is_iec559);
-    if(!supported(fps))throw std::runtime_error("Native FPS trial requires FPSLimit=30..120");
-    if(!matches(b))throw std::runtime_error("US 1.3 precise FPS trial layout mismatch");
+    if(!supported(fps))throw std::runtime_error("Native FPS patch requires FPSLimit=60");
+    if(!matches(b))throw std::runtime_error("US 1.3 precise FPS patch layout mismatch");
     // Make room for one more IAT entry without changing any existing slot
     // address. Move the first hint/name and the lookup table into checked
     // unused .idata space, preserving the independent audio flag.
@@ -108,5 +110,6 @@ inline void apply(std::vector<unsigned char>& b,unsigned fps) {
         put32(b,cave+24,extra_rva+iat_slot-static_cast<std::uint32_t>(cave+21));
         rel(phase==1?wait_call:final_call,cave);
     }
+    return true;
 }
 }

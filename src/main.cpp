@@ -42,7 +42,7 @@
 #include "wise_levels.h"
 #include "patch13.h"
 #include "movie_fix.h"
-#include "native_fps_trial.h"
+#include "native_fps_patch.h"
 #include "launch_profiles.h"
 #include "hd_test.h"
 #include "movie_scale_patch.h"
@@ -1315,7 +1315,9 @@ static void runtime_abi_check(const fs::path& dll) {
             actual.fps==60 && actual.interval_ns==16666667 && actual.projection_x_multiplier==1.0;
         graphics_ok=graphics_ok && plan_fn(1920,1080,0,60,&actual,sizeof(actual))==1 &&
             actual.scene_w==1920 && actual.hud_w==1440 && actual.projection_x_multiplier==0.75;
-        graphics_ok=graphics_ok && plan_fn(1920,1080,0,0,&actual,sizeof(actual))==0 &&
+        graphics_ok=graphics_ok && plan_fn(1920,1080,0,0,&actual,sizeof(actual))==1 &&
+            actual.fps==0 && actual.interval_ns==0 && actual.scene_w==1920 &&
+            plan_fn(1920,1080,0,120,&actual,sizeof(actual))==0 &&
             plan_fn(1920,1080,2,60,&actual,sizeof(actual))==0 &&
             plan_fn(1920,1080,0,60,&actual,0)==0;
     }
@@ -1471,7 +1473,7 @@ static graphics::Settings read_graphics_settings(const fs::path& root) {
         }
         return result;
     };
-    return graphics::parse(read(L"AspectRatio",L"auto"),read(L"FPSLimit",L"60"));
+    return graphics::parse(read(L"AspectRatio",L"auto"),read(L"FPSLimit",L"0"));
 }
 // Add the two missing keys to existing launcher INIs only in the explicit
 // loading trial. Read and validate both values first; never replace an
@@ -1528,7 +1530,7 @@ static void report_graphics_plan(const graphics::Settings& settings) {
     std::cout<<"graphics_fullscreen_borderless_requested=1\n"
              <<"graphics_aspect_ratio="<<(settings.aspect==graphics::Aspect::automatic?"auto":"4:3")<<"\n"
              <<"graphics_fps_limit_requested="<<settings.fps<<"\n"
-             <<"graphics_frame_budget_ns="<<graphics::frame_offset(1,settings.fps).count()<<"\n"
+             <<"graphics_frame_budget_ns="<<graphics::frame_budget_ns(settings.fps)<<"\n"
              <<"graphics_applied_in_game=0\n";
     // Report the primary monitor's current display mode, not a fixed 1080p target.
     DEVMODEW mode{};mode.dmSize=sizeof(mode);
@@ -2262,7 +2264,7 @@ public:
     DerivedGameImage(const DerivedGameImage&)=delete;
     DerivedGameImage& operator=(const DerivedGameImage&)=delete;
     void prepare(const fs::path& original,std::optional<hd_test::Size> hd,
-                 const launch_profiles::Options& options,bool correct_movie,unsigned fps_trial) {
+                 const launch_profiles::Options& options,bool correct_movie,unsigned fps_cap) {
         auto image=read_exact(original,static_cast<unsigned>(movie_fix::image_size));
         require(bytes_sha(image)==patch13::exe_sha,"Movie test requires exact official US 1.3");
         if(correct_movie) {
@@ -2358,9 +2360,8 @@ public:
                 <<" scale_x="<<native_font_patch::horizontal_scale(hd->height,mapped_width)
                 <<" centered_ui="<<(!options.original_ui)<<"\n";
         }
-        if(fps_trial) {
-            native_fps_trial::apply(image,fps_trial);
-            std::cout<<"native_fps_trial=applied nominal_limit="<<fps_trial
+        if(native_fps_patch::apply(image,fps_cap)) {
+            std::cout<<"native_fps_cap=applied nominal_limit="<<fps_cap
                      <<" timer=qpc wait=sleep_then_short_spin simulation_delta=measured native_timer_fallback=1\n";
         }
         digest_=bytes_sha(image);
@@ -2569,13 +2570,11 @@ static int native_launch(launch_profiles::Profile profile,
                 std::cerr<<"Desktop dimensions outside the validated widescreen envelope; using the modernized 1024x768 4:3 profile.\n";
         }
     }
-    wchar_t fps_trial_value[8]{};
-    const DWORD fps_trial_length=GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_FPS_TRIAL",fps_trial_value,8);
-    require(!fps_trial_length||(fps_trial_length==1&&(fps_trial_value[0]==L'0'||fps_trial_value[0]==L'1')),
-            "SPIDERMAN2K2FIX_FPS_TRIAL must be 0 or 1");
-    const unsigned fps_trial=fps_trial_length==1&&fps_trial_value[0]==L'1'?settings.fps:0u;
-    require(!fps_trial||(options.integrated&&native_fps_trial::supported(fps_trial)),
-            "Native FPS trial requires an integrated launch and FPSLimit=30..120");
+    // Apply the INI setting directly in both modernized aspect profiles.
+    // Explicit native/reference launches retain their original timing.
+    const unsigned fps_cap=options.integrated?settings.fps:0u;
+    if(!fps_cap)std::cout<<"native_fps_cap=disabled timer=native reason="
+        <<(settings.fps?"reference_profile":"ini_zero")<<"\n";
     const auto loading=options.integrated?read_loading_settings(root):loading_settings::Settings{};
     const auto vibration=options.integrated?read_vibration_setting(root):1u;
     if(options.integrated)std::cout<<"vibration_ini="<<vibration<<"\n";
@@ -2622,7 +2621,7 @@ static int native_launch(launch_profiles::Profile profile,
     if(options.hd)std::cout<<"movie_fix_required_by_hd=1\n";
     std::cout<<"local_media_fix_requested="<<options.local_media<<"\n";
     if(corrected||options.audio_fix||options.local_media) {
-        derived_image.prepare(exe,target,options,corrected,fps_trial);exe=derived_image.path();
+        derived_image.prepare(exe,target,options,corrected,fps_cap);exe=derived_image.path();
     }
     if(options.integrated)migrate_legacy_keyboard(game);
     if(options.hd)configure_hd_quality(game);
@@ -2634,7 +2633,7 @@ static int native_launch(launch_profiles::Profile profile,
     std::cout<<"launch_mode="<<(options.mode==NativeMode::windowed?"native_windowed":"native_borderless")
         <<"\nruntime_import_requested="<<(options.hd?1:0)<<"\n"
         <<"runtime_loaded_in_game="<<(options.hd?"not_observed":"0")<<"\n"
-        <<"game_native_windowed_argument=1\ngraphics_aspect_applied=0\ngraphics_fps_cap_applied="<<(fps_trial?1:0)<<"\n";
+        <<"game_native_windowed_argument=1\ngraphics_aspect_applied=0\ngraphics_fps_cap_applied="<<(fps_cap?1:0)<<"\n";
     report_launch_environment();
     std::cout<<std::flush;
     std::optional<Stage> trace_stage;

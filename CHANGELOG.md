@@ -7,6 +7,7 @@ First public release of SpiderMan2k2Fix, for the original US English PC release 
 - Single portable installer/launcher for Windows and Wine, using your own original game media and official updater.
 - Borderless fullscreen, widescreen projection and proportional 4:3 HUD and menus, with native font scaling and improved UI layout.
 - High-quality graphics configuration and read-only video information.
+- Optional high-precision 60 FPS limiter with reduced CPU busy-waiting; original game timing by default.
 - Animated, softer silhouette shadows for Spider-Man and NPCs, including wall projections and 3D cinematics.
 - SDL3 gamepad support, modern keyboard mapping, controller reference pages and adaptive button prompts.
 - Controller vibration enabled by default; changes in the game's options persist to the launcher INI.

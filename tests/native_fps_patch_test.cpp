@@ -1,15 +1,16 @@
-#include "native_fps_trial.h"
+#include "native_fps_patch.h"
 #include "loading_screen_patch.h"
 #include <fstream>
 #include <iterator>
 #include <cmath>
 
-using namespace native_fps_trial;
+using namespace native_fps_patch;
 using frame_pacing::Tick;
 static int clock_test() {
     frame_pacing::State state;
     constexpr Tick hz=1000000;
-    for(unsigned fps:{30u,60u,120u}) {
+    {
+        constexpr unsigned fps=graphics::limited_fps;
         Tick now=100000,begin=now;
         state.begin(fps,hz,begin);
         now+=3000;
@@ -58,12 +59,12 @@ static std::vector<unsigned char> synthetic() {
     std::memcpy(b.data()+extra+0x142,movie_name,sizeof(movie_name));
     b[extra+0x2c0]=0x5a; // independent audio flag
     std::copy(loop.begin(),loop.end(),b.begin()+loop_at);
-    std::copy(native_fps_trial::original.begin(),native_fps_trial::original.end(),b.begin()+threshold_at);
+    std::copy(native_fps_patch::original.begin(),native_fps_patch::original.end(),b.begin()+threshold_at);
     return b;
 }
 int main(int argc,char** argv) {
     using namespace movie_scale_patch;
-    static_assert(!supported(29)&&supported(30)&&supported(60)&&supported(120)&&!supported(121));
+    static_assert(!supported(0)&&!supported(30)&&supported(60)&&!supported(120));
     if(const int failure=clock_test())return failure;
     auto baseline=synthetic();
     if(argc==2) {
@@ -81,9 +82,18 @@ int main(int argc,char** argv) {
         loading_screen_patch::apply(baseline);
     }
     if(!matches(baseline))return 9;
-    for(unsigned fps:{30u,60u,120u}) {
+    // The disabled path must be a strict no-op, even on a native image
+    // without the integrated import layout.
+    {
         auto image=baseline;
-        native_fps_trial::apply(image,fps);
+        if(native_fps_patch::apply(image,0)||image!=baseline)return 23;
+        std::vector<unsigned char> unpatched{1,2,3};
+        if(native_fps_patch::apply(unpatched,0)||unpatched!=std::vector<unsigned char>{1,2,3})return 24;
+    }
+    {
+        constexpr unsigned fps=graphics::limited_fps;
+        auto image=baseline;
+        if(!native_fps_patch::apply(image,fps))return 25;
         const auto target=[&](size_t call){
             return std::int64_t(call)+5+static_cast<std::int32_t>(get32(image,call+1));
         };
@@ -102,7 +112,7 @@ int main(int argc,char** argv) {
         for(unsigned i=0;i<8;++i)
             if(get32(image,extra+lookup+i*4)!=get32(image,extra+0x120+i*4)||
                (i>0&&i<7&&get32(image,extra+0x120+i*4)!=get32(baseline,extra+0x120+i*4)))return 14;
-        const std::uint32_t expected=fps==30?0x3d088889u:fps==60?0x3c888889u:0x3c088889u;
+        const std::uint32_t expected=0x3c888889u;
         if(get32(image,threshold_at)!=expected||image[extra+0x2c0]!=baseline[extra+0x2c0])return 15;
         // Keep all non-call instructions in the outer loop, including the
         // fallback branch, its relocation, the native update and delta store.
@@ -118,11 +128,11 @@ int main(int argc,char** argv) {
                !in(extra+0x120,4)&&!in(extra+iat_slot,8)&&!in(extra+lookup,36)&&
                !in(extra+moved_movie,0x40)&&!in(0x204,4))return 17;
         }
-        try{native_fps_trial::apply(image,fps);return 18;}catch(const std::runtime_error&){}
+        try{native_fps_patch::apply(image,fps);return 18;}catch(const std::runtime_error&){}
     }
-    for(unsigned fps:{0u,29u,121u,240u}) {
+    for(unsigned fps:{30u,120u,240u}) {
         auto image=baseline;
-        try{native_fps_trial::apply(image,fps);return 19;}catch(const std::runtime_error&){}
+        try{native_fps_patch::apply(image,fps);return 19;}catch(const std::runtime_error&){}
         if(image!=baseline)return 20;
     }
     for(size_t offset:{loop_at,loop_at+25,threshold_at,start_cave,wait_cave,final_cave,
@@ -131,7 +141,7 @@ int main(int argc,char** argv) {
         auto image=baseline;
         image[offset]^=1;
         auto expected=image;
-        try{native_fps_trial::apply(image,60);return 21;}catch(const std::runtime_error&){}
+        try{native_fps_patch::apply(image,60);return 21;}catch(const std::runtime_error&){}
         if(image!=expected)return 22;
     }
     return 0;

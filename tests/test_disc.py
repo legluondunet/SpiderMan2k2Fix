@@ -336,7 +336,7 @@ if sys.platform=='win32':
             shutil.rmtree(existing)
         local_run('--research-extract',b,a,dest,digest,'--portable')
         assert (dest/'SpiderMan.exe').read_bytes()==fixture
-        assert ini.read_text()=='[Graphics]\nAspectRatio=auto\nFPSLimit=60\n\n[Features]\nLoadingTipsDuration=5000\nLoadingWaitDuration=2500\nVibration=1\n\n[Debug]\nLog=0\n'
+        assert ini.read_text()=='[Graphics]\nAspectRatio=auto\nFPSLimit=0\n\n[Features]\nLoadingTipsDuration=5000\nLoadingWaitDuration=2500\nVibration=1\n\n[Debug]\nLog=0\n'
         receipt=(state/'installation.tsv').read_text()
         assert 'files=7\n' in receipt and 'SpiderMan.exe\t7\t'+digest in receipt
         assert (docs/'installation.txt').is_file()
@@ -799,11 +799,14 @@ if sys.platform=='win32':
             assert ini.read_text()==config
             return p.stdout.decode('utf-8').replace('\r\n','\n')
         s=graphics_report('[Debug]\nLog=0\n')
-        assert 'graphics_aspect_ratio=auto\n' in s and 'graphics_fps_limit_requested=60\n' in s
-        assert 'graphics_applied_in_game=0\n' in s
-        s=graphics_report('[Graphics]\nAspectRatio=4:3\nFPSLimit=30\n')
-        assert 'graphics_aspect_ratio=4:3\n' in s and 'graphics_fps_limit_requested=30\n' in s
-        for bad in ['FPSLimit=0','FPSLimit=-1','FPSLimit=241','FPSLimit=60x','AspectRatio=stretch']:
+        assert 'graphics_aspect_ratio=auto\n' in s and 'graphics_fps_limit_requested=0\n' in s
+        assert 'graphics_applied_in_game=0\n' in s and 'graphics_frame_budget_ns=0\n' in s
+        s=graphics_report('[Graphics]\nAspectRatio=4:3\nFPSLimit=60\n')
+        assert 'graphics_aspect_ratio=4:3\n' in s and 'graphics_fps_limit_requested=60\n' in s
+        assert 'graphics_frame_budget_ns=16666667\n' in s
+        s=graphics_report('[Graphics]\nFPSLimit=0\n')
+        assert 'graphics_fps_limit_requested=0\n' in s and 'graphics_frame_budget_ns=0\n' in s
+        for bad in ['FPSLimit=-1','FPSLimit=30','FPSLimit=120','FPSLimit=241','FPSLimit=60x','AspectRatio=stretch']:
             graphics_report('[Graphics]\n'+bad+'\n',False)
         assert not (root/'game').exists()
     print('Graphics configuration defaults, validation and read-only report tests passed')

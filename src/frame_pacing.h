@@ -1,9 +1,10 @@
 #pragma once
+#include "graphics_settings.h"
 #include <cstdint>
 #include <limits>
 
 namespace frame_pacing {
-inline constexpr bool supported(unsigned fps) noexcept {return fps>=30&&fps<=120;}
+inline constexpr bool supported(unsigned fps) noexcept {return fps==graphics::limited_fps;}
 using Tick=std::int64_t;
 // Deadline is relative to each actual frame start, not a fixed epoch.
 // A slow frame never triggers a catch-up burst.

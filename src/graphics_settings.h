@@ -7,9 +7,18 @@
 #include <string_view>
 
 namespace graphics {
-inline constexpr char default_ini[]="[Graphics]\r\nAspectRatio=auto\r\nFPSLimit=60\r\n\r\n[Features]\r\nLoadingTipsDuration=5000\r\nLoadingWaitDuration=2500\r\nVibration=1\r\n\r\n[Debug]\r\nLog=0\r\n";
+inline constexpr char default_ini[]="[Graphics]\r\nAspectRatio=auto\r\nFPSLimit=0\r\n\r\n[Features]\r\nLoadingTipsDuration=5000\r\nLoadingWaitDuration=2500\r\nVibration=1\r\n\r\n[Debug]\r\nLog=0\r\n";
 enum class Aspect { automatic, classic };
-struct Settings {Aspect aspect=Aspect::automatic; unsigned fps=60;};
+struct Settings {Aspect aspect=Aspect::automatic; unsigned fps=0;};
+inline constexpr unsigned limited_fps=60;
+inline constexpr bool supported_fps_limit(unsigned fps) noexcept {
+    return fps==0||fps==limited_fps;
+}
+// Zero represents the original game timing, not an added frame budget.
+inline std::uint32_t frame_budget_ns(unsigned fps) {
+    if(!supported_fps_limit(fps))throw std::runtime_error("Graphics.FPSLimit must be 0 or 60");
+    return fps?static_cast<std::uint32_t>((1000000000ULL+fps-1)/fps):0;
+}
 // Aspect selects geometry only. All standard profiles use the same
 // modernization group. QHD/UHD validated under Wine/Gamescope;
 // 3440x1440 validated under Wine/Gamescope. Other commercial
@@ -48,14 +57,10 @@ inline Settings parse(std::string_view aspect,std::string_view fps) {
     if(aspect=="auto")result.aspect=Aspect::automatic;
     else if(aspect=="4:3")result.aspect=Aspect::classic;
     else throw std::runtime_error("Graphics.AspectRatio must be auto or 4:3");
-    unsigned value=0;
-    if(fps.empty()||fps.size()>3)throw std::runtime_error("Graphics.FPSLimit must be 1..240");
-    for(char c:fps) {
-        if(c<'0'||c>'9')throw std::runtime_error("Graphics.FPSLimit must be 1..240");
-        value=value*10+unsigned(c-'0');
-    }
-    if(value<1||value>240)throw std::runtime_error("Graphics.FPSLimit must be 1..240");
-    result.fps=value;return result;
+    if(fps=="0")result.fps=0;
+    else if(fps=="60")result.fps=limited_fps;
+    else throw std::runtime_error("Graphics.FPSLimit must be 0 or 60");
+    return result;
 }
 struct Rect {int x,y,w,h;};
 inline Rect fit_4_3(int width,int height) {
@@ -78,26 +83,14 @@ inline double horizontal_projection_multiplier(int width,int height) {
     if(width<=0||height<=0)throw std::runtime_error("Invalid projection dimensions");
     return (4.0*height)/(3.0*width);
 }
-// A rational deadline sequence for a future frame pacing implementation.
-// Keep a fixed epoch and round only after calculating each frame index;
-// never accumulate rounded frame durations. Actual wait/present integration
-// is intentionally separate and has not been enabled in the original game.
-inline std::chrono::nanoseconds frame_offset(std::uint64_t frame,unsigned fps) {
-    if(!fps||fps>240||frame>86400000ULL)throw std::runtime_error("Invalid frame pacing input");
-    return std::chrono::nanoseconds((frame*1000000000ULL)/fps);
-}
-
-// Monotonic cap scheduler for presentation, not simulation. Anchor the
+// Standalone presentation probe scheduler (zero means no extra wait). Anchor the
 // next deadline to the actual frame start, so missed frames never trigger
 // a catch-up burst. Ceiling avoids requesting an interval below the cap.
 class FrameCap {
     std::chrono::nanoseconds interval_;
     std::chrono::nanoseconds next_{0};
 public:
-    explicit FrameCap(unsigned fps) {
-        if(!fps||fps>240)throw std::runtime_error("Invalid FPS cap");
-        interval_=std::chrono::nanoseconds((1000000000ULL+fps-1)/fps);
-    }
+    explicit FrameCap(unsigned fps):interval_(frame_budget_ns(fps)) {}
     bool ready(std::chrono::nanoseconds now) const {return now>=next_;}
     void start(std::chrono::nanoseconds now) {
         if(!ready(now))throw std::runtime_error("Frame started before cap deadline");
