@@ -1062,7 +1062,29 @@ public:
         std::cout.rdbuf(oldout);std::cerr.rdbuf(olderr);
     }
 };
-static int logged_action(const char* action,const std::function<int()>& fn,bool installer=false,bool enabled=true) {
+static bool running_under_wine();
+// Explorer starts the console launcher in its own console. A caller in an
+// existing console, a redirected command, or Wine must remain noninteractive.
+static bool interactive_install_dialog() {
+    if(running_under_wine())return false;
+    DWORD output_mode=0,error_mode=0;
+    if(!GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE),&output_mode) ||
+       !GetConsoleMode(GetStdHandle(STD_ERROR_HANDLE),&error_mode))return false;
+    DWORD pid=0;
+    return GetConsoleProcessList(&pid,1)==1 && pid==GetCurrentProcessId();
+}
+static void show_install_failure(const std::string& reason,bool log_published) {
+    std::string message="Installation failed.\n\n"+reason;
+    if(log_published)message+="\n\nSee SpiderMan2k2Fix_installer.log for details.";
+    const int size=MultiByteToWideChar(CP_UTF8,0,message.c_str(),-1,nullptr,0);
+    if(size<=0)return;
+    std::wstring wide(static_cast<size_t>(size),L'\0');
+    if(MultiByteToWideChar(CP_UTF8,0,message.c_str(),-1,wide.data(),size)!=size)return;
+    MessageBoxW(nullptr,wide.c_str(),L"SpiderMan2k2Fix - Installation error",
+                MB_OK|MB_ICONERROR|MB_SETFOREGROUND);
+}
+static int logged_action(const char* action,const std::function<int()>& fn,bool installer=false,
+                         bool enabled=true,std::string* failure=nullptr,bool* log_published=nullptr) {
     if(!enabled)return fn();
     auto dir=executable_dir(), final=dir/(installer?L"SpiderMan2k2Fix_installer.log":L"SpiderMan2k2Fix.log");
     auto attrs=GetFileAttributesW(final.c_str());
@@ -1081,12 +1103,16 @@ static int logged_action(const char* action,const std::function<int()>& fn,bool 
                  <<"launcher_version="<<SPIDERMAN2K2FIX_VERSION<<"\n";
         try {status=fn();}
         catch(const std::exception& ex) {
-            std::cerr<<"SpiderMan2k2Fix: "<<(dynamic_cast<const fs::filesystem_error*>(&ex)?"filesystem operation failed":ex.what())<<"\n";
+            const auto* reason=dynamic_cast<const fs::filesystem_error*>(&ex)?"filesystem operation failed":ex.what();
+            std::cerr<<"SpiderMan2k2Fix: "<<reason<<"\n";
+            if(failure)*failure=reason;
         }
         std::cout<<"exit_code="<<status<<"\n";
     }
     log.close();
-    if(!log || !MoveFileExW(temporary.c_str(),final.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
+    const bool published=bool(log) && MoveFileExW(temporary.c_str(),final.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=0;
+    if(log_published)*log_published=published;
+    if(!published)
         std::cerr<<"Warning: could not publish action log; action exit code remains "<<status<<"\n";
     return status;
 }
@@ -2558,7 +2584,7 @@ static void migrate_legacy_keyboard(const fs::path& game) {
 }
 static int native_launch(launch_profiles::Profile profile,
                          launch_profiles::Variant variant=launch_profiles::Variant::normal,
-                         bool diagnostics=true) {
+                         bool diagnostics=true,bool notify_install_failure=false) {
     auto options=launch_profiles::make(profile,variant);
     const auto root=executable_dir(), game=root/L"game";
     bool global_font_gameplay=options.global_font_gameplay();
@@ -2568,13 +2594,27 @@ static int native_launch(launch_profiles::Profile profile,
     require(!options.integrated||global_font_gameplay,"Loading holds require the combined global font profile");
     const bool fresh=!occupied(game);
     if(fresh) {
-        const int status=logged_action("automatic-install",[&]{
-            automatic_install();
-            if(verify_installation(root,true,true)!=0)return 1;
-            deploy_runtime(game,false);
-            return 0;
-        },true);
-        if(status!=0)return status;
+        std::string reason;
+        bool log_published=false;
+        int status=1;
+        try {
+            status=logged_action("automatic-install",[&]{
+                automatic_install();
+                if(verify_installation(root,true,true)!=0)return 1;
+                deploy_runtime(game,false);
+                return 0;
+            },true,true,notify_install_failure?&reason:nullptr,&log_published);
+        } catch(const std::exception& ex) {
+            if(notify_install_failure)
+                show_install_failure(dynamic_cast<const fs::filesystem_error*>(&ex)?
+                    "Cannot create or write installation files. Check folder permissions.":ex.what(),false);
+            throw;
+        }
+        if(status!=0) {
+            if(notify_install_failure)
+                show_install_failure(reason.empty()?"Installation could not be completed.":reason,log_published);
+            return status;
+        }
         std::cout<<"automatic_install=completed\n";
     } else if(verify_installation(root,true,true)!=0)return 1;
     // Fresh installations were already fully verified before deploy_runtime.
@@ -2731,9 +2771,9 @@ static int native_launch(launch_profiles::Profile profile,
 // The standard entry point selects its profile after installation and
 // reading the user's INI. Explicit research commands retain their exact
 // previous behavior. Standard launch does not enable the audio probe.
-static int standard_launch(bool keyboard_probe=false,bool diagnostics=true) {
+static int standard_launch(bool keyboard_probe=false,bool diagnostics=true,bool notify_install_failure=false) {
     ChildTraceEnvironment probe(L"SPIDERMAN2K2FIX_MENU_KEYBOARD_PROBE",keyboard_probe?L"on":L"off");
-    return native_launch(launch_profiles::Profile::standard,launch_profiles::Variant::normal,diagnostics);
+    return native_launch(launch_profiles::Profile::standard,launch_profiles::Variant::normal,diagnostics,notify_install_failure);
 }
 
 // Static PE32 import report. Never maps, loads or executes the inspected image.
@@ -3200,7 +3240,8 @@ static int run(const std::vector<fs::path>& args) {
 #ifdef _WIN32
         else if(args.size()==1) {
             const bool diagnostics=runtime_log_enabled();
-            return logged_action("native-launch",[=]{return standard_launch(false,diagnostics);},false,diagnostics);
+            const bool notify_install_failure=interactive_install_dialog();
+            return logged_action("native-launch",[=]{return standard_launch(false,diagnostics,notify_install_failure);},false,diagnostics);
         }
         else if((args.size()==2 || args.size()==3) && args[1]=="--inspect-imports") return logged_action("inspect-imports",[&]{return inspect_imports(args.size()==3?args[2]:executable_dir()/L"game"/L"SpiderMan.exe");});
         else if(args.size()==2&&args[1]=="--inspect-script-index") return logged_action("inspect-script-index",[]{return inspect_script_index(executable_dir()/L"game"/L"data");});
