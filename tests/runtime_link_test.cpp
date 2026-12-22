@@ -9,9 +9,16 @@ extern "C" __declspec(dllimport) int __cdecl SpiderMan2k2FixPlanPresentation(
     int,int,unsigned,unsigned,graphics::PlanV1*,std::uint32_t);
 extern "C" __declspec(dllimport) int __cdecl SpiderMan2k2FixWindowedParameters(
     const graphics::Present8*,const graphics::PlanV1*,HWND,UINT,graphics::Present8*,std::uint32_t);
+extern "C" __declspec(dllimport) float __cdecl SpiderMan2k2FixFramePace(unsigned,float);
 int main() {
     auto check=[](bool b){if(!b)throw std::runtime_error("Linked runtime contract failed");};
     check(SpiderMan2k2FixRuntimeAbi()==1);
+    // Verify the ordinary cdecl float ABI without requiring the game.
+    check(SpiderMan2k2FixFramePace(0,0.02f)==0.02f);
+    check(SpiderMan2k2FixFramePace(60*4+2,0.02f)==0.02f);
+    check(SpiderMan2k2FixFramePace(60*4,0.0f)==0.0f);
+    const float paced=SpiderMan2k2FixFramePace(60*4+1,0.02f);
+    check(paced>=1.0f/60.0f);
     graphics::PlanV1 p{};
     check(SpiderMan2k2FixPlanPresentation(1920,1080,1,60,&p,sizeof(p))==1);
     check(p.scene_x==240&&p.scene_w==1440&&p.hud_w==1440&&p.interval_ns==16666667);

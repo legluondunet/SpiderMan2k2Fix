@@ -1300,7 +1300,8 @@ static void runtime_abi_check(const fs::path& dll) {
     require_detail(module!=nullptr,"Cannot load bundled fix.dll; win32_error="+std::to_string(GetLastError()));
     using Abi=unsigned (__cdecl*)();
     auto abi=reinterpret_cast<Abi>(GetProcAddress(module,"SpiderMan2k2FixRuntimeAbi"));
-    const bool valid=abi && abi()==1 && GetProcAddress(module,"SpiderMan2k2FixDrawMovie");
+    const bool valid=abi && abi()==1 && GetProcAddress(module,"SpiderMan2k2FixDrawMovie") &&
+        GetProcAddress(module,"SpiderMan2k2FixFramePace");
     auto plan_fn=reinterpret_cast<graphics::PlanFn>(GetProcAddress(module,"SpiderMan2k2FixPlanPresentation"));
     graphics::PlanV1 actual{};
     bool graphics_ok=false;
@@ -2360,7 +2361,7 @@ public:
         if(fps_trial) {
             native_fps_trial::apply(image,fps_trial);
             std::cout<<"native_fps_trial=applied nominal_limit="<<fps_trial
-                     <<" timer=timeGetTime wait=native_busy_loop simulation_delta=unchanged\n";
+                     <<" timer=qpc wait=sleep_then_short_spin simulation_delta=measured native_timer_fallback=1\n";
         }
         digest_=bytes_sha(image);
         auto target=original.parent_path()/(options.global_font_trial?L"SpiderMan.hd-global-font-test.exe":options.fov_trial?L"SpiderMan.hd-fov-test.exe":options.ui_test?L"SpiderMan.hd-ui-test.exe":audio_&&hd_?L"SpiderMan.hd-audio-test.exe":audio_?L"SpiderMan.audio-test.exe":hd_?L"SpiderMan.hd-test.exe":correct_movie?L"SpiderMan.movie-test.exe":L"SpiderMan.local-runtime.exe");
