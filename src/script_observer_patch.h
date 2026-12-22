@@ -33,7 +33,7 @@ inline void apply(std::vector<unsigned char>& b) {
     put32(b,extra+252,extra_rva+0x1d8);
     put32(b,extra+0x12c,extra_rva+0x1e0);
     put32(b,extra+0x130,0);
-    std::fill_n(b.begin()+extra+0x134,4,0);
+    std::fill_n(b.begin()+extra+0x134,4,static_cast<unsigned char>(0));
     put32(b,extra+0x1c4,extra_rva+0x140);
     put32(b,extra+0x1c8,extra_rva+0x180);
     put32(b,extra+0x1cc,extra_rva+0x1a0);

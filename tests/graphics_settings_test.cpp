@@ -46,6 +46,12 @@ static_assert(lp::resolve_standard(true).global_font_gameplay());
 static_assert(lp::resolve_standard(false).global_font_gameplay());
 static_assert(lp::resolve_standard(false).integrated&&!lp::resolve_standard(false).fov_trial);
 static_assert(!lp::make(lp::Profile::classic_reference).integrated);
+static_assert(!lp::runtime_trace(lp::resolve_standard(true),false));
+static_assert(!lp::runtime_trace(lp::resolve_standard(false),false));
+static_assert(lp::runtime_trace(lp::resolve_standard(true),true));
+static_assert(lp::runtime_trace(lp::resolve_standard(false),true));
+static_assert(lp::runtime_trace(lp::make(lp::Profile::combined_reference),true));
+static_assert(!lp::runtime_trace(lp::make(lp::Profile::windowed),true));
 int main() {
     auto check=[](bool b){if(!b)throw std::runtime_error("Graphics geometry or timing assertion failed");};
     auto eq=[&](Rect r,int x,int y,int w,int h){check(r.x==x&&r.y==y&&r.w==w&&r.h==h);};
@@ -68,7 +74,6 @@ int main() {
     check(standard_profile(Aspect::automatic,1366,768)==Profile::combined_widescreen); // rounded 16:9
     check(standard_profile(Aspect::automatic,1365,768)==Profile::combined_widescreen);
     check(standard_profile(Aspect::automatic,1367,768)==Profile::combined_widescreen);
-    check(!at_most_rounded_16_9(1367,768));
     check(standard_profile(Aspect::automatic,1281,720)==Profile::combined_widescreen);
     check(standard_profile(Aspect::automatic,1366,767)==Profile::combined_widescreen);
     check(standard_profile(Aspect::classic,1366,768)==Profile::classic_requested);

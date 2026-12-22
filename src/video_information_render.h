@@ -77,27 +77,6 @@ inline unsigned label_bits(const ui_quad::Quad& q,const ui_quad::Bounds& b,int w
     if(cell('U',.5f*w-74.655f*s,.60f*h-20.249f*s,26.46f*s))return 32;
     return 0;
 }
-// The exact native title is present for ~500 ms before the first body
-// glyph. Identify the menu on the last successfully presented frame,
-// never by a generic submenu or by waiting for its last row.
-// The second keyboard page ends in two '?' cells (space and digit).
-// The current full title takes precedence over the preceding frame;
-// compact matte evidence is a conservative fallback during a reveal.
-inline bool control_family_title(std::string_view title) noexcept {
-    return title=="CONTROL?OPTIONS"||title=="CONTROLLER?SETUP"||
-           title=="KEYBOARD?SETUP"||title=="KEYBOARD?SETUP??";
-}
-inline bool control_family_guard(std::string_view title,bool previous,bool compact,bool carousel) noexcept {
-    if(carousel)return false;
-    if(control_family_title(title))return true;
-    if(title.empty())return previous||compact;
-    constexpr std::array<std::string_view,4> names{
-        "CONTROL?OPTIONS","CONTROLLER?SETUP","KEYBOARD?SETUP","KEYBOARD?SETUP??"};
-    for(auto name:names)
-        if(title.size()<name.size()&&name.substr(0,title.size())==title)
-            return previous||compact;
-    return false;
-}
 enum class MenuTitle {none,video,controls};
 struct TitleContext {
     MenuTitle previous=MenuTitle::none;
@@ -114,8 +93,7 @@ struct TitleContext {
 struct Frame {
     unsigned arrows=0,labels=0;
     int width=0,height=0;
-    bool started=false,previous=false,previous_full=false,drawn=false,present_checked=false;
-    unsigned deferred=0;
+    bool started=false,previous=false,drawn=false;
     void reset() noexcept {*this={};}
     bool native_candidate() const noexcept {
         // Four exact arrows plus the two leading glyphs of both
@@ -124,21 +102,9 @@ struct Frame {
     }
     void begin(int w,int h) noexcept {
         const bool same=started&&width==w&&height==h;
-        if(!same||!native_candidate()||drawn)deferred=0;
         previous=same&&native_candidate();
-        previous_full=previous&&labels==63;
         started=true;width=w;height=h;
-        arrows=labels=0;drawn=false;present_checked=false;
-    }
-    bool defer_native_present() noexcept {
-        // Recognize the transition before Custom Setup appears.
-        // Keep the last displayed image for at most three candidate
-        // frames, and never defer the same backdrop twice.
-        if(present_checked)return false;
-        present_checked=true;
-        if(!native_candidate()||drawn||deferred>=3)return false;
-        ++deferred;
-        return true;
+        arrows=labels=0;drawn=false;
     }
     void note_arrow(unsigned bit) noexcept {if(started)arrows|=bit;}
     void note_label(unsigned bit) noexcept {if(started)labels|=bit;}

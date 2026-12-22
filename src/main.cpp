@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstddef>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -59,7 +60,6 @@
 #include "script_index.h"
 #include "screenshot.h"
 #include "screenshot_patch.h"
-#include "native_loading_trace.h"
 #include <thread>
 #include <exception>
 #include <cwchar>
@@ -100,7 +100,7 @@ static Layout layout(const fs::path& input) {
     if (upper(input.extension().u8string()) == ".ISO") {
         U size = fs::file_size(input);
         require(size % 2048 == 0, "ISO size is not a multiple of 2048");
-        return {input, 0, size / 2048, 2048, 0, 0};
+        return {input, 0, size / 2048, 2048, 0, 0, {}};
     }
     require(upper(input.extension().u8string()) == ".CUE", "Expected .iso or .cue");
     std::ifstream in(input);
@@ -176,7 +176,7 @@ static Layout layout(const fs::path& input) {
         require_detail(*t.index1<end, "Empty or invalid track: track "+std::to_string(t.number)+" index01="+std::to_string(*t.index1)+" end="+std::to_string(end));
         if (t.mode=="AUDIO") { ++audio; continue; }
         require(!result, "Multiple data tracks are unsupported");
-        result=Layout{t.file,*t.index1,end-*t.index1,stride,stride==2352?16u:0u,0};
+        result=Layout{t.file,*t.index1,end-*t.index1,stride,stride==2352?16u:0u,0,{}};
     }
     require(bool(result), "No supported data track");
     result->audio=audio;
@@ -428,7 +428,7 @@ static bool same_contents(Disc& a,const Entry& x,Disc& b,const Entry& y) {
     if(x.length!=y.length) return false;
     for(U offset=0;offset<x.length;offset+=2048) {
         auto s=a.read(x.extent+offset/2048),t=b.read(y.extent+offset/2048);
-        auto n=std::min<U>(2048,x.length-offset);
+        const auto n=static_cast<std::ptrdiff_t>(std::min<U>(2048,x.length-offset));
         if(!std::equal(s.begin(),s.begin()+n,t.begin())) return false;
     }
     return true;
@@ -489,17 +489,15 @@ struct MergePlan {
 static void plan(const fs::path& first,const fs::path& second) {
     MergePlan p(first,second);p.report();
 }
+#ifdef _WIN32
 static const char* reference_sha="9bb50a9810798e3a2e83d659852ff578241dcc8e25941a7331a1290c51a60a38";
 static std::string profile(const std::string& hash) {
     if(hash==reference_sha) return "PC-20020410-A";
-#ifdef _WIN32
     if(hash==patch13::exe_sha) return "PC-US-1.3";
-#endif
     if(hash=="5d0e4cca4d83c330dd3381eccd4f026acedcc88ef10e21c3fde7e62f2524b5cd") return "PC-20020508-B";
     if(hash=="b5c92cf22571feb00186e966d0d0062e8d4cd8e8b1439c2a0c83404ffca1c126") return "PC-20020509-C";
     return "unknown";
 }
-#ifdef _WIN32
 static void crypto_ok(NTSTATUS status) {require(status>=0,"Windows SHA-256 or random generator failed");}
 static std::string hex(const unsigned char* bytes,size_t size) {
     static const char digits[]="0123456789abcdef";
@@ -1361,8 +1359,6 @@ static void deploy_runtime(const fs::path& game,bool separate_update_log=true) {
         std::cout<<"runtime_dll=installed_or_updated\nruntime_abi=1\nruntime_sha256="<<expected<<"\n";
     }else update();
 }
-// The first SDL3 trial runs entirely in the launcher. Stage and verify
-// the bundled DLL + license beside each other, then delete on exit.
 // Publish only managed SDL3 files, with exact embedded bytes and
 // read-back verification. No system DLL lookup or user downloads.
 static void deploy_sdl3(const fs::path& game) {
@@ -2523,7 +2519,8 @@ static void migrate_legacy_keyboard(const fs::path& game) {
     report("legacy_converted",updated);
 }
 static int native_launch(launch_profiles::Profile profile,
-                         launch_profiles::Variant variant=launch_profiles::Variant::normal) {
+                         launch_profiles::Variant variant=launch_profiles::Variant::normal,
+                         bool diagnostics=true) {
     auto options=launch_profiles::make(profile,variant);
     const auto root=executable_dir(), game=root/L"game";
     bool global_font_gameplay=options.global_font_gameplay();
@@ -2541,8 +2538,8 @@ static int native_launch(launch_profiles::Profile profile,
         },true);
         if(status!=0)return status;
         std::cout<<"automatic_install=completed\n";
-    }
-    if(verify_installation(root,true,true)!=0)return 1;
+    } else if(verify_installation(root,true,true)!=0)return 1;
+    // Fresh installations were already fully verified before deploy_runtime.
     auto settings=read_graphics_settings(root);
     std::optional<hd_test::Size> desktop,modern_classic_target;
     if(options.standard) {
@@ -2628,7 +2625,7 @@ static int native_launch(launch_profiles::Profile profile,
     std::cout<<std::flush;
     std::optional<Stage> trace_stage;
     fs::path trace_file;
-    if(options.hd) {
+    if(launch_profiles::runtime_trace(options,diagnostics)) {
         trace_stage.emplace(root);
         trace_file=trace_stage->path()/L"movie-runtime.log";
         std::ofstream trace(trace_file,std::ios::binary);
@@ -2643,7 +2640,8 @@ static int native_launch(launch_profiles::Profile profile,
     {
         std::optional<ChildTraceEnvironment> env,aspect_env,ui_env,loading_env,tip_duration_env,wait_duration_env,video_lock_env,sdl3_env,sdl3_menu_env,global_geometry_env,screenshot_env,vibration_ini_env;
         if(options.hd) {
-            env.emplace(L"SPIDERMAN2K2FIX_MOVIE_TRACE",trace_file.c_str());
+            // Explicitly mask any inherited trace path when Log=0.
+            env.emplace(L"SPIDERMAN2K2FIX_MOVIE_TRACE",trace_stage?trace_file.c_str():L"");
             const bool automatic=settings.aspect==graphics::Aspect::automatic;
             aspect_env.emplace(L"SPIDERMAN2K2FIX_MOVIE_ASPECT",automatic?L"auto":L"4:3");
             std::cout<<"movie_aspect_requested="<<(automatic?"auto":"4:3")<<"\n";
@@ -2679,7 +2677,7 @@ static int native_launch(launch_profiles::Profile profile,
     DWORD exit_code=0;
     const bool ok=wait==WAIT_OBJECT_0 && GetExitCodeProcess(process.hProcess,&exit_code);
     CloseHandle(process.hProcess);
-    if(options.hd&&wait==WAIT_OBJECT_0)merge_movie_trace(trace_file);
+    if(trace_stage&&wait==WAIT_OBJECT_0)merge_movie_trace(trace_file);
     require(ok,"Cannot read original game exit status");
     std::cout<<"game_exit_code="<<exit_code<<"\n"
              <<"game_elapsed_ms="<<(GetTickCount64()-started)<<"\n";
@@ -2689,9 +2687,9 @@ static int native_launch(launch_profiles::Profile profile,
 // The standard entry point selects its profile after installation and
 // reading the user's INI. Explicit research commands retain their exact
 // previous behavior. Standard launch does not enable the audio probe.
-static int standard_launch(bool keyboard_probe=false) {
+static int standard_launch(bool keyboard_probe=false,bool diagnostics=true) {
     ChildTraceEnvironment probe(L"SPIDERMAN2K2FIX_MENU_KEYBOARD_PROBE",keyboard_probe?L"on":L"off");
-    return native_launch(launch_profiles::Profile::standard);
+    return native_launch(launch_profiles::Profile::standard,launch_profiles::Variant::normal,diagnostics);
 }
 
 // Static PE32 import report. Never maps, loads or executes the inspected image.
@@ -2723,7 +2721,7 @@ class PeImports {
     std::string name(U rva) const {
         std::string result;
         for(U i=0;i<512;++i) {
-            unsigned char c=data[raw(rva+i,1)];
+            unsigned char c=data[static_cast<std::size_t>(raw(rva+i,1))];
             if(!c){require(!result.empty(),"Empty PE import name");return result;}
             require(c>=32 && c<127,"Invalid PE import name");
             result+=static_cast<char>(c);
@@ -2836,7 +2834,7 @@ public:
             if(!(section.flags&0x20000000ULL))continue;
             const U n=std::min(section.size,section.virtual_size);
             for(U i=0;i+6<=n;++i) {
-                U off=section.raw+i;
+                const auto off=static_cast<std::size_t>(section.raw+i); // section bounds checked at load
                 if(data[off]!=0xff||data[off+1]!=0x25)continue;
                 auto it=slots.find(u32(off+2));
                 if(it!=slots.end())thunks.emplace(image_base+section.va+i,it->second);
@@ -2848,7 +2846,8 @@ public:
             if(!(section.flags&0x20000000ULL))continue;
             const U n=std::min(section.size,section.virtual_size);
             for(U i=0;i+5<=n;++i) {
-                const U off=section.raw+i,va=image_base+section.va+i;
+                const auto off=static_cast<std::size_t>(section.raw+i); // section bounds checked at load
+                const U va=image_base+section.va+i;
                 const std::string* symbol=nullptr;
                 const char* kind=nullptr;
                 if(i+6<=n&&data[off]==0xff&&(data[off+1]==0x15||data[off+1]==0x25)) {
@@ -3010,7 +3009,7 @@ static int probe_bink_cpu() {
         require(clip.handle!=nullptr,"BinkOpen failed");
         sound(clip.handle,0);
         std::vector<unsigned char> pixels(size_t(pitch)*surface_height+64,0);
-        std::fill(pixels.end()-64,pixels.end(),0xa5);
+        std::fill(pixels.end()-64,pixels.end(),static_cast<unsigned char>(0xa5));
         unsigned visible_frames=0,max_nonblack=0;
         std::cout<<"bink_order="<<(game_order?"decode-next-copy":"decode-copy-next")<<"\n"<<std::flush;
         for(unsigned i=1;i<=frames;++i) {
@@ -3151,7 +3150,10 @@ static int run(const std::vector<fs::path>& args) {
         else if(args.size()==3 && args[1]=="--list-disc") list_disc(args[2]);
         else if(args.size()==4 && args[1]=="--plan-install") plan(args[2],args[3]);
 #ifdef _WIN32
-        else if(args.size()==1) return logged_action("native-launch",[]{return standard_launch();},false,runtime_log_enabled());
+        else if(args.size()==1) {
+            const bool diagnostics=runtime_log_enabled();
+            return logged_action("native-launch",[=]{return standard_launch(false,diagnostics);},false,diagnostics);
+        }
         else if((args.size()==2 || args.size()==3) && args[1]=="--inspect-imports") return logged_action("inspect-imports",[&]{return inspect_imports(args.size()==3?args[2]:executable_dir()/L"game"/L"SpiderMan.exe");});
         else if(args.size()==2&&args[1]=="--inspect-script-index") return logged_action("inspect-script-index",[]{return inspect_script_index(executable_dir()/L"game"/L"data");});
         else if((args.size()==2||args.size()==3)&&args[1]=="--inspect-menu-resources") return logged_action("inspect-menu-resources",[&]{
@@ -3184,7 +3186,10 @@ static int run(const std::vector<fs::path>& args) {
         else if(args.size()==2 && args[1]=="--launch-hd") return logged_action("launch-hd",[]{return native_launch(launch_profiles::Profile::hd_reference);});
         else if(args.size()==2 && args[1]=="--launch-original") return logged_action("launch-original",[]{return native_launch(launch_profiles::Profile::original);});
         else if(args.size()==2&&args[1]=="--launch-standard-test") return logged_action("launch-standard-test",[]{return standard_launch(true);});
-        else if(args.size()==2 && args[1]=="--launch-borderless") return logged_action("launch-borderless",[]{return standard_launch();},false,runtime_log_enabled());
+        else if(args.size()==2 && args[1]=="--launch-borderless") {
+            const bool diagnostics=runtime_log_enabled();
+            return logged_action("launch-borderless",[=]{return standard_launch(false,diagnostics);},false,diagnostics);
+        }
         else if((args.size()==2 || args.size()==3) && args[1]=="--audit-cd2-resources")
             return logged_action("audit-cd2-resources",[&]{return audit_cd2_resources(args.size()==3?args[2]:discover_pair(executable_dir()).second);});
         else if(args.size()==2 && args[1]=="--diagnose-media") return logged_action("diagnose-media",[]{return diagnose_media();});

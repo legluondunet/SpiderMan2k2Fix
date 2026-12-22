@@ -58,6 +58,10 @@ inline constexpr Options make(Profile profile,Variant variant=Variant::normal) n
     }
     return o;
 }
+// Trace output is independent of the actual graphics/input features.
+inline constexpr bool runtime_trace(const Options& o,bool diagnostics) noexcept {
+    return o.hd&&diagnostics;
+}
 // Modernization is independent of aspect. The standard classic path
 // uses the same feature group, but no widescreen projection patch.
 // Explicit classic_reference/native_reference remain unchanged.

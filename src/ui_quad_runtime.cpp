@@ -204,6 +204,9 @@ struct LoadingFrameState {
 };
 thread_local LoadingFrameState loading_frame;
 void log_line(const std::string& line,bool capture=false,bool focus=false,bool script=false,bool history=false,bool sdl=false) noexcept {
+    // The launcher fixes this environment value for the entire child lifetime.
+    static const bool tracing=GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_MOVIE_TRACE",nullptr,0)>1;
+    if(!tracing)return;
     static unsigned regular_lines=0,capture_lines=0,focus_lines=0,script_lines=0,history_lines=0,sdl_lines=0;
     auto& lines=sdl?sdl_lines:history?history_lines:script?script_lines:focus?focus_lines:capture?capture_lines:regular_lines;
     if(lines>=(sdl?1024u:history?640u:script?160u:focus?256u:capture?2048u:128u))return;
@@ -545,7 +548,7 @@ struct Snapshot {
     ui_quad::CaptureSet<48> pause_confirmation_lower;
     ui_quad::CaptureSet<32> widget_samples;
     ui_quad::TextureTokens widget_tokens;
-    unsigned number=0,manual_count=0,automatic_seen=0;
+    unsigned number=0,manual_count=0;
     ULONGLONG until=0;
     void finish() {
         if(!until)return;
@@ -575,13 +578,6 @@ struct Snapshot {
             ++manual_count;start(now,"F7");
             if(loading_trial_enabled())transition_trace.mark(now);
         }
-    }
-    void auto_capture(unsigned anchor,bool focused,ULONGLONG now) {
-        if(!focused||active(now)||anchor<1||anchor>4)return;
-        const unsigned bit=1u<<(anchor-1);
-        if(automatic_seen&bit)return;
-        automatic_seen|=bit;
-        start(now,anchor==1?"startup_tile_1":anchor==2?"startup_tile_2":anchor==3?"frontend_dialog_backdrop":"gameplay_height_meter");
     }
     bool active(ULONGLONG now) const {return until&&now<until;}
     int texture_token(void* d) noexcept {

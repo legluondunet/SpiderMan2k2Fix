@@ -28,37 +28,18 @@ int main() {
     f.note_arrow(15);f.note_label(7);
     f.begin(1920,1080);if(f.previous)return 2;
     f.note_arrow(15);f.note_label(63);
-    f.begin(1920,1080);if(f.ready()||!f.previous||!f.previous_full)return 3;
+    f.begin(1920,1080);if(f.ready()||!f.previous)return 3;
     f.note_arrow(15);if(!f.ready())return 4;
     f.note_label(63);f.begin(1920,1200);if(f.previous)return 11;
     f.note_arrow(15);f.note_label(63);f.reset();
     f.begin(1920,1200);if(f.previous)return 12;
-    // Do not present an identified native transition frame, but keep
-    // unrelated menus and a successfully replaced frame untouched.
-    Frame p;p.begin(1920,1080);p.note_arrow(3);p.note_label(15);
-    if(p.defer_native_present())return 17;
-    p.begin(1920,1080);p.note_arrow(15);p.note_label(7);
-    if(p.defer_native_present())return 18;
-    p.begin(1920,1080);p.note_arrow(15);p.note_label(15);
-    if(!p.defer_native_present()||p.defer_native_present())return 19;
-    // Wine trace: labels=15 precedes the complete signature.
-    p.begin(1920,1080);p.note_arrow(15);p.note_label(15);
-    if(!p.ready()||p.previous_full||!p.defer_native_present())return 20;
-    p.begin(1920,1080);p.note_arrow(15);p.note_label(15);
-    if(!p.ready())return 21;
-    p.drawn=true;if(p.defer_native_present())return 26;
-    p.begin(1920,1080);
-    if(p.deferred!=0)return 22;
-    p.reset();
-    for(unsigned i=0;i<4;++i) {
-        p.begin(1920,1080);p.note_arrow(15);p.note_label(15);
-        if(p.defer_native_present()!=(i<3))return 23;
-    }
-    p.begin(1920,1080);p.begin(1920,1080);
-    p.note_arrow(15);p.note_label(63);
-    if(!p.defer_native_present())return 24;
-    p.reset();p.begin(1920,1080);p.note_arrow(15);p.note_label(63);p.drawn=true;
-    if(p.defer_native_present())return 25;
+    // A partial but recognized native panel still authorizes the next frame.
+    Frame partial;partial.begin(1920,1080);partial.note_arrow(15);partial.note_label(15);
+    partial.begin(1920,1080);partial.note_arrow(15);
+    if(!partial.ready())return 20;
+    // Reset on a viewport change; do not carry the old panel forward.
+    partial.begin(1920,1200);partial.note_arrow(15);
+    if(partial.ready())return 21;
     video_mode_observation::Sample s{};ui_quad::Vertex v{0,0,.000248333f,248333.f,0xffffffff,0,0};
     if(!page(s,1920,1080,v).empty())return 5;
     s.available=true;s.surface.format=22;
@@ -100,16 +81,6 @@ int main() {
         }
         if(mask!=63)return 15;
     }
-    if(!control_family_guard("KEYBOARD?SETUP",false,false,false)||
-       !control_family_guard("KEYBOARD?SETUP??",false,false,false)||
-       !control_family_guard("CONTROL?OPTIONS",false,false,false)||
-       !control_family_guard("CONTROLLER?SETUP",false,false,false))return 36;
-    if(!control_family_guard("",true,false,false)||
-       !control_family_guard("CONTROL?",false,true,false))return 37;
-    if(control_family_guard("VIDEO?OPTIONS",true,true,false)||
-       control_family_guard("AUDIO?OPTIONS",true,true,false)||
-       control_family_guard("CONTROLLER?SETUP",true,true,true)||
-       control_family_guard("",false,false,false))return 38;
     for(const auto dims:std::array<std::array<int,2>,8>{{{{640,480}},{{1024,768}},{{1600,1200}},{{2560,1440}},{{3840,2160}},{{2560,1080}},{{3440,1440}},{{5120,2160}}}}) {
         const int w=dims[0],h=dims[1];
         s.surface.width=w;s.surface.height=h;
