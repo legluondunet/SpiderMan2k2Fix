@@ -1,0 +1,6 @@
+#pragma once
+// Generated from the canonical notices by CMake; do not edit.
+namespace project_license {
+inline constexpr char text[] =
+@PROJECT_LICENSE_LITERALS@;
+}

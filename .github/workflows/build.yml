@@ -9,13 +9,19 @@ on:
       - 'tools/embed_runtime.py'
       - 'tools/package_sdl3_x86.py'
       - 'tools/embed_sdl3.py'
-      - 'third_party/SDL3-LICENSE.txt'
+      - 'third_party/*LICENSE.txt'
+      - 'LICENSE'
+      - 'NOTICE'
       - 'CMakeLists.txt'
       - '.github/workflows/build.yml'
   workflow_dispatch:
     inputs:
       prepare_release:
         description: 'Prepare a draft GitHub release from main (never publish automatically)'
+        type: boolean
+        default: false
+      refresh_draft:
+        description: 'Replace the assets and target of an existing unpublished draft'
         type: boolean
         default: false
 
@@ -83,6 +89,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
+          REFRESH_DRAFT: ${{ inputs.refresh_draft }}
         run: |
           set -euo pipefail
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
@@ -92,6 +99,32 @@ jobs:
             exit 1
           fi
           (cd release && sha256sum SpiderMan2k2Fix.exe > SHA256SUMS.txt)
-          gh release create "v$VERSION" --target "$GITHUB_SHA" --draft \
-            --title "SpiderMan2k2Fix $VERSION" --notes-file CHANGELOG.md \
-            release/SpiderMan2k2Fix.exe release/SHA256SUMS.txt
+          cp LICENSE release/LICENSE.txt
+          cat NOTICE third_party/SDL3-LICENSE.txt third_party/zlib-LICENSE.txt > release/THIRD_PARTY_NOTICES.txt
+          git archive --format=zip --prefix="SpiderMan2k2Fix-$VERSION/" \
+            --output="release/SpiderMan2k2Fix-$VERSION-source.zip" "$GITHUB_SHA"
+          assets=(
+            release/SpiderMan2k2Fix.exe release/SHA256SUMS.txt \
+            release/LICENSE.txt release/THIRD_PARTY_NOTICES.txt \
+            "release/SpiderMan2k2Fix-$VERSION-source.zip"
+          )
+          tag="v$VERSION"
+          # A draft can exist before its Git tag does. Never alter a
+          # published version, and require explicit opt-in to replace a draft.
+          match=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$tag\") | {id,draft}")
+          if [[ -z "$match" ]]; then
+            gh release create "$tag" --target "$GITHUB_SHA" --draft \
+              --title "SpiderMan2k2Fix $VERSION" --notes-file CHANGELOG.md "${assets[@]}"
+          else
+            if [[ "$REFRESH_DRAFT" != true || "$(jq -r '.draft' <<< "$match")" != true ]]; then
+              echo "Release $tag exists; only an unpublished draft can be refreshed explicitly." >&2
+              exit 1
+            fi
+            release_id=$(jq -er '.id' <<< "$match")
+            gh release upload "$tag" "${assets[@]}" --clobber
+            gh release edit "$tag" --target "$GITHUB_SHA" \
+              --title "SpiderMan2k2Fix $VERSION" --notes-file CHANGELOG.md
+            gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" | \
+              jq -e --arg sha "$GITHUB_SHA" '.draft == true and .target_commitish == $sha'
+          fi

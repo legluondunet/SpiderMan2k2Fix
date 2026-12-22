@@ -21,3 +21,7 @@ Download `SpiderMan2k2Fix.exe` and follow the [installation instructions](https:
 ## Known limitations
 
 US English PC 1.3 only. Other PC editions, additional languages and Xbox-exclusive bonus missions are future work. Residual lateral scenery pop-in remains tracked in issue [#18](https://github.com/legluondunet/SpiderMan2k2Fix/issues/18); native 32:9 is not supported. The original process can report a nonzero exit code even after the game closes normally. Final gameplay validation is primarily under Wine; Windows CI covers automated diagnostics, not the entire game.
+
+## License and source
+
+SpiderMan2k2Fix's original code is provided under GPL-3.0-or-later. The license and third-party notices accompany the executable and are also available via `--license`. The source archive for this release contains the corresponding project source and build scripts. SDL3 and zlib retain their own licenses; the pinned source locations are in [NOTICE](https://github.com/legluondunet/SpiderMan2k2Fix/blob/v1.0.0/NOTICE). No license to redistribute the original game is granted.
