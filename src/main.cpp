@@ -1,6 +1,7 @@
 // Portable installer, verified runtime launcher and diagnostics.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "license_text.h"
+#include "installer_dialog_policy.h"
 #ifndef SPIDERMAN2K2FIX_VERSION
 #define SPIDERMAN2K2FIX_VERSION "development"
 #endif
@@ -1035,13 +1036,14 @@ class TeeBuffer:public std::streambuf {
 protected:
     int_type overflow(int_type c) override {
         if(traits_type::eq_int_type(c,traits_type::eof())) return traits_type::not_eof(c);
-        auto x=a->sputc(traits_type::to_char_type(c)),y=b->sputc(traits_type::to_char_type(c));
-        return traits_type::eq_int_type(x,traits_type::eof())||traits_type::eq_int_type(y,traits_type::eof())?traits_type::eof():c;
+        auto y=b->sputc(traits_type::to_char_type(c));
+        a->sputc(traits_type::to_char_type(c)); // console mirror is best effort
+        return traits_type::eq_int_type(y,traits_type::eof())?traits_type::eof():c;
     }
     std::streamsize xsputn(const char* s,std::streamsize n) override {
-        auto x=a->sputn(s,n),y=b->sputn(s,n);return std::min(x,y);
+        auto y=b->sputn(s,n);a->sputn(s,n);return y;
     }
-    int sync() override {int x=a->pubsync(),y=b->pubsync();return x||y?-1:0;}
+    int sync() override {a->pubsync();return b->pubsync();}
 public:
     TeeBuffer(std::streambuf* x,std::streambuf* y):a(x),b(y){}
 };
@@ -1063,15 +1065,31 @@ public:
     }
 };
 static bool running_under_wine();
-// Explorer starts the console launcher in its own console. A caller in an
-// existing console, a redirected command, or Wine must remain noninteractive.
+// Keep real terminals, redirected shell invocations and CI noninteractive.
+// Desktop launchers under Wine can inherit pipes even without a terminal.
 static bool interactive_install_dialog() {
-    if(running_under_wine())return false;
-    DWORD output_mode=0,error_mode=0;
-    if(!GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE),&output_mode) ||
-       !GetConsoleMode(GetStdHandle(STD_ERROR_HANDLE),&error_mode))return false;
+    wchar_t disabled[2]{};
+    installer_dialog::Context c{};
+    c.disabled=GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_NO_ERROR_DIALOG",disabled,2)==1 &&
+        disabled[0]==L'1';
+    c.wine=running_under_wine();
+    DWORD mode=0;
+    c.input_console=GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE),&mode)!=0;
+    c.output_console=GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE),&mode)!=0;
+    c.error_console=GetConsoleMode(GetStdHandle(STD_ERROR_HANDLE),&mode)!=0;
     DWORD pid=0;
-    return GetConsoleProcessList(&pid,1)==1 && pid==GetCurrentProcessId();
+    const auto count=GetConsoleProcessList(&pid,1);
+    c.has_console=count!=0;
+    c.own_console=count==1 && pid==GetCurrentProcessId();
+    if(c.wine) {
+        const auto present=[](const wchar_t* name) {
+            return GetEnvironmentVariableW(name,nullptr,0)>1;
+        };
+        c.graphical_session=present(L"DISPLAY")||present(L"WAYLAND_DISPLAY");
+        c.terminal_hint=present(L"TERM");
+        c.automation=present(L"CI");
+    }
+    return installer_dialog::should_show(c);
 }
 static void show_install_failure(const std::string& reason,bool log_published) {
     std::string message="Installation failed.\n\n"+reason;

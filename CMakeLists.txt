@@ -94,6 +94,11 @@ elseif(MINGW)
   target_link_options(SpiderMan2k2Fix PRIVATE -municode -static)
 endif()
 enable_testing()
+add_executable(installer_dialog_policy_test tests/installer_dialog_policy_test.cpp)
+target_compile_features(installer_dialog_policy_test PRIVATE cxx_std_17)
+target_include_directories(installer_dialog_policy_test PRIVATE src)
+add_test(NAME installer_dialog_policy COMMAND installer_dialog_policy_test)
+
 add_test(NAME launcher_version COMMAND SpiderMan2k2Fix --version)
 set_tests_properties(launcher_version PROPERTIES PASS_REGULAR_EXPRESSION "SpiderMan2k2Fix ${PROJECT_VERSION}")
 add_test(NAME launcher_license COMMAND "${CMAKE_COMMAND}"

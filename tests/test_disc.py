@@ -338,6 +338,17 @@ if sys.platform=='win32':
             assert backup.read_bytes()==b'backup'
             assert not list(launcher.glob('.spiderman2k2fix-stage-*'))
         check_update_error('Missing required official US 1.3 update')
+        # A detached/captured launch must still publish the complete installer log.
+        import os
+        env={**os.environ,'SPIDERMAN2K2FIX_NO_ERROR_DIALOG':'1'}
+        result=subprocess.run([str(local)],cwd=root,stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                              env=env,timeout=30)
+        assert result.returncode==1
+        log=(launcher/'SpiderMan2k2Fix_installer.log').read_text()
+        assert 'Missing required official US 1.3 update: stm_patch_v1.3.exe.' in log
+        assert 'exit_code=1' in log
+        assert not any(path.exists() for path in (dest,state,docs,ini))
         check_update_error('Missing required official US 1.3 update','--install-only')
         check_update_error('Missing required official US 1.3 update','--install-only',a,b,dest)
         update.mkdir()
