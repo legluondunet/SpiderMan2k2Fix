@@ -625,10 +625,41 @@ static std::vector<unsigned char> read_exact(const fs::path& path,unsigned size)
 static std::string bytes_sha(std::vector<unsigned char>& data) {
     Sha256 hash;hash.add(data.data(),static_cast<unsigned>(data.size()));return hash.finish();
 }
+// Check the official update before examining or extracting the disc contents.
+static std::vector<unsigned char> load_official_update() {
+    const auto path=executable_dir()/L"stm_patch_v1.3.exe";
+    const std::string name="stm_patch_v1.3.exe";
+    const std::string remedy=". Place the original, unmodified US 1.3 update named "+name+
+        " beside SpiderMan2k2Fix.exe and run again.";
+    const auto attr=GetFileAttributesW(path.c_str());
+    if(attr==INVALID_FILE_ATTRIBUTES) {
+        const auto error=GetLastError();
+        if(error==ERROR_FILE_NOT_FOUND || error==ERROR_PATH_NOT_FOUND)
+            throw std::runtime_error("Missing required official US 1.3 update: "+name+remedy);
+        throw std::runtime_error("Cannot access required official US 1.3 update: "+name+remedy);
+    }
+    require_detail(!(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DEVICE)),
+                   "Not a regular update file: "+name+remedy);
+    std::error_code ec;
+    const auto size=fs::file_size(path,ec);
+    require_detail(!ec,"Cannot read update size: "+name+remedy);
+    require_detail(size==patch13::installer_size,
+                   "Incorrect update file size: "+name+remedy);
+    std::vector<unsigned char> patch;
+    try {
+        patch=read_exact(path,patch13::installer_size);
+    } catch(const std::runtime_error&) {
+        throw std::runtime_error("Cannot safely read update file: "+name+remedy);
+    }
+    require_detail(bytes_sha(patch)==patch13::installer_sha,
+                   "Incorrect update checksum (SHA-256): "+name+remedy);
+    return patch;
+}
 static void extract(const fs::path& first,const fs::path& second,const fs::path& requested,
                     const std::string& expected,bool research,bool portable=false) {
     require(expected.size()==64 && std::all_of(expected.begin(),expected.end(),[](char c){
         return (c>='0'&&c<='9')||(c>='a'&&c<='f');}),"Expected lowercase SHA-256");
+    const auto patch=research?std::vector<unsigned char>{}:load_official_update();
     MergePlan p(first,second);
     const auto& exe=p.x.at("SPIDERMAN.EXE");
     const auto digest=disc_sha(*p.cd1,exe);
@@ -669,11 +700,8 @@ static void extract(const fs::path& first,const fs::path& second,const fs::path&
     require(fs::is_directory(parent),"Destination parent is not a directory");
     auto dest=parent/absolute.filename();
     require(!occupied(dest),"Destination already exists; no files changed");
-    std::vector<unsigned char> patch;
     std::map<std::string,std::string> patch_paths;
     if(!research) {
-        patch=read_exact(executable_dir()/L"stm_patch_v1.3.exe",patch13::installer_size);
-        require(bytes_sha(patch)==patch13::installer_sha,"Official US patch 1.3 SHA-256 mismatch");
         std::map<std::string,std::string> original_paths;
         for(const auto& f:p.x) original_paths.emplace(f.first,f.second.path);
         for(const auto& f:p.y) original_paths.emplace(f.first,f.second.path);

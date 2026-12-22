@@ -27,6 +27,8 @@ The initial supported edition is the original **US English PC release with the o
    wine SpiderMan2k2Fix.exe
    ```
 
+If the required update is missing, unreadable or invalid, installation stops before extracting game files. Place the original, unmodified US 1.3 update named `stm_patch_v1.3.exe` beside `SpiderMan2k2Fix.exe` and try again.
+
 The launcher identifies the discs, verifies the official inputs and update, extracts the game into `game/`, deploys the embedded runtime and SDL3 DLLs, and launches the verified installation. The installation receipt and notes are in `state/` and `docs/`. Corrections use a checked derived executable and in-memory edits; the original verified executable and resource archives stay unchanged.
 
 To update an existing **verified US 1.3 installation**, exit the game and replace only the launcher with the new executable. The managed DLLs are updated when needed. Your existing settings and installation files are preserved. Do not mix files from different editions; an incompatible or incomplete installation is rejected.
