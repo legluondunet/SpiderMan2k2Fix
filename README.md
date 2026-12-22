@@ -58,6 +58,8 @@ Log=0
 | `Vibration` | `1` on, `0` off. The game's Controller Vibration option updates the INI immediately; its value is authoritative on startup. |
 | `Log` | `0` (default): no new ordinary runtime log or temporary HD trace. `1`: enable runtime logging. Explicit diagnostic commands still record their traces. |
 
+Experimental FPS diagnostic (not enabled during ordinary launches): with `FPSLimit=60`, run `SPIDERMAN2K2FIX_FPS_TRIAL=1 wine SpiderMan2k2Fix.exe --launch-standard-test`. On Windows set the same environment variable before launching. The original 120 FPS threshold uses millisecond timing, which explains the observed 111.1 FPS (9 ms). This trial changes only the threshold, retaining the native busy wait and measured simulation delta. Expect roughly 58.8 FPS with a 60 target (17 ms); this is not yet a precise or energy-efficient limiter. Use 30–120 for the trial; remove the environment variable to restore original behavior.
+
 Loading-screen holds are best effort and can end early on input, focus/device loss or pending messages. A value of zero disables the corresponding extra hold.
 
 The automatic display profile supports widescreen up to the 5120×2160 render envelope and an aspect ratio of 2.4:1. Native 4:3 rendering is supported independently of widescreen. Unsupported geometries (including 32:9) fall back to a modernized 1024×768 4:3 profile instead of stretching the image. QHD, UHD and 3440×1440 have been exercised under Wine/Gamescope; not all supported modes have been tested on every platform.

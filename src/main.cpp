@@ -42,6 +42,7 @@
 #include "wise_levels.h"
 #include "patch13.h"
 #include "movie_fix.h"
+#include "native_fps_trial.h"
 #include "launch_profiles.h"
 #include "hd_test.h"
 #include "movie_scale_patch.h"
@@ -2260,7 +2261,7 @@ public:
     DerivedGameImage(const DerivedGameImage&)=delete;
     DerivedGameImage& operator=(const DerivedGameImage&)=delete;
     void prepare(const fs::path& original,std::optional<hd_test::Size> hd,
-                 const launch_profiles::Options& options,bool correct_movie) {
+                 const launch_profiles::Options& options,bool correct_movie,unsigned fps_trial) {
         auto image=read_exact(original,static_cast<unsigned>(movie_fix::image_size));
         require(bytes_sha(image)==patch13::exe_sha,"Movie test requires exact official US 1.3");
         if(correct_movie) {
@@ -2355,6 +2356,11 @@ public:
             std::cout<<"global_font_trial=applied scope=native_metrics_render_wrap reference_height=768 target_height="<<hd->height<<" scale="<<native_font_patch::scale(hd->height)
                 <<" scale_x="<<native_font_patch::horizontal_scale(hd->height,mapped_width)
                 <<" centered_ui="<<(!options.original_ui)<<"\n";
+        }
+        if(fps_trial) {
+            native_fps_trial::apply(image,fps_trial);
+            std::cout<<"native_fps_trial=applied nominal_limit="<<fps_trial
+                     <<" timer=timeGetTime wait=native_busy_loop simulation_delta=unchanged\n";
         }
         digest_=bytes_sha(image);
         auto target=original.parent_path()/(options.global_font_trial?L"SpiderMan.hd-global-font-test.exe":options.fov_trial?L"SpiderMan.hd-fov-test.exe":options.ui_test?L"SpiderMan.hd-ui-test.exe":audio_&&hd_?L"SpiderMan.hd-audio-test.exe":audio_?L"SpiderMan.audio-test.exe":hd_?L"SpiderMan.hd-test.exe":correct_movie?L"SpiderMan.movie-test.exe":L"SpiderMan.local-runtime.exe");
@@ -2562,6 +2568,13 @@ static int native_launch(launch_profiles::Profile profile,
                 std::cerr<<"Desktop dimensions outside the validated widescreen envelope; using the modernized 1024x768 4:3 profile.\n";
         }
     }
+    wchar_t fps_trial_value[8]{};
+    const DWORD fps_trial_length=GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_FPS_TRIAL",fps_trial_value,8);
+    require(!fps_trial_length||(fps_trial_length==1&&(fps_trial_value[0]==L'0'||fps_trial_value[0]==L'1')),
+            "SPIDERMAN2K2FIX_FPS_TRIAL must be 0 or 1");
+    const unsigned fps_trial=fps_trial_length==1&&fps_trial_value[0]==L'1'?settings.fps:0u;
+    require(!fps_trial||(options.integrated&&native_fps_trial::supported(fps_trial)),
+            "Native FPS trial requires an integrated launch and FPSLimit=30..120");
     const auto loading=options.integrated?read_loading_settings(root):loading_settings::Settings{};
     const auto vibration=options.integrated?read_vibration_setting(root):1u;
     if(options.integrated)std::cout<<"vibration_ini="<<vibration<<"\n";
@@ -2608,7 +2621,7 @@ static int native_launch(launch_profiles::Profile profile,
     if(options.hd)std::cout<<"movie_fix_required_by_hd=1\n";
     std::cout<<"local_media_fix_requested="<<options.local_media<<"\n";
     if(corrected||options.audio_fix||options.local_media) {
-        derived_image.prepare(exe,target,options,corrected);exe=derived_image.path();
+        derived_image.prepare(exe,target,options,corrected,fps_trial);exe=derived_image.path();
     }
     if(options.integrated)migrate_legacy_keyboard(game);
     if(options.hd)configure_hd_quality(game);
@@ -2620,7 +2633,7 @@ static int native_launch(launch_profiles::Profile profile,
     std::cout<<"launch_mode="<<(options.mode==NativeMode::windowed?"native_windowed":"native_borderless")
         <<"\nruntime_import_requested="<<(options.hd?1:0)<<"\n"
         <<"runtime_loaded_in_game="<<(options.hd?"not_observed":"0")<<"\n"
-        <<"game_native_windowed_argument=1\ngraphics_aspect_applied=0\ngraphics_fps_cap_applied=0\n";
+        <<"game_native_windowed_argument=1\ngraphics_aspect_applied=0\ngraphics_fps_cap_applied="<<(fps_trial?1:0)<<"\n";
     report_launch_environment();
     std::cout<<std::flush;
     std::optional<Stage> trace_stage;
