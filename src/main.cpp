@@ -1096,32 +1096,12 @@ public:
         std::cout.rdbuf(oldout);std::cerr.rdbuf(olderr);
     }
 };
-static bool running_under_wine();
-// Keep real terminals, redirected shell invocations and CI noninteractive.
-// Desktop launchers under Wine can inherit pipes even without a terminal.
-static bool interactive_install_dialog() {
+// Normal launches always display an installation error, regardless of how
+// Windows or Wine was started. Automation must explicitly opt out.
+static bool install_error_dialog_enabled() {
     wchar_t disabled[2]{};
-    installer_dialog::Context c{};
-    c.disabled=GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_NO_ERROR_DIALOG",disabled,2)==1 &&
-        disabled[0]==L'1';
-    c.wine=running_under_wine();
-    DWORD mode=0;
-    c.input_console=GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE),&mode)!=0;
-    c.output_console=GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE),&mode)!=0;
-    c.error_console=GetConsoleMode(GetStdHandle(STD_ERROR_HANDLE),&mode)!=0;
-    DWORD pid=0;
-    const auto count=GetConsoleProcessList(&pid,1);
-    c.has_console=count!=0;
-    c.own_console=count==1 && pid==GetCurrentProcessId();
-    if(c.wine) {
-        const auto present=[](const wchar_t* name) {
-            return GetEnvironmentVariableW(name,nullptr,0)>1;
-        };
-        c.graphical_session=present(L"DISPLAY")||present(L"WAYLAND_DISPLAY");
-        c.terminal_hint=present(L"TERM");
-        c.automation=present(L"CI");
-    }
-    return installer_dialog::should_show(c);
+    const auto length=GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_NO_ERROR_DIALOG",disabled,2);
+    return installer_dialog::should_show(disabled[0],length);
 }
 static constexpr wchar_t project_url[]=L"https://github.com/legluondunet/SpiderMan2k2Fix";
 static constexpr wchar_t install_error_title[]=L"SpiderMan2k2Fix - Installation error";
@@ -3339,7 +3319,7 @@ static int run(const std::vector<fs::path>& args) {
 #ifdef _WIN32
         else if(args.size()==1) {
             const bool diagnostics=runtime_log_enabled();
-            const bool notify_install_failure=interactive_install_dialog();
+            const bool notify_install_failure=install_error_dialog_enabled();
             return logged_action("native-launch",[=]{return standard_launch(false,diagnostics,notify_install_failure);},false,diagnostics);
         }
         else if((args.size()==2 || args.size()==3) && args[1]=="--inspect-imports") return logged_action("inspect-imports",[&]{return inspect_imports(args.size()==3?args[2]:executable_dir()/L"game"/L"SpiderMan.exe");});

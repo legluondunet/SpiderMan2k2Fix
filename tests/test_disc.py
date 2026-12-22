@@ -1,4 +1,5 @@
 """Synthetic fixtures only: no game files needed."""
+import os
 import pathlib
 import struct
 import subprocess
@@ -333,11 +334,13 @@ if sys.platform=='win32':
                 'Place all these files in the same folder as SpiderMan2k2Fix.exe, then run SpiderMan2k2Fix again.',
             ):
                 assert expected in report,report
+        # CI exercises the same installer without showing a blocking desktop dialog.
+        env={**os.environ,'SPIDERMAN2K2FIX_NO_ERROR_DIALOG':'1'}
         # Both absent discs and a missing update must display the entire input guide.
         a_backup=a.with_suffix('.bak')
         b_backup=b.with_suffix('.bak')
         a.rename(a_backup);b.rename(b_backup)
-        p=subprocess.run([str(local)],cwd=root,capture_output=True,timeout=30)
+        p=subprocess.run([str(local)],cwd=root,capture_output=True,env=env,timeout=30)
         assert p.returncode==1,(p.stdout,p.stderr)
         log=(launcher/'SpiderMan2k2Fix_installer.log').read_text()
         for report in (p.stderr.decode('utf-8'),log):
@@ -350,7 +353,7 @@ if sys.platform=='win32':
                                  (b,'Could not identify the CD 2 disc image.')):
             renamed=missing.with_suffix('.bak')
             missing.rename(renamed)
-            p=subprocess.run([str(local)],cwd=root,capture_output=True,timeout=30)
+            p=subprocess.run([str(local)],cwd=root,capture_output=True,env=env,timeout=30)
             assert p.returncode==1,(p.stdout,p.stderr)
             report=(launcher/'SpiderMan2k2Fix_installer.log').read_text()
             assert expected in report and expected in p.stderr.decode('utf-8'),report
@@ -359,7 +362,7 @@ if sys.platform=='win32':
             assert not any(path.exists() for path in (dest,state,docs,ini))
             renamed.rename(missing)
         def check_update_error(message,*args):
-            p=subprocess.run([str(local),*map(str,args)],cwd=root,capture_output=True,timeout=30)
+            p=subprocess.run([str(local),*map(str,args)],cwd=root,capture_output=True,env=env,timeout=30)
             assert p.returncode==1,(args,p.returncode,p.stdout,p.stderr)
             error=p.stderr.decode('utf-8')
             log=(launcher/'SpiderMan2k2Fix_installer.log').read_text()
@@ -372,8 +375,6 @@ if sys.platform=='win32':
             assert not list(launcher.glob('.spiderman2k2fix-stage-*'))
         check_update_error('Missing required official US 1.3 update')
         # A detached/captured launch must still publish the complete installer log.
-        import os
-        env={**os.environ,'SPIDERMAN2K2FIX_NO_ERROR_DIALOG':'1'}
         result=subprocess.run([str(local)],cwd=root,stdin=subprocess.DEVNULL,
                               stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
                               env=env,timeout=30)
