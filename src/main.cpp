@@ -626,34 +626,45 @@ static std::vector<unsigned char> read_exact(const fs::path& path,unsigned size)
 static std::string bytes_sha(std::vector<unsigned char>& data) {
     Sha256 hash;hash.add(data.data(),static_cast<unsigned>(data.size()));return hash.finish();
 }
+// Give missing or invalid source media errors one consistent recovery guide.
+static std::string installation_input_message(std::string reason) {
+    if(!reason.empty() && reason.back()!='.')reason+='.';
+    return reason+
+        "\n\nSpiderMan2k2Fix requires the following files for a first-time installation:"
+        "\n\n- Spider-Man (2002), original US English PC edition: CD 1 and CD 2 disc images"
+        " (CUE/BIN or ISO format)."
+        "\n- Official, unmodified US 1.3 update: stm_patch_v1.3.exe."
+        "\n\nPlace all these files in the same folder as SpiderMan2k2Fix.exe, then run SpiderMan2k2Fix again.";
+}
 // Check the official update before examining or extracting the disc contents.
 static std::vector<unsigned char> load_official_update() {
     const auto path=executable_dir()/L"stm_patch_v1.3.exe";
     const std::string name="stm_patch_v1.3.exe";
-    const std::string remedy=". Place the original, unmodified US 1.3 update named "+name+
-        " beside SpiderMan2k2Fix.exe and run again.";
+    const auto update_error=[&](const std::string& reason) {
+        return installation_input_message(reason+": "+name);
+    };
     const auto attr=GetFileAttributesW(path.c_str());
     if(attr==INVALID_FILE_ATTRIBUTES) {
         const auto error=GetLastError();
         if(error==ERROR_FILE_NOT_FOUND || error==ERROR_PATH_NOT_FOUND)
-            throw std::runtime_error("Missing required official US 1.3 update: "+name+remedy);
-        throw std::runtime_error("Cannot access required official US 1.3 update: "+name+remedy);
+            throw std::runtime_error(update_error("Missing required official US 1.3 update"));
+        throw std::runtime_error(update_error("Cannot access required official US 1.3 update"));
     }
     require_detail(!(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DEVICE)),
-                   "Not a regular update file: "+name+remedy);
+                   update_error("Not a regular update file"));
     std::error_code ec;
     const auto size=fs::file_size(path,ec);
-    require_detail(!ec,"Cannot read update size: "+name+remedy);
+    require_detail(!ec,update_error("Cannot read update size"));
     require_detail(size==patch13::installer_size,
-                   "Incorrect update file size: "+name+remedy);
+                   update_error("Incorrect update file size"));
     std::vector<unsigned char> patch;
     try {
         patch=read_exact(path,patch13::installer_size);
     } catch(const std::runtime_error&) {
-        throw std::runtime_error("Cannot safely read update file: "+name+remedy);
+        throw std::runtime_error(update_error("Cannot safely read update file"));
     }
     require_detail(bytes_sha(patch)==patch13::installer_sha,
-                   "Incorrect update checksum (SHA-256): "+name+remedy);
+                   update_error("Incorrect update checksum (SHA-256)"));
     return patch;
 }
 static void extract(const fs::path& first,const fs::path& second,const fs::path& requested,
@@ -665,9 +676,13 @@ static void extract(const fs::path& first,const fs::path& second,const fs::path&
     const auto& exe=p.x.at("SPIDERMAN.EXE");
     const auto digest=disc_sha(*p.cd1,exe);
     std::cout<<"executable_sha256="<<digest<<"\nexecutable_profile="<<profile(digest)<<"\n";
-    require(digest==expected,"Executable SHA-256 does not match expected reference");
+    if(research)require(digest==expected,"Executable SHA-256 does not match expected reference");
+    else {
+        require_detail(digest==expected,installation_input_message(
+            "The game executable does not match the supported US English PC edition (SHA-256 mismatch)"));
+    }
     if(!research) {
-        require(profile(digest)=="PC-20020410-A","Executable is not supported");
+        require_detail(profile(digest)=="PC-20020410-A",installation_input_message("Executable is not supported"));
         // Preserve the initial A-specific installation requirements; disc role alone does not establish a matched pair.
         require(p.x.count("TEXTURE.DAT") && p.y.count("SPIDERMAN.EXE"),
                 "Reference A disc layout not verified; inspect the original pair first");
@@ -898,9 +913,12 @@ static std::pair<fs::path,fs::path> discover_pair(const fs::path& dir) {
         else if(cd==2) two.push_back(image);
         else std::cout<<"Ignored non-candidate image: "<<field(image.filename().u8string())<<"\n";
     }
-    require(unreadable==0,"Cannot safely identify all images; see reasons above or use --inspect-cd");
+    require(unreadable==0,"One or more disc images could not be read; check the images and their referenced files");
+    require(!one.empty() || !two.empty(),"No compatible game disc images found");
+    require(!one.empty(),"Could not identify the CD 1 disc image");
+    require(!two.empty(),"Could not identify the CD 2 disc image");
     require(one.size()==1 && two.size()==1,
-            "Expected exactly one candidate CD1 and one candidate CD2 beside the executable; separate editions");
+            "Multiple candidate game disc images found; keep only the matching CD 1 and CD 2 in the folder");
     std::cout<<"cd1="<<field(one.front().filename().u8string())<<"\ncd2="<<field(two.front().filename().u8string())<<"\n";
     return {one.front(),two.front()};
 }
@@ -914,7 +932,14 @@ static void automatic_install() {
             !occupied(dir/L"spiderman2002") && !occupied(dir/L"spiderman2k2fix") &&
             !occupied(dir/L"SpiderMan2k2Fix.ini"),
             "Existing or incomplete installation; no files changed");
-    auto p=discover_pair(dir);
+    std::pair<fs::path,fs::path> p;
+    try {
+        p=discover_pair(dir);
+    } catch(const fs::filesystem_error&) {
+        throw; // keep filesystem access failures distinct
+    } catch(const std::runtime_error& ex) {
+        throw std::runtime_error(installation_input_message(ex.what()));
+    }
     extract(p.first,p.second,dir/L"game",reference_sha,false,true);
 }
 
