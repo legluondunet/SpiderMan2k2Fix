@@ -254,3 +254,8 @@ add_executable(pause_mouse_menu_test tests/pause_mouse_menu_test.cpp)
 target_compile_features(pause_mouse_menu_test PRIVATE cxx_std_17)
 target_include_directories(pause_mouse_menu_test PRIVATE src)
 add_test(NAME pause_mouse_menu COMMAND pause_mouse_menu_test)
+
+add_executable(keyboard_capture_test tests/keyboard_capture_test.cpp)
+target_compile_features(keyboard_capture_test PRIVATE cxx_std_17)
+target_include_directories(keyboard_capture_test PRIVATE src)
+add_test(NAME keyboard_capture COMMAND keyboard_capture_test)

@@ -7,6 +7,8 @@ namespace sdl3_runtime {
 using Reporter=void(*)(const std::string&) noexcept;
 enum class MenuContext { none,frontend,pause,gameplay,exit_dialog,loading,movie,bonus };
 void observe(bool focused,MenuContext context,Reporter report,bool cinematic_bands=false) noexcept;
+// Authenticated menu-script key capture boundary.
+void keyboard_capture_waiting(bool waiting) noexcept;
 // Native scalar output only; no synthesized gameplay events.
 void vibration_output(float level,bool preview=false) noexcept;
 void vibration_stop() noexcept;

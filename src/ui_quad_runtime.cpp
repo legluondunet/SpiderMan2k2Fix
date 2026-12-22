@@ -28,6 +28,7 @@
 #include "video_menu_lock.h"
 #include "video_information_render.h"
 #include "sdl3_runtime.h"
+#include "keyboard_capture.h"
 #include "controller_guide.h"
 #include "combo_prompts.h"
 #include <bcrypt.h>
@@ -2901,6 +2902,7 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
     release_combo_atlas();
     vibration_preference.cancel();vibration_sync_needed=true;
+    sdl3_runtime::keyboard_capture_waiting(false);
     gameplay_script_plan.clear();
     frontend_script_plan.clear();
     guide_native_rows_hidden=false;guide_frame.reset();guide_device=nullptr;previous_guide_title=false;
@@ -3023,10 +3025,15 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
 
 
 extern "C" std::uint32_t __cdecl SpiderMan2k2FixPauseLiteral(const void* instruction,std::uint32_t bits) noexcept {
-    // Observe the verified video-menu boundaries only. Never substitute
+    // Observe the verified video-menu and keyboard-capture boundaries. Never substitute
     // a scalar: native font scaling is the sole typography mechanism.
     if(!script_geometry_enabled()||!frontend_script_plan.armed||!video_locked_script)return bits;
     const auto ip=reinterpret_cast<std::uintptr_t>(instruction);
+    if(ip>=video_locked_script) {
+        const auto m=keyboard_capture::marker(ip-video_locked_script,bits);
+        if(m!=keyboard_capture::Marker::none)
+            sdl3_runtime::keyboard_capture_waiting(m==keyboard_capture::Marker::begin);
+    }
     // Original ascreen_settings::position_buttons / show_buttons
     // literals. Scope to the already verified locked script only;
     // this observation never changes the VM value or dispatch.

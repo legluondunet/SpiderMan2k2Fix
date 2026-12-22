@@ -6,6 +6,7 @@
 #include "sdl3_gameplay_axes.h"
 #include "sdl3_gameplay_buttons.h"
 #include "sdl3_rumble.h"
+#include "keyboard_capture.h"
 #include <cstring>
 #include <utility>
 #include <intrin.h>
@@ -30,6 +31,8 @@ struct Session {
     HWND window=nullptr;
     Reporter reporter=nullptr;
     sdl3_menu_events::Policy menu;
+    keyboard_capture::Policy key_capture;
+    bool key_capture_release=false;
     sdl3_menu_events::StartPolicy start;
     sdl3_gameplay_axes::Policy movement;
     sdl3_gameplay_buttons::Policy buttons;
@@ -369,6 +372,20 @@ float __fastcall cinematic_key_delta(void* device,void*,int object,int key) {
         s.menu_context==MenuContext::exit_dialog||s.menu_context==MenuContext::bonus||s.menu_context==MenuContext::gameplay))
         s.prompt_source.keyboard();
     if(arrow_probe_enabled()&&arrow_probe_verified())observe_native_arrow(s,key,object,native,caller);
+    if(s.key_capture.active&&key==0x2e&&object>=0) {
+        if(!s.focused||!s.window||GetForegroundWindow()!=s.window||!s.sampled||
+           GetTickCount64()>s.next_poll+100||!s.previous.ready||!s.previous.owner)
+            return native;
+        if(native==1.f) {s.key_capture.take();return native;}
+        using DeviceCurrent=float(__thiscall*)(void*,int,int);
+        if(native!=0.f||reinterpret_cast<DeviceCurrent>(0x822180)(device,object,key)!=0.f||
+           !s.key_capture.take())return native;
+        // The script's native Escape branch clears the waiting flag without
+        // applying a binding. Suppress the held pad button after cancellation.
+        s.key_capture_release=true;
+        if(s.reporter)s.reporter("keyboard_capture_cancel=gamepad native_escape=1\n");
+        return 1.f;
+    }
     if(key!=0x2e||object<0||!s.cinematic_bands||!gameplay_eligible(s)||movie_active())return native;
     if(native==1.f) {
         // A genuine keyboard press wins over a simultaneous pad press.
@@ -486,6 +503,9 @@ void __fastcall menu_update(void* self,void*) {
     else if(!s.previous.ready||!s.previous.owner)s.gate="no_armed_owner";
     else s.gate=native_gate;
     if(std::strcmp(s.gate,"ready")!=0){s.menu.reset();s.start.reset();return;}
+    if(s.key_capture.active||s.key_capture_release) {
+        s.menu.reset();s.start.reset();return;
+    }
     const auto normalized=sdl3_normalized::convert(s.previous_sample);
     const bool start_allowed=s.menu_context==MenuContext::pause||
         (s.menu_context==MenuContext::gameplay&&!s.native_arbitration);
@@ -644,6 +664,7 @@ void refresh_rumble(Session& s) noexcept {
 }
 void reset_focus(Session& s,Reporter report) {
     stop_rumble(s);
+    s.key_capture.reset_input();
     if(!s.focused)return;
     s.cinematic_bands=false;s.cinematic_south=false;
     s.keyboard_arrow_sampled=false;s.keyboard_native_delta.fill(0.f);s.keyboard_native_seen=0;
@@ -661,6 +682,7 @@ void sample(Session& s,ULONGLONG now,Reporter report) {
         const auto mapped=s.api.enumerate(s.api.gamepads,ok);
         if(!ok) {
             stop_rumble(s);
+            s.key_capture.reset_input();
             s.policy.update({},false);s.prompt_source.reset();s.previous={};s.previous_sample={};s.sampled=false;s.menu.reset();s.start.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();s.movie_confirm.reset();s.cinematic_confirm.reset();
             report("sdl3_runtime_scan=failed effective_input=neutral\n");
             return;
@@ -724,6 +746,10 @@ void sample(Session& s,ULONGLONG now,Reporter report) {
     }
     s.cinematic_south=south;
     s.previous=owner;s.previous_sample=effective;s.sampled=true;
+    const bool east=(effective.buttons&(1u<<1))!=0;
+    s.key_capture.update(owner.ready?owner.owner:0,east);
+    if(s.key_capture_release&&!s.key_capture.active&&owner.ready&&!east)
+        s.key_capture_release=false;
     if(s.rumble.owner&&rumble_owner(s,s.rumble.preview)!=s.rumble.owner)stop_rumble(s);
     const auto normalized=sdl3_normalized::convert(effective);
     s.movement.update(normalized,owner.ready?owner.owner:0,
@@ -810,6 +836,14 @@ void observe(bool focused,MenuContext context,Reporter report,bool cinematic_ban
         auto old=session;session=nullptr;delete old;failed=true;
         report("sdl3_runtime=disabled reason=initialization_or_sampling_failure native_input_unchanged=1\n");
     }
+}
+void keyboard_capture_waiting(bool waiting) noexcept {
+    if(!session||owner_thread!=GetCurrentThreadId()||!cinematic_hook_installed)return;
+    auto& s=*session;
+    if(s.key_capture.active==waiting)return;
+    s.key_capture.set(waiting);
+    s.menu.reset();s.start.reset();
+    if(s.reporter)s.reporter(waiting?"keyboard_capture=begin\n":"keyboard_capture=end\n");
 }
 void vibration_output(float level,bool preview) noexcept {
     if(!session||owner_thread!=GetCurrentThreadId()||busy)return;
