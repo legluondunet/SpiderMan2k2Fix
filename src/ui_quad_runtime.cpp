@@ -86,7 +86,7 @@ thread_local void* combo_atlas=nullptr;
 thread_local void* combo_atlas_device=nullptr;
 thread_local combo_prompts::Style combo_atlas_style=combo_prompts::Style::keyboard;
 thread_local bool combo_atlas_used=false;
-thread_local unsigned combo_prompt_reports=0,combo_texture_failures=0;
+thread_local unsigned combo_prompt_reports=0,unlock_prompt_reports=0,combo_texture_failures=0;
 void release_combo_atlas() noexcept {
     if(combo_atlas)method<ReleaseTexture>(combo_atlas,2)(combo_atlas);
     combo_atlas=nullptr;combo_atlas_device=nullptr;
@@ -673,6 +673,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
     const void* chosen=vertices;
     auto combo_action=combo_prompts::Action::none;
     auto combo_style=combo_prompts::Style::keyboard;
+    bool unlock_combo=false;
     bool submitted_loading_tip=false,submitted_loading_wait=false,submitted_pause_backdrop=false;
     unsigned submitted_exit_panel=0,submitted_cinematic_band=0,submitted_bonus=0;
     unsigned submitted_exit_outline=0;
@@ -926,9 +927,17 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
                     combat_panel_seen=false;
                 if(ui_quad::combat_panel(in,bounds,int(v.width),int(v.height)))
                     combat_panel_seen=true;
-                if(functional_layout&&combat_panel_seen&&native_font_menu&&!frontend_geometry_enabled()) {
-                    combo_action=combo_prompts::recognize(in,bounds,int(v.width),int(v.height));
-                    combo_aligned=combo_prompts::align_sequence(in,corrected,bounds,int(v.width),int(v.height));
+                if(functional_layout&&native_font_menu&&!frontend_geometry_enabled()) {
+                    if(combat_panel_seen) {
+                        combo_action=combo_prompts::recognize(in,bounds,int(v.width),int(v.height));
+                        combo_aligned=combo_prompts::align_sequence(in,corrected,bounds,int(v.width),int(v.height));
+                    }else {
+                        // New combo toast is emitted during gameplay, not
+                        // inside the pause combat panel; do not align it as
+                        // though it were a row of the menu's combo list.
+                        combo_action=combo_prompts::recognize_unlock(in,bounds,int(v.width),int(v.height));
+                        unlock_combo=combo_action!=combo_prompts::Action::none;
+                    }
                     if(combo_action!=combo_prompts::Action::none)combo_style=sdl3_runtime::prompt_style();
                 }
             }else combat_panel_seen=false;
@@ -1002,14 +1011,17 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
     bool combo_drawn=false;
     if(combo_action!=combo_prompts::Action::none&&combo_style!=combo_prompts::Style::keyboard&&chosen!=vertices) {
         combo_drawn=draw_combo_prompt(d,draw,primitive,count,stride,corrected,combo_action,combo_style,result);
-        if(combo_drawn&&SUCCEEDED(result)&&combo_prompt_reports<40) {
-            ++combo_prompt_reports;
+        auto& reports=unlock_combo?unlock_prompt_reports:combo_prompt_reports;
+        if(combo_drawn&&SUCCEEDED(result)&&reports<40) {
+            ++reports;
             try {log_line(std::string("combat_prompt=drawn family=")+combo_prompts::name(combo_style)+
                 " action="+std::to_string(static_cast<unsigned>(combo_action))+
+                " scope="+(unlock_combo?"unlock_notification":"combo_list")+
                 " native_sequence=preserved native_tint=preserved\n",false,false,true);}catch(...){}
         } else if(!combo_drawn&&combo_texture_failures<8) {
             ++combo_texture_failures;
-            try {log_line("combat_prompt=fallback reason=texture_or_draw_guard\n",false,false,true);}catch(...){}
+            try {log_line(std::string("combat_prompt=fallback reason=texture_or_draw_guard scope=")+
+                (unlock_combo?"unlock_notification":"combo_list")+"\n",false,false,true);}catch(...){}
         }
     }
     if(!combo_drawn)result=draw(d,primitive,count,chosen,stride);

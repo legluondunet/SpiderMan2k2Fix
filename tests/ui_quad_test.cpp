@@ -283,6 +283,51 @@ int main() {
             }
         }
     }
+    // Actual Field Goal notification from F7: P, P, K. Its native row
+    // is not a combat-list row, and no list alignment must be applied.
+    for(auto dim:std::array<std::array<int,2>,11>{{{{640,480}},{{1024,768}},{{1600,1200}},{{1280,720}},{{1920,1080}},{{1920,1200}},{{2560,1440}},{{3840,2160}},{{2560,1080}},{{3440,1440}},{{5120,2160}}}}) {
+        const int w=dim[0],h=dim[1];
+        constexpr std::array<float,3> lefts{855.6f,940.2f,1024.8f};
+        constexpr std::array<Action,3> actions{Action::punch,Action::punch,Action::kick};
+        for(unsigned i=0;i<actions.size();++i) {
+            const float l=lefts[i]*w/1920.f,t=.385f*h,u=combo_u[combo_prompts::index(actions[i])];
+            auto q=make_build99_quad(l,t,l+40.838f*w/1920.f,t+33.412f*h/1080.f,
+                .0003325f,332500.f,u,.03125f,u+.0625f,.578125f);
+            for(auto& v:q)v.diffuse=0xffffffffu;
+            if(!bounds(q,bb)||combo_prompts::recognize_unlock(q,bb,w,h)!=actions[i]||
+               combo_prompts::recognize(q,bb,w,h)!=Action::none)return 243;
+            if(identity_layout(w,h))out=q;else if(!map(q,out,w,h))return 244;
+            const auto prior=out;
+            if(combo_prompts::align_sequence(q,out,bb,w,h)||std::memcmp(out.data(),prior.data(),sizeof(out))!=0)return 245;
+            if(!combo_prompts::remap(out,actions[i]))return 246;
+            for(unsigned j=0;j<4;++j)if(std::memcmp(&prior[j],&out[j],20)!=0)return 247;
+            auto wrong=q;for(auto& v:wrong)v.y+=.020f*h;
+            if(!bounds(wrong,bb)||combo_prompts::recognize_unlock(wrong,bb,w,h)!=Action::none)return 248;
+            wrong=q;for(auto& v:wrong){v.z=.000248333f;v.rhw=248333.f;}
+            if(!bounds(wrong,bb)||combo_prompts::recognize_unlock(wrong,bb,w,h)!=Action::none)return 249;
+            wrong=q;for(auto& v:wrong)v.x-=.4f*w;
+            if(!bounds(wrong,bb)||combo_prompts::recognize_unlock(wrong,bb,w,h)!=Action::none)return 250;
+            wrong=q;for(auto& v:wrong)v.diffuse=0xffff0000u;
+            if(!bounds(wrong,bb)||combo_prompts::recognize_unlock(wrong,bb,w,h)!=Action::none)return 251;
+            wrong=q;wrong[0].u+=.003f;
+            if(!bounds(wrong,bb)||combo_prompts::recognize_unlock(wrong,bb,w,h)!=Action::none)return 252;
+        }
+        // Other known source cells share the notification geometry and fade.
+        for(unsigned i=0;i<combo_u.size();++i) {
+            auto q=make_build99_quad(.46f*w,.385f*h,.46f*w+40.838f*w/1920.f,.385f*h+33.412f*h/1080.f,
+                .0003325f,332500.f,combo_u[i],.03125f,combo_u[i]+(i==4?.068359375f:.0625f),.578125f);
+            for(auto& v:q)v.diffuse=0x80bbbbbb;
+            if(!bounds(q,bb)||combo_prompts::recognize_unlock(q,bb,w,h)!=static_cast<Action>(i+1))return 253;
+        }
+        // Punctuation, font atlas and unverified alternate web cell remain native.
+        for(float u:{.416015625f,.001953125f}) {
+            const bool comma=u>.4f;
+            auto q=make_build99_quad(.46f*w,.385f*h,.46f*w+40.838f*w/1920.f,.385f*h+33.412f*h/1080.f,
+                .0003325f,332500.f,u,comma?.00390625f:.03125f,u+(comma?.015625f:.0625f),comma?.064453125f:.578125f);
+            for(auto& v:q)v.diffuse=0xffffffffu;
+            if(!bounds(q,bb)||combo_prompts::recognize_unlock(q,bb,w,h)!=Action::none)return 254;
+        }
+    }
     const auto xbox=combo_prompts::make_atlas(combo_prompts::Style::xbox);
     const auto ps=combo_prompts::make_atlas(combo_prompts::Style::playstation);
     if(xbox==ps||xbox[0]||ps[0])return 211;
