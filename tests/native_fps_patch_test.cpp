@@ -43,8 +43,8 @@ static int clock_test() {
     }
     return 0;
 }
-static int loading_clock_test() {
-    frame_pacing::LoadingPresentState pacing;
+static int present_clock_test() {
+    frame_pacing::NativePresentState pacing;
     constexpr Tick hz=1000000,interval=16667;
     Tick now=100000;
     int device=0,other=0;
@@ -52,25 +52,34 @@ static int loading_clock_test() {
     auto clock=[&](Tick& out){++reads;out=now;return true;};
     auto sleep=[&](unsigned ms){++waits;now+=Tick(ms)*1000;};
     auto pause=[&]{++waits;now+=17;};
-    auto present=[&](unsigned rate,bool loading,const void* d){
-        return pacing.before_present(rate,loading,d,hz,clock,sleep,pause);
+    auto present=[&](unsigned rate,bool native_frame,const void* d){
+        return pacing.before_present(rate,native_frame,d,hz,clock,sleep,pause);
     };
-    // Native mode, ordinary frames and Bink never query or wait on QPC.
+    // Native mode (uncapped) and Bink never query or wait on QPC.
     if(present(0,true,&device)||present(60,false,&device)||reads||waits)return 30;
     if(present(60,true,&device)||waits)return 31;
+    // A duplicate swap without new loading geometry is also native.
     const auto first=now;
     now+=8300;
     if(!present(60,true,&device)||now-first<interval||now-first>interval+17||!waits)return 32;
     const auto old_waits=waits;
     now+=40000;
     if(!present(60,true,&device)||waits!=old_waits)return 33;
-    // No catch-up after slow frames. A new device or nonloading frame resets.
+    // No catch-up after slow frames. A new device or movie resets.
     const auto slow=now;
     now+=8300;
     if(!present(60,true,&device)||now-slow<interval)return 34;
     const auto old=waits;
     if(present(60,true,&other)||waits!=old||present(60,false,&other)||present(60,true,&other)||waits!=old)return 35;
     if(present(0,true,&other)||present(60,true,&other)||waits!=old)return 36;
+    // Combining the outer limiter with Present does not add a full second
+    // wait: if Present takes time, the loop uses measured elapsed time.
+    frame_pacing::State outer;
+    outer.begin(60,hz,now);
+    now+=8300;
+    if(!present(60,true,&other))return 37;
+    const auto after_present=waits;
+    if(outer.sample(60,0.0083f,true,clock,sleep,pause)<1.0f/60||waits!=after_present)return 38;
     return 0;
 }
 static std::vector<unsigned char> synthetic() {
@@ -96,7 +105,7 @@ int main(int argc,char** argv) {
     using namespace movie_scale_patch;
     static_assert(!supported(0)&&!supported(30)&&supported(60)&&!supported(120));
     if(const int failure=clock_test())return failure;
-    if(const int failure=loading_clock_test())return failure;
+    if(const int failure=present_clock_test())return failure;
     auto baseline=synthetic();
     if(argc==2) {
         std::ifstream in(argv[1],std::ios::binary);

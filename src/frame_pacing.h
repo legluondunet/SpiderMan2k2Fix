@@ -46,15 +46,16 @@ struct State {
         return native_elapsed;
     }
 };
-// The loading renderer does not always enter the outer game loop. Pace
-// consecutive recognized loading Presents, without touching other frames.
-struct LoadingPresentState {
+// The engine can issue several Presents per outer update, including
+// duplicate refreshes without new drawing. Pace every native Present,
+// independently of artwork recognition; movie playback owns its timing.
+struct NativePresentState {
     State timing;
     const void* device=nullptr;
     template<class Clock,class Sleep,class Pause>
-    bool before_present(unsigned rate,bool loading,const void* current,Tick hz,
+    bool before_present(unsigned rate,bool native_frame,const void* current,Tick hz,
                         Clock&& clock,Sleep&& sleep,Pause&& pause) noexcept {
-        if(!supported(rate)||!loading||!current) { *this={};return false; }
+        if(!supported(rate)||!native_frame||!current) { *this={};return false; }
         bool paced=false;
         if(device==current&&timing.valid) {
             timing.sample(rate,0.0f,true,clock,sleep,pause);
