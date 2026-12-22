@@ -66,7 +66,9 @@ int main() {
     eq(scene(1080,1920,Aspect::classic),0,555,1080,810);
     eq(scene(1366,768,Aspect::classic),171,0,1024,768);
     check(parse("auto","60").fps==60);
-    check(parse("4:3","30").aspect==Aspect::classic);
+    check(parse("4:3","0").aspect==Aspect::classic);
+    check(parse("auto","0").fps==0);
+    check(Settings{}.fps==0&&std::string_view(default_ini).find("FPSLimit=0")!=std::string_view::npos);
     using Profile=LaunchProfile;
     check(standard_profile(Aspect::automatic,1920,1080)==Profile::combined_widescreen);
     check(standard_profile(Aspect::automatic,1920,1200)==Profile::combined_widescreen);
@@ -110,10 +112,8 @@ int main() {
     classic_size(2560,1440,1920,1440);
     classic_size(5120,2880,2880,2160);
     classic_size(600,400,1024,768);
-    check(frame_offset(60,60).count()==1000000000LL);
-    check(frame_offset(3600,60).count()==60000000000LL);
-    check(frame_offset(144,144).count()==1000000000LL);
-    for(auto fps:{"","0","-1","241","1a"}) {
+    check(frame_budget_ns(0)==0&&frame_budget_ns(60)==16666667);
+    for(auto fps:{"","-1","1","30","59","61","120","241","1a","060"}) {
         bool rejected=false;try{parse("auto",fps);}catch(const std::runtime_error&){rejected=true;}
         check(rejected);
     }
@@ -127,7 +127,11 @@ int main() {
     check(cap.ready(milliseconds(100)));cap.start(milliseconds(100));
     check(cap.next()==nanoseconds(116666667));
     check(!cap.ready(milliseconds(101))); // no catch-up burst after a stall
-    FrameCap slow(1);slow.start(nanoseconds(0));
-    check(slow.next()==seconds(1));
+    FrameCap uncapped(0);uncapped.start(nanoseconds(0));
+    check(uncapped.next()==nanoseconds(0)&&uncapped.ready(nanoseconds(0)));
+    uncapped.start(nanoseconds(1));
+    check(uncapped.ready(nanoseconds(1)));
+    bool invalid_cap=false;try{FrameCap invalid(120);(void)invalid;}catch(const std::runtime_error&){invalid_cap=true;}
+    check(invalid_cap);
     std::cout<<"Graphics settings, exact aspect fitting, projection and pacing math passed\n";
 }

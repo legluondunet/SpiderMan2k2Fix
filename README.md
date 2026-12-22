@@ -38,7 +38,7 @@ The installer creates `SpiderMan2k2Fix.ini` beside the launcher. Edit it with th
 ```ini
 [Graphics]
 AspectRatio=auto
-FPSLimit=60
+FPSLimit=0
 
 [Features]
 LoadingTipsDuration=5000
@@ -52,11 +52,13 @@ Log=0
 | Setting | Meaning |
 | --- | --- |
 | `AspectRatio` | `auto`: use the supported desktop aspect. `4:3`: centered 4:3 scene at the largest supported size. |
-| `FPSLimit` | Reserved for presentation diagnostics; this release does not impose an in-game frame-rate cap. |
+| `FPSLimit` | `0` (default): original game timing, without an extra cap from the fix. `60`: high-precision 60 FPS cap with reduced CPU busy-waiting. |
 | `LoadingTipsDuration` | Minimum display time for recognized tips, in milliseconds (0–30000). |
 | `LoadingWaitDuration` | Minimum display time for recognized illustrated/Please Wait screens, in milliseconds (0–30000). |
 | `Vibration` | `1` on, `0` off. The game's Controller Vibration option updates the INI immediately; its value is authoritative on startup. |
 | `Log` | `0` (default): no new ordinary runtime log or temporary HD trace. `1`: enable runtime logging. Explicit diagnostic commands still record their traces. |
+
+With `FPSLimit=0`, the game's native ceiling (nominally 120 FPS, typically 111 FPS with its millisecond timer) remains untouched. `FPSLimit=60` uses high-precision timing for the main loop and native frame presentations (including loading screens), sleeping for most spare frame time. Pre-rendered movies retain their own playback cadence; the engine receives measured elapsed time, not a forced simulation rate. The original timer remains a fallback. Only 0 and 60 are supported. Existing INI values are preserved on update; change a previously saved 60 to 0 if you prefer the original timing.
 
 Loading-screen holds are best effort and can end early on input, focus/device loss or pending messages. A value of zero disables the corresponding extra hold.
 

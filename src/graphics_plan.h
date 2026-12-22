@@ -16,12 +16,12 @@ struct PlanV1 {
 };
 static_assert(std::is_standard_layout<PlanV1>::value,"Graphics ABI requires standard layout");
 inline PlanV1 make_plan(int width,int height,const Settings& settings) {
-    if(width<4||height<3||width>65535||height>65535||settings.fps<1||settings.fps>240)
+    if(width<4||height<3||width>65535||height>65535||!supported_fps_limit(settings.fps))
         throw std::runtime_error("Invalid presentation plan dimensions or rate");
     auto r=scene(width,height,settings.aspect);
     auto h=fit_4_3(r.w,r.h);
     return {sizeof(PlanV1),width,height,r.x,r.y,r.w,r.h,r.x+h.x,r.y+h.y,h.w,h.h,
-            settings.fps,static_cast<std::uint32_t>((1000000000ULL+settings.fps-1)/settings.fps),
+            settings.fps,frame_budget_ns(settings.fps),
             horizontal_projection_multiplier(r.w,r.h)};
 }
 #ifdef _WIN32
