@@ -25,6 +25,13 @@
 #endif
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <commctrl.h>
+#include <shellapi.h>
+#ifdef _MSC_VER
+// Enable the v6 common controls implementation (including task dialogs).
+#pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
+#pragma comment(lib, "shell32.lib")
+#endif
 #include <bcrypt.h>
 #ifndef DIRECTINPUT_VERSION
 #define DIRECTINPUT_VERSION 0x0800
@@ -1116,14 +1123,66 @@ static bool interactive_install_dialog() {
     }
     return installer_dialog::should_show(c);
 }
+static constexpr wchar_t project_url[]=L"https://github.com/legluondunet/SpiderMan2k2Fix";
+static constexpr wchar_t install_error_title[]=L"SpiderMan2k2Fix - Installation error";
+static constexpr wchar_t support_message[]=
+    L"If you encounter a problem with SpiderMan2k2Fix, please report it on the project's GitHub page:";
+static void open_project_page(HWND parent) {
+    // Open only the fixed project URL, never a URL supplied by an error message.
+    const auto result=ShellExecuteW(parent,L"open",project_url,nullptr,nullptr,SW_SHOWNORMAL);
+    if(reinterpret_cast<INT_PTR>(result)<=32) {
+        const auto text=std::wstring(L"Could not open the default browser.\n\n")+project_url;
+        MessageBoxW(parent,text.c_str(),L"SpiderMan2k2Fix",MB_OK|MB_ICONWARNING);
+    }
+}
+static HRESULT CALLBACK install_failure_callback(HWND hwnd,UINT notification,WPARAM,LPARAM data,LONG_PTR) {
+    if(notification==TDN_CREATED)SetForegroundWindow(hwnd);
+    if(notification==TDN_HYPERLINK_CLICKED && data &&
+       std::wcscmp(reinterpret_cast<const wchar_t*>(data),project_url)==0) {
+        open_project_page(hwnd);
+    }
+    return S_OK;
+}
 static void show_install_failure(const std::string& reason) {
-    std::string message="Installation failed.\n\n"+reason;
-    const int size=MultiByteToWideChar(CP_UTF8,0,message.c_str(),-1,nullptr,0);
-    if(size<=0)return;
-    std::wstring wide(static_cast<size_t>(size),L'\0');
-    if(MultiByteToWideChar(CP_UTF8,0,message.c_str(),-1,wide.data(),size)!=size)return;
-    MessageBoxW(nullptr,wide.c_str(),L"SpiderMan2k2Fix - Installation error",
-                MB_OK|MB_ICONERROR|MB_SETFOREGROUND);
+    const int size=MultiByteToWideChar(CP_UTF8,0,reason.c_str(),-1,nullptr,0);
+    std::wstring wide=L"Installation could not be completed.";
+    if(size>0) {
+        std::wstring converted(static_cast<size_t>(size),L'\0');
+        if(MultiByteToWideChar(CP_UTF8,0,reason.c_str(),-1,converted.data(),size)==size) {
+            converted.resize(static_cast<size_t>(size-1));
+            wide=std::move(converted);
+        }
+    }
+    const auto footer=std::wstring(support_message)+L"\n<A HREF=\""+project_url+L"\">"+project_url+L"</A>";
+    // Task dialogs provide a real, keyboard-accessible hyperlink. Resolve the
+    // API dynamically so older common controls or Wine can still show errors.
+    HMODULE controls=LoadLibraryW(L"comctl32.dll");
+    if(controls) {
+        const auto task_dialog=reinterpret_cast<decltype(&TaskDialogIndirect)>(
+            GetProcAddress(controls,"TaskDialogIndirect"));
+        if(task_dialog) {
+            TASKDIALOGCONFIG dialog{};
+            dialog.cbSize=sizeof(dialog);
+            dialog.dwFlags=TDF_ENABLE_HYPERLINKS|TDF_ALLOW_DIALOG_CANCELLATION;
+            dialog.dwCommonButtons=TDCBF_OK_BUTTON;
+            dialog.pszWindowTitle=install_error_title;
+            dialog.pszMainIcon=TD_ERROR_ICON;
+            dialog.pszMainInstruction=L"Installation failed.";
+            dialog.pszContent=wide.c_str();
+            dialog.pszFooter=footer.c_str();
+            dialog.pfCallback=install_failure_callback;
+            const auto result=task_dialog(&dialog,nullptr,nullptr,nullptr);
+            FreeLibrary(controls);
+            if(SUCCEEDED(result))return;
+        }else FreeLibrary(controls);
+    }
+    // Preserve the installation error and a browser-opening action even if
+    // the host cannot display a task dialog. Never open it automatically.
+    const auto fallback=std::wstring(L"Installation failed.\n\n")+wide+L"\n\n"+
+        support_message+L"\n"+project_url+L"\n\nOpen the project's GitHub page now?";
+    if(MessageBoxW(nullptr,fallback.c_str(),install_error_title,
+                   MB_YESNO|MB_DEFBUTTON2|MB_ICONERROR|MB_SETFOREGROUND)==IDYES)
+        open_project_page(nullptr);
 }
 static int logged_action(const char* action,const std::function<int()>& fn,bool installer=false,
                          bool enabled=true,std::string* failure=nullptr) {
