@@ -20,10 +20,12 @@ Third-party components retain their own licenses:
 
 SDL3 3.4.18 (unmodified Windows x86 runtime; Zlib license)
 https://github.com/libsdl-org/SDL/releases/tag/release-3.4.18
-https://github.com/libsdl-org/SDL/tree/release-3.4.18
-See third_party/SDL3-LICENSE.txt.
+https://github.com/libsdl-org/SDL/tree/829a65d769d935c4852f8159e964312c0957260a
+Source archive: https://github.com/libsdl-org/SDL/archive/829a65d769d935c4852f8159e964312c0957260a.tar.gz
+See third_party/SDL3-LICENSE.txt and third_party/SDL3-THIRD-PARTY-LICENSE.txt.
 
 zlib (statically linked; Zlib license)
 https://github.com/madler/zlib/tree/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf
+Source archive: https://github.com/madler/zlib/archive/51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf.tar.gz
 See third_party/zlib-LICENSE.txt.
 

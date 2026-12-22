@@ -100,7 +100,7 @@ jobs:
           fi
           (cd release && sha256sum SpiderMan2k2Fix.exe > SHA256SUMS.txt)
           cp LICENSE release/LICENSE.txt
-          cat NOTICE third_party/SDL3-LICENSE.txt third_party/zlib-LICENSE.txt > release/THIRD_PARTY_NOTICES.txt
+          cat NOTICE third_party/SDL3-LICENSE.txt third_party/SDL3-THIRD-PARTY-LICENSE.txt third_party/zlib-LICENSE.txt > release/THIRD_PARTY_NOTICES.txt
           git archive --format=zip --prefix="SpiderMan2k2Fix-$VERSION/" \
             --output="release/SpiderMan2k2Fix-$VERSION-source.zip" "$GITHUB_SHA"
           assets=(

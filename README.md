@@ -88,7 +88,7 @@ See the [roadmap](docs/ROADMAP.md) and [technical research](docs/research/) for 
 
 ## License
 
-The original SpiderMan2k2Fix code is licensed under the [GNU General Public License v3.0 or later](LICENSE) (`GPL-3.0-or-later`). The original game remains proprietary; no permission to redistribute its files is granted by this license. SDL3 and zlib retain their own permissive licenses; see [NOTICE](NOTICE) and [third_party](third_party/).
+The original SpiderMan2k2Fix code is licensed under the [GNU General Public License v3.0 or later](LICENSE) (`GPL-3.0-or-later`). The original game remains proprietary; no permission to redistribute its files is granted by this license. SDL3, its third-party components, and zlib retain their respective licenses; see [NOTICE](NOTICE) and [third_party](third_party/).
 
 Run `SpiderMan2k2Fix.exe --license` to display the license and third-party notices (prefix with `wine` on Linux). The corresponding project source is available in this repository and in the source archive attached to each release; the pinned dependency sources are linked in [NOTICE](NOTICE).
 
@@ -102,4 +102,4 @@ cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-The deliverable is `build/Release/SpiderMan2k2Fix.exe`. The runtime and SDL3 are embedded, and SDL3's license is deployed with its DLL. No game files are required to compile or run the automated tests.
+The deliverable is `build/Release/SpiderMan2k2Fix.exe`. The runtime and SDL3 are embedded, and SDL3's original license and additional upstream notices are deployed with its DLL. No game files are required to compile or run the automated tests.

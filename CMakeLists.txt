@@ -4,8 +4,8 @@ add_executable(SpiderMan2k2Fix src/main.cpp)
 target_compile_features(SpiderMan2k2Fix PRIVATE cxx_std_17)
 target_compile_definitions(SpiderMan2k2Fix PRIVATE SPIDERMAN2K2FIX_VERSION="${PROJECT_VERSION}")
 # Keep the portable executable self-contained: embed the exact license
-# and third-party notices, with small literal chunks for MSVC.
-set(license_inputs NOTICE LICENSE third_party/SDL3-LICENSE.txt third_party/zlib-LICENSE.txt)
+# and third-party notices, with separate literal chunks to avoid MSVC limits.
+set(license_inputs NOTICE LICENSE third_party/SDL3-LICENSE.txt third_party/SDL3-THIRD-PARTY-LICENSE.txt third_party/zlib-LICENSE.txt)
 set(PROJECT_LICENSE_LITERALS "")
 foreach(license_file IN LISTS license_inputs)
   set(path "${CMAKE_CURRENT_SOURCE_DIR}/${license_file}")
@@ -21,7 +21,7 @@ foreach(license_file IN LISTS license_inputs)
       set(count ${remaining})
     endif()
     string(SUBSTRING "${license_contents}" ${offset} ${count} part)
-    string(APPEND PROJECT_LICENSE_LITERALS "R\"SM2K2LICENSE(${part})SM2K2LICENSE\"\n")
+    string(APPEND PROJECT_LICENSE_LITERALS "R\"SM2K2LICENSE(${part})SM2K2LICENSE\",\n")
     math(EXPR offset "${offset} + ${count}")
     math(EXPR remaining "${remaining} - ${count}")
   endwhile()
@@ -81,7 +81,7 @@ if(WIN32)
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/package_sdl3_x86.py" "${sdl3_dir}"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_sdl3.py"
       "${sdl3_dir}" "${payload_dir}/sdl3_payload.cpp"
-    DEPENDS tools/package_sdl3_x86.py tools/embed_sdl3.py third_party/SDL3-LICENSE.txt
+    DEPENDS tools/package_sdl3_x86.py tools/embed_sdl3.py third_party/SDL3-LICENSE.txt third_party/SDL3-THIRD-PARTY-LICENSE.txt
     VERBATIM)
   target_sources(SpiderMan2k2Fix PRIVATE "${payload_dir}/runtime_payload.cpp" "${payload_dir}/sdl3_payload.cpp" src/d3d8_probe.cpp src/audio_focus_probe.cpp src/sdl3_probe.cpp)
   target_include_directories(SpiderMan2k2Fix PRIVATE src)
@@ -134,6 +134,7 @@ target_include_directories(window_observations_test PRIVATE src)
 add_test(NAME window_observations COMMAND window_observations_test)
 find_package(Python3 COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND)
+  add_test(NAME sdl3_package_notices COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sdl3_package.py")
   add_test(NAME disc_reader COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_disc.py" "$<TARGET_FILE:SpiderMan2k2Fix>")
 endif()
 

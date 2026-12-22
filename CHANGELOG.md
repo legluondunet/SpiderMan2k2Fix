@@ -24,4 +24,4 @@ US English PC 1.3 only. Other PC editions, additional languages and Xbox-exclusi
 
 ## License and source
 
-SpiderMan2k2Fix's original code is provided under GPL-3.0-or-later. The license and third-party notices accompany the executable and are also available via `--license`. The source archive for this release contains the corresponding project source and build scripts. SDL3 and zlib retain their own licenses; the pinned source locations are in [NOTICE](https://github.com/legluondunet/SpiderMan2k2Fix/blob/v1.0.0/NOTICE). No license to redistribute the original game is granted.
+SpiderMan2k2Fix's original code is provided under GPL-3.0-or-later. The license and third-party notices accompany the executable and are also available via `--license`. The source archive for this release contains the corresponding project source and build scripts. SDL3, its third-party components, and zlib retain their respective licenses; the pinned source locations are in [NOTICE](https://github.com/legluondunet/SpiderMan2k2Fix/blob/v1.0.0/NOTICE). No license to redistribute the original game is granted.
