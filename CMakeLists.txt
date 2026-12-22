@@ -240,3 +240,22 @@ add_executable(keyboard_defaults_patch_test tests/keyboard_defaults_patch_test.c
 target_compile_features(keyboard_defaults_patch_test PRIVATE cxx_std_17)
 target_include_directories(keyboard_defaults_patch_test PRIVATE src)
 add_test(NAME keyboard_defaults_patch COMMAND keyboard_defaults_patch_test)
+
+add_executable(vibration_observation_test tests/vibration_observation_test.cpp)
+target_compile_features(vibration_observation_test PRIVATE cxx_std_17)
+target_include_directories(vibration_observation_test PRIVATE src)
+add_test(NAME vibration_observation COMMAND vibration_observation_test)
+
+add_executable(vibration_settings_test tests/vibration_settings_test.cpp)
+target_compile_features(vibration_settings_test PRIVATE cxx_std_17)
+target_include_directories(vibration_settings_test PRIVATE src)
+add_test(NAME vibration_settings COMMAND vibration_settings_test)
+add_executable(pause_mouse_menu_test tests/pause_mouse_menu_test.cpp)
+target_compile_features(pause_mouse_menu_test PRIVATE cxx_std_17)
+target_include_directories(pause_mouse_menu_test PRIVATE src)
+add_test(NAME pause_mouse_menu COMMAND pause_mouse_menu_test)
+
+add_executable(keyboard_capture_test tests/keyboard_capture_test.cpp)
+target_compile_features(keyboard_capture_test PRIVATE cxx_std_17)
+target_include_directories(keyboard_capture_test PRIVATE src)
+add_test(NAME keyboard_capture COMMAND keyboard_capture_test)

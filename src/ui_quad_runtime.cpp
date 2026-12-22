@@ -21,10 +21,14 @@
 #include "shadow_actor_trial.h"
 #include "shadow_actor_skin.h"
 #include "shadow_actor_aux.h"
+#include "vibration_observation.h"
+#include "vibration_settings.h"
+#include "pause_mouse_menu.h"
 #include "video_information.h"
 #include "video_menu_lock.h"
 #include "video_information_render.h"
 #include "sdl3_runtime.h"
+#include "keyboard_capture.h"
 #include "controller_guide.h"
 #include "combo_prompts.h"
 #include <bcrypt.h>
@@ -2029,6 +2033,340 @@ bool install_shadow_pass_observation(std::uint32_t base) noexcept {
     // The stubs remain alive until process exit.
     return true;
 }
+// Integrated SDL transport controlled by the original game's VIBRATION
+// option. Keep the scheduler and native device calls intact.
+DWORD vibration_thread=0;
+unsigned vibration_events=0,vibration_installed_mask=0;
+std::uint32_t vibration_preview_scheduler=0;
+vibration_settings::Preference vibration_preference{};
+wchar_t vibration_ini_path[32768]{};
+bool vibration_sync_needed=true;
+constexpr unsigned vibration_preference_mask=1u<<static_cast<unsigned>(vibration_observation::Kind::disable);
+
+bool vibration_env_one(const wchar_t* name) noexcept {
+    wchar_t value[4]{};
+    return GetEnvironmentVariableW(name,value,4)==1&&value[0]==L'1';
+}
+bool vibration_trace_enabled() noexcept {
+    static const bool enabled=vibration_env_one(L"SPIDERMAN2K2FIX_VIBRATION_TRACE");
+    return enabled;
+}
+bool vibration_transport_requested() noexcept {
+    return integrated_menu_enabled();
+}
+bool vibration_transport_ready() noexcept {
+    return vibration_transport_requested()&&
+        (vibration_installed_mask&vibration_observation::transport_mask)==vibration_observation::transport_mask;
+}
+std::uint32_t vibration_info_address() noexcept {
+    std::uint32_t game=0,info=0;
+    if(shadow_trial_read(0x920690,&game,4)&&game&&game<=0xfffffee0u&&
+       shadow_trial_read(game+0x11c,&info,4)&&info&&info<=0xffffeb20u)
+        return info+0x14dc;
+    return 0;
+}
+bool write_vibration_ini(unsigned value) noexcept {
+    const auto* text=value?L"1":L"0";
+    wchar_t readback[16]{};
+    const bool written=WritePrivateProfileStringW(vibration_settings::section,vibration_settings::key,text,vibration_ini_path)!=0;
+    const bool verified=written&&GetPrivateProfileStringW(vibration_settings::section,vibration_settings::key,L"",readback,16,vibration_ini_path)==1&&
+        readback[0]==text[0];
+    if(verified)WritePrivateProfileStringW(nullptr,nullptr,nullptr,vibration_ini_path);
+    try {log_line("vibration_ini_write="+std::string(verified?"saved":"failed")+" value="+std::to_string(value)+"\n",true);}catch(...){}
+    return verified;
+}
+std::uint32_t __cdecl vibration_store_value(std::uint32_t kind,std::uint32_t requested) noexcept {
+    if(GetCurrentThreadId()!=vibration_thread)return requested;
+    if(kind==0){vibration_preference.cancel();vibration_sync_needed=true;}
+    return vibration_preference.assign(kind==1&&frontend_geometry_enabled(),requested,GetTickCount64(),write_vibration_ini);
+}
+bool install_vibration_preference() noexcept {
+    using namespace vibration_settings;
+    if(!vibration_transport_ready()||!(vibration_installed_mask&vibration_preference_mask))return false;
+    const DWORD n=GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_VIBRATION_INI",vibration_ini_path,32768);
+    if(!n||n>=32768)return false;
+    const auto attrs=GetFileAttributesW(vibration_ini_path);
+    if(attrs==INVALID_FILE_ATTRIBUTES||(attrs&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))return false;
+    wchar_t value[16]{};
+    const auto len=GetPrivateProfileStringW(section,key,L"",value,16,vibration_ini_path);
+    unsigned preference=1;
+    if(!parse(std::wstring_view(value,len),preference))return false;
+    for(const auto& site:stores) {
+        std::array<unsigned char,6> actual{};
+        if(!shadow_trial_read(site.address,actual.data(),actual.size())||actual!=site.original)return false;
+    }
+    constexpr auto bytes=stores.size()*StoreStub{}.size();
+    auto* code=static_cast<unsigned char*>(VirtualAlloc(nullptr,bytes,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+    if(!code)return false;
+    const auto at=shadow_address(code),helper=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&vibration_store_value));
+    for(unsigned i=0;i<stores.size();++i) {
+        const auto offset=static_cast<std::uint32_t>(i*StoreStub{}.size());
+        const auto stub=store_stub(at+offset,helper,stores[i]);
+        std::memcpy(code+offset,stub.data(),stub.size());
+    }
+    DWORD old=0;
+    if(!VirtualProtect(code,bytes,PAGE_EXECUTE_READ,&old)||!FlushInstructionCache(GetCurrentProcess(),code,bytes)) {
+        VirtualFree(code,0,MEM_RELEASE);return false;
+    }
+    // Both stores are on the same thread; make both pages writable
+    // before installing either branch. No partially installed policy.
+    std::array<DWORD,stores.size()> protect{};
+    unsigned count=0;
+    for(;count<stores.size();++count) {
+        auto* p=reinterpret_cast<void*>(std::uintptr_t(stores[count].address));
+        if(!VirtualProtect(p,6,PAGE_EXECUTE_READWRITE,&protect[count]))break;
+    }
+    bool installed=count==stores.size();
+    if(installed)for(unsigned i=0;i<stores.size();++i) {
+        auto* p=reinterpret_cast<unsigned char*>(std::uintptr_t(stores[i].address));
+        const auto j=vibration_observation::jump(stores[i].address,at+static_cast<std::uint32_t>(i*StoreStub{}.size()));
+        std::memcpy(p,j.data(),j.size());p[5]=0x90;
+        if(!FlushInstructionCache(GetCurrentProcess(),p,6))installed=false;
+    }
+    if(!installed&&count==stores.size())for(const auto& site:stores) {
+        auto* p=reinterpret_cast<void*>(std::uintptr_t(site.address));
+        std::memcpy(p,site.original.data(),site.original.size());FlushInstructionCache(GetCurrentProcess(),p,6);
+    }
+    for(unsigned i=0;i<count;++i) {
+        DWORD ignored=0;VirtualProtect(reinterpret_cast<void*>(std::uintptr_t(stores[i].address)),6,protect[i],&ignored);
+    }
+    if(!installed){VirtualFree(code,0,MEM_RELEASE);return false;}
+    vibration_preference.value=preference;vibration_preference.ready=true;
+    return true;
+}
+struct VibrationState {
+    bool manager_known=false,object_known=false;
+    int option=-1; // unknown until the original game info exists
+    std::uint32_t manager=0,object=0,flags=0,slot=0,selected=0,device=0,
+        output=0,stop=0,selected_output=0,selected_stop=0,active=0,resume=0;
+    float peak=0,duration=0,level=0,remaining=0;
+};
+VibrationState vibration_state(std::uint32_t object=0) noexcept {
+    using namespace vibration_observation;
+    VibrationState s{};
+    std::uint32_t option=0;
+    const auto field=vibration_info_address();
+    if(field&&shadow_trial_read(field,&option,4)&&option<=1)s.option=static_cast<int>(option);
+    std::array<std::uint32_t,24> manager{};
+    if(shadow_trial_read(0x9473a8,&s.manager,4)&&
+        shadow_trial_read(s.manager,manager.data(),sizeof(manager))) {
+        s.manager_known=true;s.object=manager[1];s.flags=manager[0x20/4];
+        s.slot=manager[0x58/4];
+        if(s.slot>=1&&s.slot<=10)s.selected=manager[0x2c/4+s.slot];
+    }
+    if(object)s.object=object;
+    std::array<std::uint32_t,24> state{};
+    if(shadow_trial_read(s.object,state.data(),sizeof(state))) {
+        s.object_known=true;s.device=state[0];s.peak=as_float(state[1]);
+        s.duration=as_float(state[2]);s.level=as_float(state[0x1c/4]);
+        s.remaining=as_float(state[0x4c/4]);s.active=state[0x58/4]&255u;
+        s.resume=state[0x5c/4]&255u;
+    }
+    const auto methods=[](std::uint32_t device,std::uint32_t& output,std::uint32_t& stop) {
+        std::uint32_t table=0;
+        if(!shadow_trial_read(device,&table,4)||table>0xffffffb7u)return;
+        if(!shadow_trial_read(table+0x3c,&output,4))output=0;
+        if(!shadow_trial_read(table+0x40,&stop,4))stop=0;
+    };
+    methods(s.device,s.output,s.stop);methods(s.selected,s.selected_output,s.selected_stop);
+    return s;
+}
+void synchronize_vibration_ini() noexcept {
+    if(!vibration_preference.ready||!vibration_sync_needed||GetCurrentThreadId()!=vibration_thread)return;
+    const auto field=vibration_info_address();
+    std::uint32_t current=0;
+    if(!field||!shadow_trial_read(field,&current,4))return;
+    const std::uint32_t wanted=vibration_preference.value;
+    SIZE_T written=0;
+    if(current!=wanted&&(!WriteProcessMemory(GetCurrentProcess(),reinterpret_cast<void*>(std::uintptr_t(field)),
+       &wanted,4,&written)||written!=4))return;
+    const auto state=vibration_state();
+    if(!state.manager_known||!state.object_known)return;
+    // At startup or after reconstruction, apply Off to the genuine native
+    // scheduler as well; do not override transient native pauses when On.
+    if(!wanted&&!(state.flags&2u)) {
+        using Disable=void (__thiscall*)(void*);
+        reinterpret_cast<Disable>(0x7c7370)(reinterpret_cast<void*>(std::uintptr_t(state.object)));
+        sdl3_runtime::vibration_stop();
+    }
+    vibration_sync_needed=false;
+    try{log_line("vibration_ini_sync="+std::to_string(wanted)+"\n",true);}catch(...){}
+}
+void vibration_state_fields(std::ostringstream& line,const VibrationState& state) {
+    line<<" manager_known="<<state.manager_known<<" object_known="<<state.object_known
+        <<" option="<<state.option<<" disabled="<<((state.flags&2u)!=0)<<" resume="<<state.resume<<" active="<<state.active
+        <<" slot="<<state.slot<<" peak="<<state.peak<<" duration="<<state.duration
+        <<" level="<<state.level<<" remaining="<<state.remaining
+        <<" selected=0x"<<std::hex<<state.selected<<" device=0x"<<state.device
+        <<" output=0x"<<state.output<<" stop=0x"<<state.stop
+        <<" selected_output=0x"<<state.selected_output<<" selected_stop=0x"<<state.selected_stop<<std::dec
+        <<" sdl_vendor="<<sdl3_runtime::selected_vendor();
+}
+void __cdecl vibration_event(std::uint32_t kind,std::uint32_t object,std::uint32_t stack) noexcept {
+    using namespace vibration_observation;
+    if(GetCurrentThreadId()!=vibration_thread||kind>=sites.size())return;
+    const auto& site=sites[kind];
+    const bool hardware=site.kind==Kind::output||site.kind==Kind::device_stop;
+    std::array<std::uint32_t,10> words{};
+    if(!shadow_trial_read(stack,words.data(),(site.arguments+1)*4))return;
+    // At device methods ECX is a device rather than the scheduler object.
+    const auto state=vibration_state(hardware?0:object);
+    const bool matching=hardware&&state.manager_known&&state.object_known&&
+        object&&object==state.device;
+    const bool ready=vibration_transport_ready();
+    if(site.kind==Kind::disable&&words[0]==0x5206f1&&frontend_geometry_enabled())
+        vibration_preference.arm(GetTickCount64());
+    if(site.kind==Kind::timed) {
+        vibration_preview_scheduler=ready&&state.option==1&&state.object_known&&
+            !(state.flags&2u)&&menu_preview(words)?object:0;
+    }
+    const bool preview=site.kind==Kind::output&&vibration_preview_scheduler&&
+        state.object==vibration_preview_scheduler&&words[0]==0x7c7d07&&
+        words[1]==0x3f800000&&state.duration==0.25f;
+    if(hardware)vibration_preview_scheduler=0;
+    if(ready&&matching) {
+        if(site.kind==Kind::device_stop)sdl3_runtime::vibration_stop();
+        else if(state.selected==object&&state.active&&state.option!=0&&!(state.flags&2u)&&
+                (!vibration_preference.ready||vibration_preference.value))
+            sdl3_runtime::vibration_output(as_float(words[1]),preview);
+        else sdl3_runtime::vibration_stop();
+    }
+    // Hundreds of idle stop requests are normal. Do not let them exhaust
+    // the diagnostic budget before the real hardware events are observed.
+    if(!vibration_trace_enabled()||vibration_events>=384||
+       (site.kind==Kind::stop&&!state.active))return;
+    ++vibration_events;
+    try {
+        std::ostringstream line;
+        line<<"vibration_event tick_ms="<<GetTickCount64()<<" kind="<<site.name
+            <<" caller=0x"<<std::hex<<words[0]<<" this=0x"<<object<<std::dec
+            <<" gameplay="<<combat_geometry_enabled()<<" frontend="<<frontend_geometry_enabled();
+        if(hardware)line<<" device_match="<<matching<<" transport="<<ready<<" preview="<<preview;
+        for(unsigned i=0;i<site.arguments;++i)
+            line<<" arg"<<i<<"=0x"<<std::hex<<words[i+1]<<std::dec<<":"<<as_float(words[i+1]);
+        vibration_state_fields(line,state);
+        line<<"\n";log_line(line.str(),true);
+    }catch(...){}
+}
+unsigned install_vibration_observation() noexcept {
+    using namespace vibration_observation;
+    const auto base=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr)));
+    const bool xmm=IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE)!=FALSE;
+    try {
+        std::ostringstream line;line<<"vibration_guard base=0x"<<std::hex<<base<<std::dec<<" xmm="<<xmm<<"\n";
+        log_line(line.str(),true);
+    }catch(...){}
+    if(base!=0x400000||!xmm)return 0;
+    vibration_thread=GetCurrentThreadId();
+    // Independently validate each thunk and target; a mismatch in an
+    // unrelated stop/restore entry cannot block a verified timed entry.
+    unsigned mask=0;
+    for(unsigned i=0;i<sites.size();++i) {
+        const auto& site=sites[i];
+        if(!vibration_trace_enabled()&&!((transport_mask|vibration_preference_mask)&(1u<<i)))continue;
+        const auto check=inspect(site,shadow_trial_read);
+        if(check.valid())mask|=1u<<i;
+        try {
+            std::ostringstream line;
+            line<<"vibration_guard_site kind="<<site.name<<" thunk_read="<<check.thunk_read
+                <<" body_read="<<check.body_read<<" thunk_match="<<check.thunk_match
+                <<" body_match="<<check.body_match;
+            if(!check.valid()) {
+                line<<" actual_thunk="<<std::hex;
+                for(auto byte:check.original)line<<unsigned(byte)<<",";
+                line<<" actual_body=";
+                for(auto byte:check.body)line<<unsigned(byte)<<",";
+                line<<std::dec;
+            }
+            line<<"\n";log_line(line.str(),true);
+        }catch(...){}
+    }
+    if(!mask)return 0;
+    constexpr auto bytes=sites.size()*Stub{}.size();
+    auto* code=static_cast<unsigned char*>(VirtualAlloc(nullptr,bytes,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE));
+    if(!code) {
+        try{log_line("vibration_probe_alloc_failed error="+std::to_string(GetLastError())+"\n",true);}catch(...){}
+        return 0;
+    }
+    const auto address=shadow_address(code);
+    const auto helper=static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(&vibration_event));
+    for(unsigned i=0;i<sites.size();++i) {
+        const auto offset=static_cast<std::uint32_t>(i*Stub{}.size());
+        const auto op=stub(address+offset,helper,sites[i]);std::memcpy(code+offset,op.data(),op.size());
+    }
+    DWORD old=0;
+    if(!VirtualProtect(code,bytes,PAGE_EXECUTE_READ,&old)||!FlushInstructionCache(GetCurrentProcess(),code,bytes)) {
+        const auto error=GetLastError();
+        VirtualFree(code,0,MEM_RELEASE);
+        try{log_line("vibration_probe_code_protect_failed error="+std::to_string(error)+"\n",true);}catch(...){}
+        return 0;
+    }
+    unsigned installed=0;
+    for(unsigned i=0;i<sites.size();++i) {
+        if(!(mask&(1u<<i)))continue;
+        const auto& site=sites[i];auto* place=reinterpret_cast<void*>(std::uintptr_t(site.thunk));
+        if(!inspect(site,shadow_trial_read).valid()) {
+            try{log_line(std::string("vibration_probe_changed kind=")+site.name+"\n",true);}catch(...){}
+            continue;
+        }
+        if(!VirtualProtect(place,5,PAGE_EXECUTE_READWRITE,&old)) {
+            const auto error=GetLastError();
+            try{log_line(std::string("vibration_probe_protect_failed kind=")+site.name+
+                " error="+std::to_string(error)+"\n",true);}catch(...){}
+            continue;
+        }
+        const auto redirect=jump(site.thunk,address+static_cast<std::uint32_t>(i*Stub{}.size()));
+        std::memcpy(place,redirect.data(),redirect.size());
+        DWORD ignored=0;
+        const bool flushed=FlushInstructionCache(GetCurrentProcess(),place,redirect.size())!=FALSE;
+        const bool restored=VirtualProtect(place,redirect.size(),old,&ignored)!=FALSE;
+        installed|=1u<<i;
+        if(!flushed||!restored)log_line("vibration_probe=warning cache_or_page_restore_failed\n",true);
+    }
+    if(!installed)VirtualFree(code,0,MEM_RELEASE);
+    return installed;
+}
+void observe_native_vibration(ULONGLONG now) noexcept {
+    if(!vibration_trace_enabled()&&!vibration_transport_requested())return;
+    // A native preview candidate is valid only for its synchronous output.
+    vibration_preview_scheduler=0;
+    static const unsigned installed=install_vibration_observation();
+    vibration_installed_mask=installed;
+    static const bool preference_installed=integrated_menu_enabled()&&install_vibration_preference();
+    if(preference_installed)synchronize_vibration_ini();
+    static bool reported=false;
+    if(!reported) {
+        reported=true;
+        unsigned count=0;
+        for(unsigned mask=installed;mask;mask>>=1)count+=mask&1u;
+        try{log_line("vibration_probe="+std::to_string(count)+"/"+
+            std::to_string(vibration_trace_enabled()?vibration_observation::sites.size():4)+
+            " native_calls_preserved transport="+std::to_string(vibration_transport_ready())+
+            " option_source="+(preference_installed?"ini":"native")+"\n",true);}catch(...){}
+    }
+    if(!vibration_trace_enabled()||!vibration_thread||GetCurrentThreadId()!=vibration_thread)return;
+    static ULONGLONG next=0;
+    static unsigned samples=0;
+    if(now<next||samples>=150)return;
+    next=now+1000;++samples;
+    try {
+        std::ostringstream line;
+        line<<"vibration_state tick_ms="<<now<<" events="<<vibration_events
+            <<" gameplay="<<combat_geometry_enabled()<<" frontend="<<frontend_geometry_enabled();
+        vibration_state_fields(line,vibration_state());
+        line<<"\n";log_line(line.str(),true);
+    }catch(...){}
+}
+void refresh_native_vibration() noexcept {
+    if(!vibration_transport_ready()||GetCurrentThreadId()!=vibration_thread||
+       !sdl3_runtime::vibration_active())return;
+    const auto s=vibration_state();
+    // Refresh only an already observed hardware effect. The scheduler
+    // remains responsible for starting, modulating, repeating and stopping.
+    sdl3_runtime::vibration_refresh(s.manager_known&&s.object_known&&s.active&&s.option!=0&&(!vibration_preference.ready||vibration_preference.value)&&
+        !(s.flags&2u)&&s.device&&s.device==s.selected&&s.level>0.f);
+}
+
 // The integrated standard profile uses projected shadows by default.
 // Keep native eligibility/quality settings and executable guards. Detailed
 // per-frame diagnostic output is still explicitly opt-in.
@@ -2281,6 +2619,7 @@ void sdl3_runtime::observe_movie_draw(void* device) noexcept {
 extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* source,
     const RECT* dest,HWND override_window,const RGNDATA* dirty) {
     if(!d)return E_POINTER;
+    observe_native_vibration(GetTickCount64());
     observe_native_shadows(d,GetTickCount64());
     poll_backbuffer_screenshot(d,loading_window_focused(observed_focus_window)&&
         (!override_window||override_window==observed_focus_window));
@@ -2333,6 +2672,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     sdl3_runtime::observe(focused&&result==S_OK,sdl_context,sdl_report,
         cinematic_bands&&kind==Kind::none&&!sdl_frontend&&!sdl_pause&&!sdl_exit&&!sdl_bonus&&
         sdl_context!=sdl3_runtime::MenuContext::movie);
+    refresh_native_vibration();
     try{snapshot.poll(focused,now);}catch(...){}
     if(focused)transition_trace.present(now,result==S_OK,kind==Kind::tip);
     state.evidence.reset();state.submitted_device=nullptr;
@@ -2561,6 +2901,8 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
     using Loader=void* (__thiscall*)(void*,const void*,unsigned*);
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
     release_combo_atlas();
+    vibration_preference.cancel();vibration_sync_needed=true;
+    sdl3_runtime::keyboard_capture_waiting(false);
     gameplay_script_plan.clear();
     frontend_script_plan.clear();
     guide_native_rows_hidden=false;guide_frame.reset();guide_device=nullptr;previous_guide_title=false;
@@ -2569,8 +2911,8 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
     auto result=reinterpret_cast<Loader>(base+0x3ef4f0)(manager,filename,length);
     try {
         static unsigned samples=0;
-        if(samples>=48)return result;
-        ++samples;
+        if(samples>=48&&!integrated_menu_enabled())return result;
+        if(samples<48)++samples;
         unsigned size=0;SIZE_T got=0;
         const bool length_ok=length&&ReadProcessMemory(GetCurrentProcess(),length,&size,sizeof(size),&got)&&got==sizeof(size);
         std::ostringstream line;
@@ -2629,6 +2971,7 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                         <<" legacy_font_operands=unchanged frontend_literals=0"
                         <<" video_menu_lock="<<status<<" mouse_menu_trial="<<status
                         <<" controller_reference="<<status<<" controller_selector="<<status
+                        <<" vibration_menu="<<status
                         <<" video_reveal_timing="<<status
                         <<" modified="<<menu_resource_modified<<"\n";
                     log_line(line.str(),false,false,true);
@@ -2646,6 +2989,31 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                         <<" contrast_literals=0";
                     const bool frontend_armed=!armed&&frontend_script_plan.prepare(copy.data(),copy.size(),reinterpret_cast<std::uintptr_t>(result),digest,script_sha);
                     line<<" frontend_plan="<<(frontend_armed?"armed":"not_armed")<<" frontend_literals=0";
+                    if(integrated_menu_enabled()&&armed) {
+                        std::vector<unsigned char> candidate;
+                        std::string rejection;
+                        const bool recognized=pause_mouse_menu::prepare(copy,matches,candidate,script_sha,&rejection);
+                        const auto address=reinterpret_cast<std::uintptr_t>(result);
+                        const auto region_base=reinterpret_cast<std::uintptr_t>(region.BaseAddress);
+                        const bool writable=region_ok&&region.State==MEM_COMMIT&&
+                            (region.Protect==PAGE_READWRITE||region.Protect==PAGE_WRITECOPY)&&
+                            address>=region_base&&address-region_base<=region.RegionSize&&
+                            size<=region.RegionSize-(address-region_base);
+                        const char* status="guard_rejected";
+                        if(recognized) {
+                            if(!writable)status="buffer_not_writable";
+                            else if(std::memcmp(result,copy.data(),size)!=0)status="live_image_changed";
+                            else {
+                                for(const auto& edit:pause_mouse_menu::edits) {
+                                    const auto at=matches[0].offset+pause_mouse_menu::spans[edit.fn].offset+edit.offset;
+                                    std::memcpy(static_cast<unsigned char*>(result)+at,candidate.data()+at,edit.length);
+                                }
+                                status="applied";menu_resource_modified=true;
+                            }
+                        }
+                        line<<" pause_mouse_menu="<<status;
+                        if(!recognized)line<<" pause_mouse_guard="<<rejection;
+                    }
                 }
             }
         }
@@ -2657,10 +3025,15 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
 
 
 extern "C" std::uint32_t __cdecl SpiderMan2k2FixPauseLiteral(const void* instruction,std::uint32_t bits) noexcept {
-    // Observe the verified video-menu boundaries only. Never substitute
+    // Observe the verified video-menu and keyboard-capture boundaries. Never substitute
     // a scalar: native font scaling is the sole typography mechanism.
     if(!script_geometry_enabled()||!frontend_script_plan.armed||!video_locked_script)return bits;
     const auto ip=reinterpret_cast<std::uintptr_t>(instruction);
+    if(ip>=video_locked_script) {
+        const auto m=keyboard_capture::marker(ip-video_locked_script,bits);
+        if(m!=keyboard_capture::Marker::none)
+            sdl3_runtime::keyboard_capture_waiting(m==keyboard_capture::Marker::begin);
+    }
     // Original ascreen_settings::position_buttons / show_buttons
     // literals. Scope to the already verified locked script only;
     // this observation never changes the VM value or dispatch.

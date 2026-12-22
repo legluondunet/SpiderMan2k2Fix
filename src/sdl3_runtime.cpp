@@ -5,6 +5,8 @@
 #include "sdl3_menu_events.h"
 #include "sdl3_gameplay_axes.h"
 #include "sdl3_gameplay_buttons.h"
+#include "sdl3_rumble.h"
+#include "keyboard_capture.h"
 #include <cstring>
 #include <utility>
 #include <intrin.h>
@@ -17,6 +19,8 @@ namespace {
 using namespace sdl3_api;
 struct Session {
     Api api;
+    sdl3_rumble::State rumble;
+    unsigned rumble_reports=0;
     sdl3_ownership::Policy policy;
     sdl3_ownership::PromptSource prompt_source;
     sdl3_ownership::Result previous{};
@@ -27,6 +31,8 @@ struct Session {
     HWND window=nullptr;
     Reporter reporter=nullptr;
     sdl3_menu_events::Policy menu;
+    keyboard_capture::Policy key_capture;
+    bool key_capture_release=false;
     sdl3_menu_events::StartPolicy start;
     sdl3_gameplay_axes::Policy movement;
     sdl3_gameplay_buttons::Policy buttons;
@@ -366,6 +372,20 @@ float __fastcall cinematic_key_delta(void* device,void*,int object,int key) {
         s.menu_context==MenuContext::exit_dialog||s.menu_context==MenuContext::bonus||s.menu_context==MenuContext::gameplay))
         s.prompt_source.keyboard();
     if(arrow_probe_enabled()&&arrow_probe_verified())observe_native_arrow(s,key,object,native,caller);
+    if(s.key_capture.active&&key==0x2e&&object>=0) {
+        if(!s.focused||!s.window||GetForegroundWindow()!=s.window||!s.sampled||
+           GetTickCount64()>s.next_poll+100||!s.previous.ready||!s.previous.owner)
+            return native;
+        if(native==1.f) {s.key_capture.take();return native;}
+        using DeviceCurrent=float(__thiscall*)(void*,int,int);
+        if(native!=0.f||reinterpret_cast<DeviceCurrent>(0x822180)(device,object,key)!=0.f||
+           !s.key_capture.take())return native;
+        // The script's native Escape branch clears the waiting flag without
+        // applying a binding. Suppress the held pad button after cancellation.
+        s.key_capture_release=true;
+        if(s.reporter)s.reporter("keyboard_capture_cancel=gamepad native_escape=1\n");
+        return 1.f;
+    }
     if(key!=0x2e||object<0||!s.cinematic_bands||!gameplay_eligible(s)||movie_active())return native;
     if(native==1.f) {
         // A genuine keyboard press wins over a simultaneous pad press.
@@ -483,6 +503,9 @@ void __fastcall menu_update(void* self,void*) {
     else if(!s.previous.ready||!s.previous.owner)s.gate="no_armed_owner";
     else s.gate=native_gate;
     if(std::strcmp(s.gate,"ready")!=0){s.menu.reset();s.start.reset();return;}
+    if(s.key_capture.active||s.key_capture_release) {
+        s.menu.reset();s.start.reset();return;
+    }
     const auto normalized=sdl3_normalized::convert(s.previous_sample);
     const bool start_allowed=s.menu_context==MenuContext::pause||
         (s.menu_context==MenuContext::gameplay&&!s.native_arbitration);
@@ -598,7 +621,50 @@ std::filesystem::path bundled_dll() {
         throw std::runtime_error("Missing or unsafe SDL3.dll");
     return dll;
 }
+// All rumble is confined to the same GUI thread and the selected SDL pad.
+void send_rumble(Session& s,Id id,std::uint16_t strength,std::uint32_t duration) noexcept {
+    const auto it=s.api.pads.find(id);
+    if(it==s.api.pads.end()||!s.api.rumble||!s.api.connected(it->second.handle))return;
+    const bool ok=s.api.rumble(it->second.handle,strength,strength,duration);
+    try {
+        if(s.reporter&&s.rumble_reports<128) {
+            ++s.rumble_reports;
+            std::ostringstream line;
+            line<<"sdl3_vibration tick_ms="<<GetTickCount64()<<" id="<<id<<" strength="<<strength<<" duration_ms="<<duration
+                <<" ok="<<ok;
+            if(!ok)line<<" error="<<safe_name(s.api.error());
+            line<<"\n";s.reporter(line.str());
+        }
+    }catch(...){}
+}
+void stop_rumble(Session& s) noexcept {
+    const auto id=s.rumble.owner;
+    s.rumble.clear();
+    if(id)send_rumble(s,id,0,0);
+}
+Id rumble_owner(const Session& s,bool preview=false) noexcept {
+    // Real-time cinematics can render as gameplay or have no menu evidence.
+    const bool context_ok=s.menu_context==MenuContext::none||
+        (preview?(s.menu_context==MenuContext::frontend||s.menu_context==MenuContext::pause):
+            s.menu_context==MenuContext::gameplay);
+    if(!s.api.rumble||!s.focused||!s.window||GetForegroundWindow()!=s.window||!s.sampled||
+       GetTickCount64()>s.next_poll+100||!s.previous.ready||!s.previous.owner||!context_ok)return 0;
+    const auto it=s.api.pads.find(s.previous.owner);
+    return it!=s.api.pads.end()&&s.api.connected(it->second.handle)?s.previous.owner:0;
+}
+void refresh_rumble(Session& s) noexcept {
+    if(!s.rumble.owner)return;
+    if(rumble_owner(s,s.rumble.preview)!=s.rumble.owner){stop_rumble(s);return;}
+    const auto now=GetTickCount64();
+    if(s.rumble.expired(now)){stop_rumble(s);return;}
+    if(s.rumble.due(now)) {
+        s.rumble.mark(now);
+        send_rumble(s,s.rumble.owner,s.rumble.desired,sdl3_rumble::duration_ms);
+    }
+}
 void reset_focus(Session& s,Reporter report) {
+    stop_rumble(s);
+    s.key_capture.reset_input();
     if(!s.focused)return;
     s.cinematic_bands=false;s.cinematic_south=false;
     s.keyboard_arrow_sampled=false;s.keyboard_native_delta.fill(0.f);s.keyboard_native_seen=0;
@@ -615,12 +681,15 @@ void sample(Session& s,ULONGLONG now,Reporter report) {
         bool ok=false;
         const auto mapped=s.api.enumerate(s.api.gamepads,ok);
         if(!ok) {
+            stop_rumble(s);
+            s.key_capture.reset_input();
             s.policy.update({},false);s.prompt_source.reset();s.previous={};s.previous_sample={};s.sampled=false;s.menu.reset();s.start.reset();s.movement.reset();s.buttons.reset();s.loading_confirm.reset();s.movie_confirm.reset();s.cinematic_confirm.reset();
             report("sdl3_runtime_scan=failed effective_input=neutral\n");
             return;
         }
         for(auto it=s.api.pads.begin();it!=s.api.pads.end();) {
             if(!mapped.count(it->first)||!s.api.connected(it->second.handle)) {
+                if(s.rumble.owner==it->first)stop_rumble(s);
                 report("sdl3_runtime_removed id="+std::to_string(it->first)+"\n");
                 s.api.close(it->second.handle);it=s.api.pads.erase(it);
             }else ++it;
@@ -677,6 +746,11 @@ void sample(Session& s,ULONGLONG now,Reporter report) {
     }
     s.cinematic_south=south;
     s.previous=owner;s.previous_sample=effective;s.sampled=true;
+    const bool east=(effective.buttons&(1u<<1))!=0;
+    s.key_capture.update(owner.ready?owner.owner:0,east);
+    if(s.key_capture_release&&!s.key_capture.active&&owner.ready&&!east)
+        s.key_capture_release=false;
+    if(s.rumble.owner&&rumble_owner(s,s.rumble.preview)!=s.rumble.owner)stop_rumble(s);
     const auto normalized=sdl3_normalized::convert(effective);
     s.movement.update(normalized,owner.ready?owner.owner:0,
         s.menu_context==MenuContext::gameplay);
@@ -711,6 +785,8 @@ void observe(bool focused,MenuContext context,Reporter report,bool cinematic_ban
             session=candidate.release();
             report(background?"sdl3_runtime=initialized version=3.4.18 scope=read_only background_hint=1\n":
                 "sdl3_runtime=initialized version=3.4.18 scope=read_only background_hint=0\n");
+            report(std::string("sdl3_vibration_transport export=")+
+                (session->api.rumble?"available":"missing")+"\n");
         }
         auto& s=*session;
         if(!focused){reset_focus(s,report);return;}
@@ -737,6 +813,7 @@ void observe(bool focused,MenuContext context,Reporter report,bool cinematic_ban
                 " kind="+context_name(context)+"\n");
         }
         s.menu_context=context;
+        if(s.rumble.owner&&rumble_owner(s,s.rumble.preview)!=s.rumble.owner)stop_rumble(s);
         install_menu_hook(report);
         install_movement_hook(report);
         install_button_hook(report);
@@ -755,9 +832,46 @@ void observe(bool focused,MenuContext context,Reporter report,bool cinematic_ban
         remove_button_hook();
         remove_movement_hook();
         remove_menu_hook();
+        if(session)stop_rumble(*session);
         auto old=session;session=nullptr;delete old;failed=true;
         report("sdl3_runtime=disabled reason=initialization_or_sampling_failure native_input_unchanged=1\n");
     }
+}
+void keyboard_capture_waiting(bool waiting) noexcept {
+    if(!session||owner_thread!=GetCurrentThreadId()||!cinematic_hook_installed)return;
+    auto& s=*session;
+    if(s.key_capture.active==waiting)return;
+    s.key_capture.set(waiting);
+    s.menu.reset();s.start.reset();
+    if(s.reporter)s.reporter(waiting?"keyboard_capture=begin\n":"keyboard_capture=end\n");
+}
+void vibration_output(float level,bool preview) noexcept {
+    if(!session||owner_thread!=GetCurrentThreadId()||busy)return;
+    auto& s=*session;
+    // In real gameplay the coincidentally identical script effect stays
+    // a normal native vibration; only a menu preview gets the exception.
+    preview=preview&&s.menu_context!=MenuContext::gameplay;
+    const auto strength=sdl3_rumble::motor(level);
+    const auto id=rumble_owner(s,preview);
+    if(!strength||!id){stop_rumble(s);return;}
+    if(s.rumble.owner&&(s.rumble.owner!=id||s.rumble.preview!=preview))stop_rumble(s);
+    s.rumble.owner=id;s.rumble.desired=strength;
+    if(preview) {
+        s.rumble.preview=true;
+        s.rumble.preview_until=GetTickCount64()+sdl3_rumble::preview_ms;
+    }
+    refresh_rumble(s);
+}
+void vibration_stop() noexcept {
+    if(session&&owner_thread==GetCurrentThreadId()&&!busy)stop_rumble(*session);
+}
+bool vibration_active() noexcept {
+    return session&&owner_thread==GetCurrentThreadId()&&!busy&&session->rumble.owner;
+}
+void vibration_refresh(bool native_active) noexcept {
+    if(!session||owner_thread!=GetCurrentThreadId()||busy)return;
+    if(!native_active)stop_rumble(*session);
+    else refresh_rumble(*session);
 }
 std::uint16_t selected_vendor() noexcept {
     if(!session||owner_thread!=GetCurrentThreadId()||!menu_trial())return 0;
@@ -797,6 +911,7 @@ void shutdown(Reporter report) noexcept {
     remove_button_hook();
     remove_movement_hook();
     remove_menu_hook();
+    stop_rumble(*session);
     auto old=session;session=nullptr;delete old;owner_thread=0;
     if(report)report("sdl3_runtime=shutdown native_input_unchanged=1\n");
 }
