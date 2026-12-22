@@ -13,6 +13,11 @@ on:
       - 'CMakeLists.txt'
       - '.github/workflows/build.yml'
   workflow_dispatch:
+    inputs:
+      prepare_release:
+        description: 'Prepare a draft GitHub release from main (never publish automatically)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,14 +29,36 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.value }}
     steps:
       - uses: actions/checkout@v4
+      - name: Require main for draft release
+        if: github.event_name == 'workflow_dispatch' && inputs.prepare_release
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/main') {
+            throw 'Draft releases must be built from main.'
+          }
       - name: Configure x86
         run: cmake -S . -B build -A Win32
       - name: Build
         run: cmake --build build --config Release
       - name: Automated diagnostics and graphics math
         run: ctest --test-dir build -C Release --output-on-failure
+      - name: Verify executable version
+        id: version
+        run: |
+          $exe = Get-Item build/Release/SpiderMan2k2Fix.exe
+          $reported = (& $exe.FullName --version | Out-String).Trim()
+          $match = [regex]::Match($reported, '^SpiderMan2k2Fix ([0-9]+\.[0-9]+\.[0-9]+)$')
+          if ($LASTEXITCODE -ne 0 -or -not $match.Success) {
+            throw "Unexpected version: $reported"
+          }
+          $version = $match.Groups[1].Value
+          if ($exe.VersionInfo.ProductVersion -ne $version) {
+            throw 'Windows version resource and command output do not match.'
+          }
+          "value=$version" >> $env:GITHUB_OUTPUT
       - name: Upload single executable for Windows and Wine
         uses: actions/upload-artifact@v4
         with:
@@ -39,3 +66,32 @@ jobs:
           path: build/Release/SpiderMan2k2Fix.exe
           if-no-files-found: error
           retention-days: 7
+
+  release_draft:
+    if: github.event_name == 'workflow_dispatch' && inputs.prepare_release && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: SpiderMan2k2Fix-win32
+          path: release
+      - name: Create draft with validated executable and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          existing_tag=$(git ls-remote --tags origin "refs/tags/v$VERSION")
+          if [[ -n "$existing_tag" ]]; then
+            echo "Tag v$VERSION already exists; refusing to attach a different build." >&2
+            exit 1
+          fi
+          (cd release && sha256sum SpiderMan2k2Fix.exe > SHA256SUMS.txt)
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --draft \
+            --title "SpiderMan2k2Fix $VERSION" --notes-file CHANGELOG.md \
+            release/SpiderMan2k2Fix.exe release/SHA256SUMS.txt
