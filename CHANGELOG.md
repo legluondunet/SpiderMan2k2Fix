@@ -9,7 +9,7 @@ First public release of SpiderMan2k2Fix, for the original US English PC release 
 - High-quality graphics configuration and read-only video information.
 - Optional high-precision 60 FPS limiter with reduced CPU busy-waiting; original game timing by default.
 - Animated, softer silhouette shadows for Spider-Man and NPCs, including wall projections and 3D cinematics.
-- SDL3 gamepad support, modern keyboard mapping, controller reference pages and adaptive button prompts.
+- SDL3 gamepad support, modern keyboard mapping, controller reference pages and adaptive button prompts, including in-game combo unlock notifications.
 - Controller vibration enabled by default; changes in the game's options persist to the launcher INI.
 - Improved Bink movie rendering, audio focus handling and configurable loading-screen timings.
 - F9 lossless PNG captures with a native-style confirmation in menus, gameplay and videos.
