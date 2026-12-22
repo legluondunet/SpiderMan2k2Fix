@@ -2989,7 +2989,8 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                     line<<" frontend_plan="<<(frontend_armed?"armed":"not_armed")<<" frontend_literals=0";
                     if(integrated_menu_enabled()&&armed) {
                         std::vector<unsigned char> candidate;
-                        const bool recognized=pause_mouse_menu::prepare(copy,matches,candidate,script_sha);
+                        std::string rejection;
+                        const bool recognized=pause_mouse_menu::prepare(copy,matches,candidate,script_sha,&rejection);
                         const auto address=reinterpret_cast<std::uintptr_t>(result);
                         const auto region_base=reinterpret_cast<std::uintptr_t>(region.BaseAddress);
                         const bool writable=region_ok&&region.State==MEM_COMMIT&&
@@ -3009,6 +3010,7 @@ extern "C" void* __cdecl SpiderMan2k2FixObserveScript(void* manager,const void* 
                             }
                         }
                         line<<" pause_mouse_menu="<<status;
+                        if(!recognized)line<<" pause_mouse_guard="<<rejection;
                     }
                 }
             }
