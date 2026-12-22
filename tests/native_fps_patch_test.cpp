@@ -43,6 +43,36 @@ static int clock_test() {
     }
     return 0;
 }
+static int loading_clock_test() {
+    frame_pacing::LoadingPresentState pacing;
+    constexpr Tick hz=1000000,interval=16667;
+    Tick now=100000;
+    int device=0,other=0;
+    unsigned reads=0,waits=0;
+    auto clock=[&](Tick& out){++reads;out=now;return true;};
+    auto sleep=[&](unsigned ms){++waits;now+=Tick(ms)*1000;};
+    auto pause=[&]{++waits;now+=17;};
+    auto present=[&](unsigned rate,bool loading,const void* d){
+        return pacing.before_present(rate,loading,d,hz,clock,sleep,pause);
+    };
+    // Native mode, ordinary frames and Bink never query or wait on QPC.
+    if(present(0,true,&device)||present(60,false,&device)||reads||waits)return 30;
+    if(present(60,true,&device)||waits)return 31;
+    const auto first=now;
+    now+=8300;
+    if(!present(60,true,&device)||now-first<interval||now-first>interval+17||!waits)return 32;
+    const auto old_waits=waits;
+    now+=40000;
+    if(!present(60,true,&device)||waits!=old_waits)return 33;
+    // No catch-up after slow frames. A new device or nonloading frame resets.
+    const auto slow=now;
+    now+=8300;
+    if(!present(60,true,&device)||now-slow<interval)return 34;
+    const auto old=waits;
+    if(present(60,true,&other)||waits!=old||present(60,false,&other)||present(60,true,&other)||waits!=old)return 35;
+    if(present(0,true,&other)||present(60,true,&other)||waits!=old)return 36;
+    return 0;
+}
 static std::vector<unsigned char> synthetic() {
     using namespace movie_scale_patch;
     std::vector<unsigned char> b(movie_fix::image_size,0xcc);
@@ -66,6 +96,7 @@ int main(int argc,char** argv) {
     using namespace movie_scale_patch;
     static_assert(!supported(0)&&!supported(30)&&supported(60)&&!supported(120));
     if(const int failure=clock_test())return failure;
+    if(const int failure=loading_clock_test())return failure;
     auto baseline=synthetic();
     if(argc==2) {
         std::ifstream in(argv[1],std::ios::binary);

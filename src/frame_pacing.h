@@ -46,4 +46,26 @@ struct State {
         return native_elapsed;
     }
 };
+// The loading renderer does not always enter the outer game loop. Pace
+// consecutive recognized loading Presents, without touching other frames.
+struct LoadingPresentState {
+    State timing;
+    const void* device=nullptr;
+    template<class Clock,class Sleep,class Pause>
+    bool before_present(unsigned rate,bool loading,const void* current,Tick hz,
+                        Clock&& clock,Sleep&& sleep,Pause&& pause) noexcept {
+        if(!supported(rate)||!loading||!current) { *this={};return false; }
+        bool paced=false;
+        if(device==current&&timing.valid) {
+            timing.sample(rate,0.0f,true,clock,sleep,pause);
+            paced=timing.valid;
+        }
+        Tick now=0;
+        const bool ok=clock(now);
+        timing.begin(rate,ok?hz:0,now);
+        device=current;
+        return paced;
+    }
+};
+
 }

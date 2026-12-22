@@ -11,6 +11,7 @@
 #include "loading_tip_timing.h"
 #include "loading_frame_evidence.h"
 #include "loading_settings.h"
+#include "frame_pacing.h"
 #include "transition_history.h"
 #include "compass_layout.h"
 #include "screenshot.h"
@@ -2653,6 +2654,41 @@ void sdl3_runtime::observe_movie_draw(void* device) noexcept {
     ensure_focus_observer(device,GetTickCount64());
     if(active)observe(loading_window_focused(observed_focus_window),MenuContext::movie,sdl_report);
 }
+namespace {
+// This limiter applies only to positively recognized loading frames and
+// never to ordinary gameplay/menu or the distinct Bink presentation path.
+void pace_loading_present(void* device,HWND override_window,bool movie_frame) noexcept {
+    static const unsigned rate=[] {
+        wchar_t value[8]{};
+        const auto n=GetEnvironmentVariableW(L"SPIDERMAN2K2FIX_FRAME_CAP",value,8);
+        return n==2&&std::wcscmp(value,L"60")==0?graphics::limited_fps:0u;
+    }();
+    if(!rate)return;
+    static thread_local frame_pacing::LoadingPresentState pacing;
+    const auto now=GetTickCount64();
+    const auto& state=loading_frame;
+    const auto window=observed_focus_window;
+    const bool loading=!movie_frame&&loading_trial_enabled()&&state.submitted_device==device&&
+        now>=state.submitted&&now-state.submitted<=250&&
+        (!override_window||override_window==window)&&loading_window_focused(window)&&
+        state.evidence.kind()!=loading_frame_evidence::Kind::none;
+    static const auto frequency=[] {
+        LARGE_INTEGER hz{};
+        return QueryPerformanceFrequency(&hz)?hz.QuadPart:0;
+    }();
+    const bool paced=pacing.before_present(rate,loading,device,frequency,
+        [](frame_pacing::Tick& out) noexcept {
+            LARGE_INTEGER tick{};
+            if(!QueryPerformanceCounter(&tick))return false;
+            out=tick.QuadPart;return true;
+        },[](unsigned ms) noexcept {Sleep(ms);},[]() noexcept {YieldProcessor();});
+    static thread_local bool reported=false;
+    if(paced&&!reported) {
+        reported=true;
+        try{log_line("loading_fps_cap=active target=60 path=recognized_loading_present\n",true);}catch(...){}
+    }
+}
+}
 extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* source,
     const RECT* dest,HWND override_window,const RGNDATA* dirty) {
     if(!d)return E_POINTER;
@@ -2694,6 +2730,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
         }
         d3d8::Frame toast;
         const auto drawn=toast.render(d,*font,visible,source,movie_frame);
+        pace_loading_present(d,override_window,movie_frame);
         result=method<LoadingPresent>(d,15)(d,source,dest,override_window,dirty);
         const auto status=toast.finish()?drawn:d3d8::DrawResult::restore_failed;
         if(status!=d3d8::DrawResult::none&&status!=screenshot_notice_reported) {

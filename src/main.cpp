@@ -2651,7 +2651,8 @@ static int native_launch(launch_profiles::Profile profile,
     BOOL created=FALSE;
     DWORD create_error=0;
     {
-        std::optional<ChildTraceEnvironment> env,aspect_env,ui_env,loading_env,tip_duration_env,wait_duration_env,video_lock_env,sdl3_env,sdl3_menu_env,global_geometry_env,screenshot_env,vibration_ini_env;
+        std::optional<ChildTraceEnvironment> env,aspect_env,ui_env,loading_env,tip_duration_env,wait_duration_env,video_lock_env,sdl3_env,sdl3_menu_env,global_geometry_env,screenshot_env,vibration_ini_env,fps_limit_env;
+        fps_limit_env.emplace(L"SPIDERMAN2K2FIX_FRAME_CAP",fps_cap?L"60":L"0");
         if(options.hd) {
             // Explicitly mask any inherited trace path when Log=0.
             env.emplace(L"SPIDERMAN2K2FIX_MOVIE_TRACE",trace_stage?trace_file.c_str():L"");
