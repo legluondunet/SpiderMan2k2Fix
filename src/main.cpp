@@ -2294,7 +2294,7 @@ public:
                     pause_typography_patch::apply(image);
                     loading_screen_patch::apply(image);
                     screenshot_patch::apply(image);
-                    std::cout<<"screenshot_policy=runtime_backbuffer_png native_bmp_call=disabled\n";
+                    std::cout<<"screenshot_policy=runtime_backbuffer_png native_bmp_call=disabled movie_present_hook=installed atlas_lifetime=frame_local\n";
                     std::cout<<"loading_read_trial=1 mode=last_presented_frame\n";
                     std::cout<<"pause_typography_trial=0\npause_typography_scope=observer_only\n";
                 }

@@ -24,7 +24,6 @@ struct Ref {
     Ref& operator=(const Ref&)=delete;
     ~Ref(){reset();}
     void reset() noexcept {if(p)method<Release>(p,2)(p);p=nullptr;}
-    void* detach() noexcept {auto* out=p;p=nullptr;return out;}
 };
 using GetTexture=HRESULT (WINAPI*)(void*,DWORD,void**);
 using GetLevelDesc=HRESULT (WINAPI*)(void*,UINT,video_mode_observation::Surface*);
@@ -45,38 +44,38 @@ inline bool texture_rows(DWORD format,unsigned& rows,unsigned& bytes) noexcept {
        (format&0x00ffffffu)==0x00545844u){rows=128;bytes=128*16;return true;}
     return false;
 }
-inline bool clone_atlas(void* d,void* native,DWORD format,Ref& copy) noexcept {
-    unsigned rows=0,bytes=0;
-    if(!texture_rows(format,rows,bytes))return false;
-    // Private D3DPOOL_MANAGED texture survives Reset. The original game's
-    // font object remains under its own lifetime management.
-    if(FAILED(method<CreateTexture>(d,20)(d,512,512,1,0,format,1,&copy.p))||!copy.p)return false;
-    Locked from{},to{};
-    if(FAILED(method<LockTexture>(native,16)(native,0,&from,nullptr,0x10)))return false;
-    const auto hr=method<LockTexture>(copy.p,16)(copy.p,0,&to,nullptr,0);
-    bool ok=SUCCEEDED(hr);
-    if(ok) {
-        ok=from.bits&&to.bits&&from.pitch>=INT(bytes)&&to.pitch>=INT(bytes);
-        if(ok)for(unsigned y=0;y<rows;++y)
-            std::memcpy(static_cast<unsigned char*>(to.bits)+std::size_t(y)*to.pitch,
-                static_cast<const unsigned char*>(from.bits)+std::size_t(y)*from.pitch,bytes);
-        if(FAILED(method<UnlockTexture>(copy.p,17)(copy.p,0)))ok=false;
-    }
-    return SUCCEEDED(method<UnlockTexture>(native,17)(native,0))&&ok;
-}
+// Cache only CPU pixels. A persistent COM reference (even a managed
+// texture) can keep the game's D3D device alive and cause a Release under
+// DLL_PROCESS_DETACH's loader lock. GPU resources belong to one Present.
 struct Font {
-    void* device=nullptr;
-    Ref atlas;
+    void* device=nullptr; // non-owning identity only
+    std::vector<unsigned char> pixels;
     void* candidate=nullptr;
     unsigned glyphs=0,format=0;
+    bool ready() const noexcept {return !pixels.empty();}
     void end_frame() noexcept {candidate=nullptr;glyphs=0;}
-    void reset() noexcept {atlas.reset();device=nullptr;format=0;end_frame();}
+    void reset() noexcept {pixels.clear();device=nullptr;format=0;end_frame();}
     void on_device(void* d) noexcept {if(device!=d){reset();device=d;}}
+    bool read_native(void* native,DWORD native_format) noexcept {
+        unsigned rows=0,bytes=0;
+        if(!texture_rows(native_format,rows,bytes))return false;
+        try {
+            std::vector<unsigned char> data(std::size_t(rows)*bytes);
+            Locked from{};
+            if(FAILED(method<LockTexture>(native,16)(native,0,&from,nullptr,0x10)))return false;
+            const bool ok=from.bits&&from.pitch>=INT(bytes);
+            if(ok)for(unsigned y=0;y<rows;++y)
+                std::memcpy(data.data()+std::size_t(y)*bytes,
+                    static_cast<const unsigned char*>(from.bits)+std::size_t(y)*from.pitch,bytes);
+            if(FAILED(method<UnlockTexture>(native,17)(native,0))||!ok)return false;
+            pixels.swap(data);format=native_format;return true;
+        }catch(...){return false;}
+    }
     // Early Bink videos precede frontend texture creation. Reuse the
     // locally installed atlas, in memory only, with the same UV metrics.
     bool load_installed(void* d) noexcept {
         on_device(d);
-        if(atlas.p)return true;
+        if(ready())return true;
         try {
             wchar_t path[32768]{};
             const DWORD n=GetModuleFileNameW(nullptr,path,32768);
@@ -86,23 +85,29 @@ struct Font {
             if(!in)return false;
             const auto end=in.tellg();
             if(end<0)return false;
-            const auto pixels=screenshot_font_asset::read_atlas(in,static_cast<std::uint64_t>(end));
-            if(pixels.size()!=screenshot_font_asset::pixel_bytes)return false;
-            Ref copy;
-            if(FAILED(method<CreateTexture>(d,20)(d,512,512,1,0,21,1,&copy.p))||!copy.p)return false;
-            Locked to{};
-            if(FAILED(method<LockTexture>(copy.p,16)(copy.p,0,&to,nullptr,0)))return false;
-            const bool ok=to.bits&&to.pitch>=INT(screenshot_font_asset::row_bytes);
-            if(ok)for(unsigned y=0;y<screenshot_font_asset::extent;++y)
-                std::memcpy(static_cast<unsigned char*>(to.bits)+std::size_t(y)*to.pitch,
-                    pixels.data()+std::size_t(y)*screenshot_font_asset::row_bytes,screenshot_font_asset::row_bytes);
-            if(FAILED(method<UnlockTexture>(copy.p,17)(copy.p,0))||!ok)return false;
-            atlas.p=copy.detach();format=21;return true;
+            auto data=screenshot_font_asset::read_atlas(in,static_cast<std::uint64_t>(end));
+            if(data.size()!=screenshot_font_asset::pixel_bytes)return false;
+            pixels.swap(data);format=21;return true;
         }catch(...){return false;}
+    }
+    // The caller owns a local Ref that is released after native Present
+    // and restoration. Never save the device or texture as an owning ref.
+    bool upload(void* d,Ref& copy) const noexcept {
+        unsigned rows=0,bytes=0;
+        if(device!=d||!texture_rows(format,rows,bytes)||
+           pixels.size()!=std::size_t(rows)*bytes||copy.p)return false;
+        if(FAILED(method<CreateTexture>(d,20)(d,512,512,1,0,format,1,&copy.p))||!copy.p)return false;
+        Locked to{};
+        if(FAILED(method<LockTexture>(copy.p,16)(copy.p,0,&to,nullptr,0)))return false;
+        const bool ok=to.bits&&to.pitch>=INT(bytes);
+        if(ok)for(unsigned y=0;y<rows;++y)
+            std::memcpy(static_cast<unsigned char*>(to.bits)+std::size_t(y)*to.pitch,
+                pixels.data()+std::size_t(y)*bytes,bytes);
+        return SUCCEEDED(method<UnlockTexture>(copy.p,17)(copy.p,0))&&ok;
     }
     bool observe(void* d,const ui_quad::Quad& q) noexcept {
         on_device(d);
-        if(atlas.p)return false;
+        if(ready())return false;
         const unsigned bit=glyph_bit(q);
         if(!bit)return false;
         Ref texture;
@@ -114,13 +119,8 @@ struct Font {
         if(candidate!=texture.p){candidate=texture.p;glyphs=0;}
         glyphs|=bit;
         if(!distinct_glyphs(glyphs))return false;
-        Ref copy;
-        if(clone_atlas(d,texture.p,desc.format,copy))atlas.p=copy.detach();
-        // Some drivers expose the native managed font but reject locking
-        // it. Retain one managed reference only, never a default-pool object.
-        else if(desc.pool==1)atlas.p=texture.detach();
-        if(!atlas.p){end_frame();return false;}
-        format=desc.format;end_frame();return true;
+        const bool ok=read_native(texture.p,desc.format);
+        end_frame();return ok;
     }
 };
 using GetBack=HRESULT (WINAPI*)(void*,UINT,UINT,void**);
@@ -223,20 +223,20 @@ inline bool draw_panel(void* d,void* atlas,const Layout& p,Result result,
     for(const auto& q:glyphs)if(!submit(q))return false;
     return guard.finish();
 }
-enum class DrawResult {none,drawn,no_font,unsupported,backup_failed,draw_failed,restore_failed};
+enum class DrawResult {none,drawn,no_font,upload_failed,unsupported,backup_failed,draw_failed,restore_failed};
 // Per-Present backup. Store only the changed rectangle in a private
 // system-memory surface, not a second full screenshot. Restore it after
 // Present if the same backbuffer is still current (COPY/single-buffer).
 // Never leave default-pool resources alive across frames or Reset.
 struct Frame {
     void* device=nullptr;
-    Ref back,backup;
+    Ref back,backup,atlas;
     RECT rect{};
     bool changed=false;
     DrawResult render(void* d,Font& font,Result result,const RECT* source,bool movie_frame=false) noexcept {
         if(result==Result::none)return DrawResult::none;
         font.on_device(d);
-        if(!font.atlas.p)return DrawResult::no_font;
+        if(!font.ready())return DrawResult::no_font;
         device=d;
         Ref target;
         video_mode_observation::Surface desc{};
@@ -259,9 +259,10 @@ struct Frame {
         if(FAILED(method<CreateImage>(d,27)(d,UINT(rect.right-rect.left),
             UINT(rect.bottom-rect.top),desc.format,&backup.p))||!backup.p||
            FAILED(copy(d,back.p,&rect,1,backup.p,&origin)))return DrawResult::backup_failed;
+        if(!font.upload(d,atlas))return DrawResult::upload_failed;
         changed=true;
         try {
-            if(draw_panel(d,font.atlas.p,p,result,desc.width,desc.height,movie_frame))return DrawResult::drawn;
+            if(draw_panel(d,atlas.p,p,result,desc.width,desc.height,movie_frame))return DrawResult::drawn;
         }catch(...) {}
         // Undo a partial draw before native Present.
         if(!restore_back(back.p))return DrawResult::restore_failed;
@@ -286,6 +287,7 @@ inline const char* name(DrawResult result) noexcept {
     switch(result) {
         case DrawResult::drawn:return "drawn";
         case DrawResult::no_font:return "font_not_ready";
+        case DrawResult::upload_failed:return "font_upload_failed";
         case DrawResult::unsupported:return "unsupported_target";
         case DrawResult::backup_failed:return "backup_failed";
         case DrawResult::draw_failed:return "draw_failed";

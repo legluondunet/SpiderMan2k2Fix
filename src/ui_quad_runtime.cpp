@@ -69,7 +69,7 @@ bool integrated_menu_enabled() noexcept;
 thread_local bool combat_panel_seen=false;
 thread_local screenshot_toast::Notice screenshot_notice;
 thread_local screenshot_toast::d3d8::Font screenshot_font;
-thread_local screenshot_toast::d3d8::Font screenshot_movie_font;
+thread_local screenshot_toast::d3d8::Font screenshot_package_font;
 thread_local bool screenshot_package_tried=false;
 thread_local void* screenshot_movie_device=nullptr;
 thread_local screenshot_toast::d3d8::DrawResult screenshot_notice_reported=screenshot_toast::d3d8::DrawResult::none;
@@ -323,7 +323,7 @@ LRESULT CALLBACK observe_focus_message(int code,WPARAM wp,LPARAM lp) {
                     }catch(...) {}
                 }
                 if(m.message==WM_NCDESTROY) {
-                    screenshot_notice.clear();screenshot_font.reset();screenshot_movie_font.reset();
+                    screenshot_notice.clear();screenshot_font.reset();screenshot_package_font.reset();
                     screenshot_movie_device=nullptr;
                     release_combo_atlas();
                     sdl3_runtime::shutdown(sdl_report);
@@ -712,9 +712,9 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixDrawUiQuad(void* d,UINT primitive,UINT
             // submits a verified frontend glyph, before any UI remapping.
             if(valid&&integrated_menu_enabled()&&frontend_geometry_enabled()&&
                screenshot_font.observe(d,in)) {
-                screenshot_movie_font.reset();
+                screenshot_package_font.reset();
                 try{log_line("screenshot_toast_font=ready format="+
-                    std::to_string(screenshot_font.format)+" native_atlas=1\n",true);}catch(...){}
+                    std::to_string(screenshot_font.format)+" native_atlas=1 cache=cpu_only\n",true);}catch(...){}
             }
             if(valid&&video_lock_trial_enabled()&&video_locked_script&&frontend_geometry_enabled())
                  menu_title_evidence.observe(in,bounds,int(v.width),int(v.height));
@@ -2662,6 +2662,11 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
     if(!d)return E_POINTER;
     const bool movie_frame=screenshot_movie_device==d;
     screenshot_movie_device=nullptr;
+    static thread_local bool movie_present_reported=false;
+    if(movie_frame&&!movie_present_reported) {
+        movie_present_reported=true;
+        try{log_line("screenshot_present_path=movie atlas_lifetime=frame_local\n",true);}catch(...){}
+    }
     // The movie draw already owns input observation. Do not feed Bink
     // frames into the loading timer, shadow or normal menu observers.
     if(!movie_frame) {
@@ -2680,16 +2685,16 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
         screenshot_font.end_frame();
         const auto visible=screenshot_notice.visible(GetTickCount64(),screenshot_focused);
         auto* font=&screenshot_font;
-        if(movie_frame&&visible!=Result::none&&!font->atlas.p) {
-            if(screenshot_movie_font.device!=d)screenshot_package_tried=false;
-            screenshot_movie_font.on_device(d);
-            if(!screenshot_movie_font.atlas.p&&!screenshot_package_tried) {
+        if(visible!=Result::none&&!font->ready()) {
+            if(screenshot_package_font.device!=d)screenshot_package_tried=false;
+            screenshot_package_font.on_device(d);
+            if(!screenshot_package_font.ready()&&!screenshot_package_tried) {
                 screenshot_package_tried=true;
-                const bool loaded=screenshot_movie_font.load_installed(d);
-                try{log_line(std::string("screenshot_toast_movie_font=")+(loaded?"ready":"unavailable")+
-                    " source=installed_menu_package\n",true);}catch(...){}
+                const bool loaded=screenshot_package_font.load_installed(d);
+                try{log_line(std::string("screenshot_toast_package_font=")+(loaded?"ready":"unavailable")+
+                    " source=installed_menu_package cache=cpu_only\n",true);}catch(...){}
             }
-            font=&screenshot_movie_font;
+            font=&screenshot_package_font;
         }
         d3d8::Frame toast;
         const auto drawn=toast.render(d,*font,visible,source,movie_frame);
@@ -2698,7 +2703,7 @@ extern "C" HRESULT __cdecl SpiderMan2k2FixLoadingPresent(void* d,const RECT* sou
         if(status!=d3d8::DrawResult::none&&status!=screenshot_notice_reported) {
             screenshot_notice_reported=status;
             try{log_line(std::string("screenshot_toast=")+d3d8::name(status)+
-                " result="+std::string(message(visible))+" duration_ms=2000\n",true);}catch(...){}
+                " result="+std::string(message(visible))+" duration_ms=2000 path="+(movie_frame?"movie":"normal")+"\n",true);}catch(...){}
         }
         if(FAILED(result)||status==d3d8::DrawResult::restore_failed)screenshot_notice.clear();
     }
