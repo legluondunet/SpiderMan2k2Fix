@@ -83,7 +83,7 @@ Press **F9** with the game focused to save a PNG to `screenshots/` beside the la
 
 - Other regional releases, localized languages and Xbox-exclusive missions/bonus content are not supported yet.
 - Some scenery may still pop in at the edges of high-resolution widescreen views ([#18](https://github.com/legluondunet/SpiderMan2k2Fix/issues/18)).
-- The original game can sometimes return a nonzero process exit code even after an apparently normal closure. The launcher reports this instead of suppressing errors.
+- The original game can return unrelated Windows message values on normal closure. Standard SpiderMan2k2Fix launches correct this native return in their private runtime image; the original executable and reference launches remain unchanged. Actual abnormal process exit statuses are still reported.
 - The latest complete feature validation is primarily under Wine; native Windows builds pass automated tests and earlier native rendering tests, but coverage of every final feature, controller and display combination is not exhaustive.
 
 See the [roadmap](docs/ROADMAP.md) and [technical research](docs/research/) for the development history. Earlier experimental launch behavior is recorded in the [pre-1.0 README](https://github.com/legluondunet/SpiderMan2k2Fix/blob/ce2f4e15a25df09ac8c3c2299e72975e9855e85b/README.md).

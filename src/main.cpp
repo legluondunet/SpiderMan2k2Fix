@@ -53,6 +53,7 @@
 #include "patch13.h"
 #include "movie_fix.h"
 #include "native_fps_patch.h"
+#include "normal_exit_patch.h"
 #include "launch_profiles.h"
 #include "hd_test.h"
 #include "movie_scale_patch.h"
@@ -2500,6 +2501,10 @@ public:
             std::cout<<"native_fps_cap=applied nominal_limit="<<fps_cap
                      <<" timer=qpc wait=sleep_then_short_spin simulation_delta=measured native_timer_fallback=1\n";
         }
+        if(options.integrated) {
+            normal_exit_patch::apply(image);
+            std::cout<<"normal_exit_patch=applied scope=winmain_normal_return\n";
+        }
         digest_=bytes_sha(image);
         auto target=original.parent_path()/(options.global_font_trial?L"SpiderMan.hd-global-font-test.exe":options.fov_trial?L"SpiderMan.hd-fov-test.exe":options.ui_test?L"SpiderMan.hd-ui-test.exe":audio_&&hd_?L"SpiderMan.hd-audio-test.exe":audio_?L"SpiderMan.audio-test.exe":hd_?L"SpiderMan.hd-test.exe":correct_movie?L"SpiderMan.movie-test.exe":L"SpiderMan.local-runtime.exe");
         require(!occupied(target),"Movie test file already exists; no files replaced");
@@ -2769,7 +2774,7 @@ static int native_launch(launch_profiles::Profile profile,
     std::cout<<"movie_fix_policy="<<movie_fix::policy_name(options.policy)<<"\nmovie_fix_applied="<<corrected<<"\n";
     if(options.hd)std::cout<<"movie_fix_required_by_hd=1\n";
     std::cout<<"local_media_fix_requested="<<options.local_media<<"\n";
-    if(corrected||options.audio_fix||options.local_media) {
+    if(corrected||options.audio_fix||options.local_media||options.integrated) {
         derived_image.prepare(exe,target,options,corrected,fps_cap);exe=derived_image.path();
     }
     if(options.integrated)migrate_legacy_keyboard(game);

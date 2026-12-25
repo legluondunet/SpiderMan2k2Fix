@@ -280,6 +280,10 @@ add_executable(keyboard_defaults_patch_test tests/keyboard_defaults_patch_test.c
 target_compile_features(keyboard_defaults_patch_test PRIVATE cxx_std_17)
 target_include_directories(keyboard_defaults_patch_test PRIVATE src)
 add_test(NAME keyboard_defaults_patch COMMAND keyboard_defaults_patch_test)
+add_executable(normal_exit_patch_test tests/normal_exit_patch_test.cpp)
+target_compile_features(normal_exit_patch_test PRIVATE cxx_std_17)
+target_include_directories(normal_exit_patch_test PRIVATE src)
+add_test(NAME normal_exit_patch COMMAND normal_exit_patch_test)
 
 add_executable(vibration_observation_test tests/vibration_observation_test.cpp)
 target_compile_features(vibration_observation_test PRIVATE cxx_std_17)
